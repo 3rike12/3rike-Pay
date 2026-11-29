@@ -13,6 +13,8 @@ import { cleanPhone, formatAmount, formatCurrency, redactPhone, redactSensitiveT
 import { applyOfframpEvent } from "@/services/cashout";
 import { verifyTodenWebhook } from "@/services/toden";
 import { processTodenEvent } from "@/services/kyc";
+import { verifyPaycrestSignature } from "@/services/paycrest";
+import { applyPaycrestWebhook } from "@/services/paycrestTopup";
 import { failInvoicePayment, getInvoiceByReference, settleInvoicePayment } from "@/services/invoice";
 import { MESSAGES, KYC_STATUS } from "@/config/constants";
 
@@ -253,6 +255,39 @@ router.post("/toden", async (req: Request, res: Response) => {
     }
   } catch (error: any) {
     logger.error("Toden webhook handling failed", { eventId: event?.id, error: error?.message });
+    return res.status(500).send("Error");
+  }
+});
+
+// ============================================
+// Paycrest: naira top-up progress (X-Paycrest-Signature, HMAC-SHA256 over the raw body)
+// ============================================
+router.post("/paycrest", async (req: Request, res: Response) => {
+  const rawBody: Buffer | null = Buffer.isBuffer(req.body) ? req.body : null;
+  if (!rawBody || !verifyPaycrestSignature(rawBody, req.header("X-Paycrest-Signature"), config.paycrest.apiSecret)) {
+    logger.warn("Paycrest webhook rejected: missing or invalid signature");
+    return res.status(401).send("Invalid signature");
+  }
+
+  let payload: any;
+  try {
+    payload = JSON.parse(rawBody.toString("utf8"));
+  } catch {
+    return res.status(400).send("Bad JSON");
+  }
+
+  // Anything that fails to apply answers 5xx, so Paycrest retries (it keeps trying for 24 hours).
+  // A repeat is harmless: the payment's state machine and the ledger's idempotency key make it a no-op.
+  try {
+    await logWebhookEvent("paycrest", String(payload?.event ?? "unknown"), payload, `${payload?.data?.id ?? ""}:${payload?.event ?? ""}`).catch(() => {});
+    const result = await applyPaycrestWebhook(payload);
+    logger.info("Paycrest webhook handled", { event: payload?.event, reference: payload?.data?.reference, result: result.status });
+    res.status(200).send("OK");
+    if (result.status === "applied" && result.phone && result.notify) {
+      await whatsapp.sendTextMessage(result.phone, result.notify).catch(() => {});
+    }
+  } catch (error: any) {
+    logger.error("Paycrest webhook handling failed", { event: payload?.event, error: error?.message });
     return res.status(500).send("Error");
   }
 });

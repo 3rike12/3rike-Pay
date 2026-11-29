@@ -53,6 +53,8 @@ app.use("/webhook/autoramp", express.raw({ type: "application/json" }));
 app.use("/webhook/flutterwave", express.raw({ type: "application/json" }));
 // Toden signs the exact bytes too (HMAC-SHA256, X-Myaza-Signature-V2).
 app.use("/webhook/toden", express.raw({ type: "application/json" }));
+// Paycrest signs the exact bytes too (HMAC-SHA256, X-Paycrest-Signature).
+app.use("/webhook/paycrest", express.raw({ type: "application/json" }));
 
 // Parse JSON
 app.use(express.json({ limit: "10mb" }));
