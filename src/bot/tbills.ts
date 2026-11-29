@@ -147,6 +147,30 @@ export function resultMessage(row: Pick<TbillRequestRow, "state" | "failure" | "
   return `❌ That didn't go through${row.failure ? `: ${row.failure}` : ""}\n\nNothing was locked or bought. Ask me again whenever you like.`;
 }
 
+/** A bill reached maturity and was paid out. `payoutNgn` is the profit, paid in cNGN. */
+export function paidOutMessage(p: { collateralUnits: number; collateralSymbol: string; payoutNgn: number }): string {
+  return [
+    "✅ *Your T-bill paid out.*",
+    "",
+    `You received ${ngn(p.payoutNgn)} profit in cNGN, and your ${units(p.collateralUnits)} ${p.collateralSymbol} is back in your wallet.`,
+    "",
+    "Send *my tbills* to see your positions.",
+  ].join("\n");
+}
+
+/** A position fell past the at-risk line and was closed early. */
+export function liquidatedMessage(p: { collateralUnits: number; collateralSymbol: string; seizedUnits: number }): string {
+  const back = Math.max(p.collateralUnits - p.seizedUnits, 0);
+  return [
+    "⚠️ *Your position was closed early.*",
+    "",
+    `${p.collateralSymbol} fell below the safe level, so the loan interest and a 5% fee were taken from your collateral: ${units(p.seizedUnits)} ${p.collateralSymbol}.`,
+    back > 0 ? `The other ${units(back)} ${p.collateralSymbol} is back in your wallet.` : "There was nothing left to return.",
+    "",
+    "Send *my tbills* to see your positions.",
+  ].join("\n");
+}
+
 /** "in 3 days", "in 12 min", "in 40 s", or null once it is due. */
 export function timeLeft(maturesAtSecs: number, nowMs: number): string | null {
   const secs = Math.ceil(maturesAtSecs - nowMs / 1000);

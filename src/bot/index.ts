@@ -238,6 +238,13 @@ export async function sendStockAlert(userId: string, text: string): Promise<void
   await whatsapp.sendTextMessage(user.phone, text);
 }
 
+/** Send a T-bill notice (paid out, closed early) to a person by user id. Called by the keeper. */
+export async function sendTbillNotice(userId: string, text: string): Promise<void> {
+  const user = await prisma.user.findUnique({ where: { id: userId } });
+  if (!user?.phone) throw new Undeliverable("No phone number for that user");
+  await whatsapp.sendTextMessage(user.phone, text);
+}
+
 /** Tell someone how a recurring buy went. Called by the background scheduler. */
 export async function announceScheduledStockRun(event: RunEvent): Promise<void> {
   const [user, stocks] = await Promise.all([

@@ -6,9 +6,10 @@ import { nearIntents } from "@/services/nearIntents";
 import { setTreasurySigner } from "@/services/withdrawal";
 import { createPrivySigner } from "@/services/privySigner";
 import { startStockScheduler } from "@/services/stockScheduler";
+import { startTbillKeeper } from "@/services/tbillKeeper";
 import { registerConfiguredVenue } from "@/services/stockVenueSetup";
 import { verifyConfiguredModel } from "@/services/llm";
-import { announceScheduledStockRun, sendStockAlert, startAgentMemoryMaintenance } from "@/bot";
+import { announceScheduledStockRun, sendStockAlert, sendTbillNotice, startAgentMemoryMaintenance } from "@/bot";
 import express from "express";
 import cors from "cors";
 import helmet from "helmet";
@@ -144,10 +145,12 @@ async function main() {
 
   // Recurring stock buys, and resolving any stock order left unfinished. Does nothing until a venue is configured.
   const stopStockScheduler = startStockScheduler({ notify: announceScheduledStockRun, notifyUser: sendStockAlert });
+  const stopTbillKeeper = startTbillKeeper({ notify: sendTbillNotice });
   const stopAgentMaintenance = startAgentMemoryMaintenance(); // deletes idle agent conversations hourly (LangGraph engine only)
 
   const shutdown = () => {
     stopStockScheduler();
+    stopTbillKeeper();
     stopAgentMaintenance();
     stopCryptoQueue().finally(() => process.exit(0));
   };

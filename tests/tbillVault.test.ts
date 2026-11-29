@@ -1,7 +1,7 @@
 import { describe, it, expect, afterEach, vi } from "vitest";
 vi.mock("@/config", () => ({ config: { logLevel: "silent" } }));
-import { Account, BASE_FEE, Contract, Keypair, Networks, Address, TransactionBuilder, nativeToScVal, xdr } from "@stellar/stellar-sdk";
-import { checkSigned, submit, toStroops, fromStroops, tbillConfig, setStellarServer, quoteBorrow, COLLATERALS, TbillError, TbillRejected } from "@/services/tbillVault";
+import { Account, BASE_FEE, Contract, Keypair, Networks, Address, TransactionBuilder, nativeToScVal, scValToNative, xdr } from "@stellar/stellar-sdk";
+import { checkSigned, submit, toStroops, fromStroops, tbillConfig, setStellarServer, quoteBorrow, keeperCall, COLLATERALS, TbillError, TbillRejected } from "@/services/tbillVault";
 
 const cfg = tbillConfig();
 const i128 = (n: bigint) => nativeToScVal(n, { type: "i128" });
@@ -139,5 +139,70 @@ describe("what can be locked as collateral", () => {
         await expect(quoteBorrow({ collateral: asset as any, amount: 100, ltvBps: 4000, tenorDays: 91 }), asset).rejects.toThrow("You can borrow against XLM or USDC.");
       }
     } finally { setStellarServer(null); }
+  });
+});
+
+describe("keeperCall: paying out someone else's position", () => {
+  const keeper = Keypair.random();
+  const alice = Keypair.random();
+  afterEach(() => setStellarServer(null));
+
+  /** A network that accepts what it is given and records it. */
+  const network = (opts: { prepareError?: string; result?: bigint } = {}) => {
+    const seen: { tx?: any; sent: number } = { sent: 0 };
+    setStellarServer({
+      getAccount: async (a: string) => new Account(a, "5"),
+      prepareTransaction: async (tx: any) => { if (opts.prepareError) throw new Error(opts.prepareError); return tx; },
+      sendTransaction: async (tx: any) => { seen.tx = tx; seen.sent++; return { status: "PENDING", hash: "KHASH" }; },
+      getTransaction: async () => ({ status: "SUCCESS", returnValue: nativeToScVal(opts.result ?? 4_946_400_000n, { type: "i128" }) }),
+    } as any);
+    return seen;
+  };
+
+  it("is signed and paid for by the KEEPER, names the owner, and returns what the contract paid", async () => {
+    const seen = network();
+    const out = await keeperCall(keeper.secret(), "settle", alice.publicKey(), 3, { pollMs: 1 });
+    expect(out).toEqual({ txHash: "KHASH", amountStroops: 4_946_400_000n });
+    expect(seen.tx.source).toBe(keeper.publicKey());
+    expect(seen.tx.signatures).toHaveLength(1);
+    // It is the vault's `settle` for Alice's position 3: nothing else.
+    const checked = checkSigned(seen.tx.toXDR(), keeper.publicKey(), "settle");
+    expect(checked.ok).toBe(false); // the owner argument is Alice, not the keeper: this is not "a call for the signer"
+    const call = (seen.tx.operations[0] as any).func.invokeContract;
+    expect(call.functionName.toString()).toBe("settle");
+    expect(scValToNative(call.args[0])).toBe(alice.publicKey());
+    expect(scValToNative(call.args[1])).toBe(3);
+  });
+
+  it("can liquidate too", async () => {
+    const seen = network({ result: 61_943_379n });
+    const out = await keeperCall(keeper.secret(), "liquidate", alice.publicKey(), 0, { pollMs: 1 });
+    expect(out.amountStroops).toBe(61_943_379n);
+    expect((seen.tx.operations[0] as any).func.invokeContract.functionName.toString()).toBe("liquidate");
+  });
+
+  it("a position that is not due, already closed or not at risk is refused with the contract's own code, and nothing is sent", async () => {
+    for (const code of [9, 10, 13]) {
+      const seen = network({ prepareError: `HostError: Error(Contract, #${code})` });
+      const err: any = await keeperCall(keeper.secret(), "settle", alice.publicKey(), 0).catch((e) => e);
+      expect(err, `code ${code}`).toBeInstanceOf(TbillError);
+      expect(err.code).toBe(code);
+      expect(seen.sent).toBe(0);
+    }
+  });
+
+  it("a rejected send is an error, not a success", async () => {
+    setStellarServer({
+      getAccount: async (a: string) => new Account(a, "5"),
+      prepareTransaction: async (tx: any) => tx,
+      sendTransaction: async () => ({ status: "ERROR", hash: "X" }),
+    } as any);
+    await expect(keeperCall(keeper.secret(), "settle", alice.publicKey(), 0)).rejects.toBeInstanceOf(TbillError);
+  });
+
+  it("a malformed key fails before anything is asked of the network", async () => {
+    const seen = network();
+    await expect(keeperCall("not-a-secret", "settle", alice.publicKey(), 0)).rejects.toBeTruthy();
+    expect(seen.sent).toBe(0);
   });
 });

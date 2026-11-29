@@ -65,6 +65,9 @@ Set `TIME_SCALE=1` for real time.
 
 ## The app around it
 
+- **Keeper** (`src/services/tbillKeeper.ts`): every 30 seconds it pays out bills that have matured and closes positions
+  past the at-risk line, then messages the person on WhatsApp. Its key (`TBILL_KEEPER_SECRET`) only pays network fees:
+  the contract sends money to the position's owner and nowhere else. Without the key, bills wait for someone to call `settle`.
 - WhatsApp bot (`src/bot/tbills.ts`): *borrow against 100 XLM to buy tbills* (or *200 USDC*) → a quote and a signing link.
   *link stellar wallet G…* ties a wallet to the chat so the page only asks for a signature.
 - API (`src/api/tbills.ts`): `GET /api/tbills/:ref`, `POST …/prepare`, `POST …/submit`.

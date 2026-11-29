@@ -1,4 +1,4 @@
-import { Address, BASE_FEE, Contract, Networks, TransactionBuilder, nativeToScVal, rpc, scValToNative, xdr } from "@stellar/stellar-sdk";
+import { Address, BASE_FEE, Contract, Keypair, Networks, TransactionBuilder, nativeToScVal, rpc, scValToNative, xdr } from "@stellar/stellar-sdk";
 import { createLogger } from "@/utils/logger";
 
 const logger = createLogger("tbill-vault");
@@ -40,7 +40,10 @@ export type Collateral = "XLM" | "USDC";
 export const COLLATERALS: Collateral[] = ["XLM", "USDC"];
 
 /** Something to tell the person, in plain words. Anything else that goes wrong is logged and reported generically. */
-export class TbillError extends Error {}
+export class TbillError extends Error {
+  /** The vault contract's error number, when the refusal came from the contract. */
+  code?: number;
+}
 
 /** The signed transaction was refused BEFORE anything was sent (wrong account, unsigned, not what we prepared): the person can try again. */
 export class TbillRejected extends TbillError {}
@@ -63,7 +66,7 @@ const CONTRACT_ERRORS: Record<number, string> = {
 function explain(error: unknown): TbillError {
   const message = String((error as any)?.message ?? error);
   const code = /Error\(Contract, #(\d+)\)/.exec(message)?.[1];
-  if (code && CONTRACT_ERRORS[Number(code)]) return new TbillError(CONTRACT_ERRORS[Number(code)]);
+  if (code && CONTRACT_ERRORS[Number(code)]) return Object.assign(new TbillError(CONTRACT_ERRORS[Number(code)]), { code: Number(code) });
   // A token refusing the transfer: the account isn't allowed to hold it, or has too little.
   if (/trustline|not authorized|Error\(Contract, #(?:1|8|10)\)/i.test(message)) {
     return new TbillError("Your wallet can't complete that: check it holds enough of the asset, and that your account is approved for the T-bill token.");
@@ -281,19 +284,55 @@ export async function submit(signedXdr: string, owner: string, fn: string, opts:
     throw new TbillError("The Stellar network didn't accept that transaction. Please try again.");
   }
   const hash = sent.hash;
+  const rv = await waitForResult(hash, opts);
+  return { txHash: hash, positionId: rv ? Number(scValToNative(rv)) : NaN, explorerUrl: `${tbillConfig().explorer}/tx/${hash}` };
+}
+
+/** Wait for a sent transaction to settle and return the contract's answer. Throws `pending` if it has not by the end. */
+async function waitForResult(hash: string, opts: { pollMs?: number; attempts?: number } = {}): Promise<xdr.ScVal | undefined> {
+  const s = server();
   const pollMs = opts.pollMs ?? 1500;
   for (let i = 0; i < (opts.attempts ?? 20); i++) {
     const got = await s.getTransaction(hash);
-    if (got.status === "SUCCESS") {
-      const rv = (got as any).returnValue;
-      const positionId = rv ? Number(scValToNative(rv)) : NaN;
-      return { txHash: hash, positionId, explorerUrl: `${tbillConfig().explorer}/tx/${hash}` };
-    }
+    if (got.status === "SUCCESS") return (got as any).returnValue;
     if (got.status === "FAILED") throw new TbillError("The transaction failed on the network, so nothing was locked or bought.");
     await sleep(pollMs);
   }
   // Still pending: the caller keeps the hash and checks again rather than guessing.
   throw Object.assign(new TbillError("The network is still processing that. I'll tell you when it lands."), { pending: true, txHash: hash });
+}
+
+// ----- the keeper: paying out matured bills and closing at-risk positions -----
+
+export type KeeperAction = "settle" | "liquidate";
+
+/**
+ * Call `settle` or `liquidate` for someone else's position, signed and paid for by the KEEPER's own key. The key
+ * is only a fee payer: the contract sends money to the position's owner and nowhere else, and refuses a position
+ * that is not due, so the key has no power over anyone's funds. Returns what the contract returned: for `settle`
+ * the payout, for `liquidate` the collateral taken (both in 7-decimal units).
+ */
+export async function keeperCall(secret: string, action: KeeperAction, owner: string, id: number, opts: { pollMs?: number; attempts?: number } = {}): Promise<{ txHash: string; amountStroops: bigint }> {
+  const cfg = tbillConfig();
+  const s = server();
+  const keeper = Keypair.fromSecret(secret);
+  const account = await s.getAccount(keeper.publicKey());
+  const tx = new TransactionBuilder(account, { fee: BASE_FEE, networkPassphrase: cfg.passphrase })
+    .addOperation(new Contract(cfg.vault).call(action, addr(owner), u32(id)))
+    .setTimeout(120)
+    .build();
+
+  let prepared;
+  try {
+    prepared = await s.prepareTransaction(tx); // refused here if it is not due, already paid, or not at risk
+  } catch (error) {
+    throw explain(error);
+  }
+  prepared.sign(keeper);
+  const sent = await s.sendTransaction(prepared);
+  if (sent.status === "ERROR" || sent.status === "TRY_AGAIN_LATER") throw new TbillError("The Stellar network didn't accept that transaction.");
+  const rv = await waitForResult(sent.hash, opts);
+  return { txHash: sent.hash, amountStroops: rv ? BigInt(scValToNative(rv)) : 0n };
 }
 
 // ----- positions -----
