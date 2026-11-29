@@ -1,0 +1,143 @@
+import { describe, it, expect, afterEach, vi } from "vitest";
+vi.mock("@/config", () => ({ config: { logLevel: "silent" } }));
+import { Account, BASE_FEE, Contract, Keypair, Networks, Address, TransactionBuilder, nativeToScVal, xdr } from "@stellar/stellar-sdk";
+import { checkSigned, submit, toStroops, fromStroops, tbillConfig, setStellarServer, quoteBorrow, COLLATERALS, TbillError, TbillRejected } from "@/services/tbillVault";
+
+const cfg = tbillConfig();
+const i128 = (n: bigint) => nativeToScVal(n, { type: "i128" });
+const u32 = (n: number) => nativeToScVal(n, { type: "u32" });
+
+/** A real transaction calling `fn` on `contract` for `args`, signed (or not) by `signer`. */
+function tx(opts: { source: Keypair; contract?: string; fn?: string; first?: string; sign?: Keypair | null; ops?: number }) {
+  const owner = opts.source.publicKey();
+  const c = new Contract(opts.contract ?? cfg.vault);
+  const builder = new TransactionBuilder(new Account(owner, "100"), { fee: BASE_FEE, networkPassphrase: Networks.TESTNET });
+  for (let i = 0; i < (opts.ops ?? 1); i++) {
+    builder.addOperation(c.call(opts.fn ?? "borrow_and_buy", new Address(opts.first ?? owner).toScVal(), i128(1000000000n), u32(4000), u32(91)));
+  }
+  const built = builder.setTimeout(300).build();
+  if (opts.sign !== null) built.sign(opts.sign ?? opts.source);
+  return built.toXDR();
+}
+
+describe("checkSigned: only the exact transaction we prepared is accepted", () => {
+  const alice = Keypair.random();
+  const mallory = Keypair.random();
+
+  it("accepts our vault's call, from the owner, signed", () => {
+    expect(checkSigned(tx({ source: alice }), alice.publicKey(), "borrow_and_buy").ok).toBe(true);
+  });
+
+  it("refuses an unsigned transaction", () => {
+    const r = checkSigned(tx({ source: alice, sign: null }), alice.publicKey(), "borrow_and_buy");
+    expect(r).toEqual({ ok: false, error: "That transaction isn't signed." });
+  });
+
+  it("refuses one from a different account than the request's wallet", () => {
+    const r = checkSigned(tx({ source: mallory }), alice.publicKey(), "borrow_and_buy");
+    expect(r.ok).toBe(false);
+    expect((r as any).error).toMatch(/isn't from your wallet/);
+  });
+
+  it("refuses a call to another contract (a token, not our vault)", () => {
+    const r = checkSigned(tx({ source: alice, contract: cfg.assets.CNGN }), alice.publicKey(), "borrow_and_buy");
+    expect(r).toEqual({ ok: false, error: "That isn't the transaction we prepared." });
+  });
+
+  it("refuses a different function on our vault", () => {
+    expect(checkSigned(tx({ source: alice, fn: "settle" }), alice.publicKey(), "borrow_and_buy").ok).toBe(false);
+    expect(checkSigned(tx({ source: alice, fn: "buy" }), alice.publicKey(), "borrow_and_buy").ok).toBe(false);
+  });
+
+  it("refuses a call made on behalf of someone else", () => {
+    expect(checkSigned(tx({ source: alice, first: mallory.publicKey() }), alice.publicKey(), "borrow_and_buy").ok).toBe(false);
+  });
+
+  it("refuses a transaction carrying extra operations", () => {
+    expect(checkSigned(tx({ source: alice, ops: 2 }), alice.publicKey(), "borrow_and_buy").ok).toBe(false);
+  });
+
+  it("refuses a call with no arguments at all", () => {
+    const built = new TransactionBuilder(new Account(alice.publicKey(), "1"), { fee: BASE_FEE, networkPassphrase: Networks.TESTNET })
+      .addOperation(new Contract(cfg.vault).call("borrow_and_buy")).setTimeout(30).build();
+    built.sign(alice);
+    expect(checkSigned(built.toXDR(), alice.publicKey(), "borrow_and_buy").ok).toBe(false);
+  });
+
+  it("refuses garbage", () => {
+    expect(checkSigned("not xdr", alice.publicKey(), "buy")).toEqual({ ok: false, error: "That isn't a valid signed transaction." });
+  });
+});
+
+describe("submit: sending it and reading how it ended", () => {
+  const alice = Keypair.random();
+  afterEach(() => setStellarServer(null));
+  const fake = (sendStatus: string, statuses: any[]) => {
+    const calls = { sent: 0, polled: 0 };
+    setStellarServer({
+      sendTransaction: async () => { calls.sent++; return { status: sendStatus, hash: "HASH1" }; },
+      getTransaction: async () => statuses[Math.min(calls.polled++, statuses.length - 1)],
+    } as any);
+    return calls;
+  };
+
+  it("sends once and reads the new position id from the contract's answer", async () => {
+    const calls = fake("PENDING", [{ status: "NOT_FOUND" }, { status: "SUCCESS", returnValue: nativeToScVal(7, { type: "u32" }) }]);
+    const done = await submit(tx({ source: alice }), alice.publicKey(), "borrow_and_buy", { pollMs: 1 });
+    expect(done.positionId).toBe(7);
+    expect(done.txHash).toBe("HASH1");
+    expect(done.explorerUrl).toContain("HASH1");
+    expect(calls.sent).toBe(1);
+  });
+
+  it("refuses a wrong transaction BEFORE sending anything", async () => {
+    const calls = fake("PENDING", [{ status: "SUCCESS" }]);
+    await expect(submit(tx({ source: alice, fn: "settle" }), alice.publicKey(), "borrow_and_buy")).rejects.toBeInstanceOf(TbillRejected);
+    expect(calls.sent).toBe(0);
+  });
+
+  it("a transaction that fails on the network says nothing was locked", async () => {
+    fake("PENDING", [{ status: "FAILED" }]);
+    await expect(submit(tx({ source: alice }), alice.publicKey(), "borrow_and_buy", { pollMs: 1 })).rejects.toThrow(/nothing was locked/);
+  });
+
+  it("a rejected send is reported, not treated as success", async () => {
+    fake("ERROR", []);
+    await expect(submit(tx({ source: alice }), alice.publicKey(), "borrow_and_buy")).rejects.toBeInstanceOf(TbillError);
+  });
+
+  it("one that is still pending keeps its hash instead of being called failed", async () => {
+    fake("PENDING", [{ status: "NOT_FOUND" }]);
+    const err: any = await submit(tx({ source: alice }), alice.publicKey(), "borrow_and_buy", { pollMs: 1, attempts: 3 }).catch((e) => e);
+    expect(err.pending).toBe(true);
+    expect(err.txHash).toBe("HASH1");
+  });
+});
+
+describe("amounts", () => {
+  it("converts to whole stroops and back without float drift", () => {
+    expect(toStroops(100)).toBe(1_000_000_000n);
+    expect(toStroops(0.1234567)).toBe(1_234_567n);
+    expect(fromStroops(toStroops(250.5))).toBe(250.5);
+  });
+  it("refuses zero, negative and non-numbers", () => {
+    for (const bad of [0, -1, NaN, Infinity, 1e-9]) expect(() => toStroops(bad)).toThrow(TbillError);
+  });
+});
+
+describe("what can be locked as collateral", () => {
+  it("is XLM and USDC only", () => {
+    expect(COLLATERALS).toEqual(["XLM", "USDC"]);
+    expect(tbillConfig().assets.XLM).toBeTruthy();
+    expect(tbillConfig().assets.USDC).toBeTruthy();
+  });
+
+  it("refuses cNGN, and anything else, before asking the network anything", async () => {
+    setStellarServer({ getAccount: () => { throw new Error("the network must not be called"); } } as any);
+    try {
+      for (const asset of ["CNGN", "NGNTB", "BTC", ""]) {
+        await expect(quoteBorrow({ collateral: asset as any, amount: 100, ltvBps: 4000, tenorDays: 91 }), asset).rejects.toThrow("You can borrow against XLM or USDC.");
+      }
+    } finally { setStellarServer(null); }
+  });
+});

@@ -1,0 +1,271 @@
+import type { Quote, BorrowQuote, PositionView, Collateral } from "@/services/tbillVault";
+import type { TbillRequestRow } from "@/services/tbillRequests";
+
+// ============================================
+// T-bills in the bot: plain-language buying of tokenized Nigerian T-bills, against assets a person already
+// holds (XLM, cNGN) so nothing is sold. TESTNET.
+//
+//   - The bot quotes, then sends a link. The person signs in THEIR OWN wallet on that page: the bot never has
+//     their keys or their money, and the signature is the confirmation, so there is no YES step in chat.
+//   - A message is only handled when it clearly mentions T-bills, so stocks, invoices and transfers are never hijacked.
+//   - Everything it needs from outside is passed in, so it can be tested without WhatsApp or a database.
+// ============================================
+
+export const TBILLS_HELP = [
+  "*T-bills* (testnet demo)",
+  "Buy tokenized Nigerian T-bills against what you already hold, without selling it:",
+  "",
+  "• *borrow against 100 XLM to buy tbills*: lock XLM, we lend the naira",
+  "• *invest 200 USDC in 182 day tbills*: USDC works too, and you pick the term (91, 182 or 364 days)",
+  "• *my tbills*: what you hold",
+  "• *link stellar wallet G…*: tie your wallet to this chat, so quotes only ask you to sign",
+  "",
+  "You sign in your own wallet. We never hold your keys.",
+].join("\n");
+
+export const DEFAULT_LTV_BPS = 4000;
+const TENORS = [91, 182, 364];
+
+export type TbillIntent =
+  | { action: "help" }
+  | { action: "list" }
+  | { action: "need_amount" }
+  | { action: "unsupported_asset" }
+  | { action: "quote"; kind: "borrow"; collateral: Collateral; amount: number; tenorDays: number; ltvBps: number };
+
+const MENTIONS_TBILLS = /\bt[\s-]?bills?\b|\btreasury[\s-]+bills?\b|\bnigerian\s+t[\s-]?bills?\b/i;
+
+/** "5k" -> 5000, "1,500.50" -> 1500.5. Null when there is no amount. */
+function amountIn(text: string): number | null {
+  const m = /(\d[\d,]*(?:\.\d+)?)\s*(k|m)?\b/i.exec(text.replace(/\b(91|182|364)\s*[- ]?days?\b/gi, " ").replace(/\d+\s*%/g, " ").replace(/\b\d+\s*(?:months?|years?)\b/gi, " "));
+  if (!m) return null;
+  const n = Number(m[1].replace(/,/g, ""));
+  if (!Number.isFinite(n) || n <= 0) return null;
+  return n * (m[2]?.toLowerCase() === "k" ? 1_000 : m[2]?.toLowerCase() === "m" ? 1_000_000 : 1);
+}
+
+function tenorIn(text: string): number {
+  const days = /\b(91|182|364)\s*[- ]?days?\b/i.exec(text);
+  if (days) return Number(days[1]);
+  if (/\b(?:12\s*months?|1\s*year|a\s*year|one\s*year)\b/i.test(text)) return 364;
+  if (/\b(?:6|six)\s*months?\b/i.test(text)) return 182;
+  if (/\b(?:3|three)\s*months?\b/i.test(text)) return 91;
+  return 91;
+}
+
+export type WalletIntent = { action: "link"; address: string } | { action: "show" } | { action: "unlink" } | { action: "bad_address" };
+
+const ADDRESS_IN_TEXT = /\bG[A-Z2-7]{55}\b/;
+const LOOKS_LIKE_ADDRESS = /\bG[A-Z0-9]{20,}\b/;
+
+/**
+ * Linking a Stellar wallet. Narrow on purpose, so a message about the normal wallet balance is never taken:
+ * it must carry a Stellar address, or say "stellar" together with wallet/address.
+ */
+export function parseWallet(text: string): WalletIntent | null {
+  const t = text.trim();
+  const address = ADDRESS_IN_TEXT.exec(t)?.[0];
+  const aboutStellarWallet = /\bstellar\b/i.test(t) && /\b(wallet|address)\b/i.test(t);
+  if (/\bunlink\b|\b(remove|forget|disconnect)\b/i.test(t) && aboutStellarWallet) return { action: "unlink" };
+  if (address && /\b(link|connect|use|set|add|save|my|wallet|address|stellar)\b/i.test(t)) return { action: "link", address };
+  // They tried to link something that is not an address (a typo, a truncated copy): say so rather than ignore it.
+  if (!address && /\b(link|connect|set|add|save)\b/i.test(t) && aboutStellarWallet) {
+    return LOOKS_LIKE_ADDRESS.test(t) ? { action: "bad_address" } : { action: "show" };
+  }
+  if (aboutStellarWallet && /\b(my|show|which|what)\b/i.test(t)) return { action: "show" };
+  return null;
+}
+
+/** What a message about T-bills is asking for, or null when it is not about T-bills at all. */
+export function parseTbills(text: string): TbillIntent | null {
+  const t = text.trim();
+  if (!MENTIONS_TBILLS.test(t)) return null;
+
+  if (/\b(my|show|list|view|check)\b.*\b(t[\s-]?bills?|treasury)/i.test(t) && !/\b(buy|invest|borrow|lock)\b/i.test(t)) return { action: "list" };
+  if (/\b(how|what|explain|help|about)\b/i.test(t) && !/\d/.test(t)) return { action: "help" };
+
+  const amount = amountIn(t);
+  const wantsLoan = /\b(borrow|against|without selling|keep my|lock|collateral)\b/i.test(t);
+  const xlm = /\b(xlm|lumens?|stellar)\b/i.test(t);
+  const usdc = /\b(usdc|usd coin)\b/i.test(t);
+  const cngn = /\b(cngn|c-ngn|naira|ngn)\b/i.test(t);
+
+  if (!/\b(buy|invest|borrow|lock|get|put)\b/i.test(t)) return { action: "help" };
+  if (amount === null) return { action: "need_amount" };
+  const tenorDays = tenorIn(t);
+
+  if (xlm || usdc) {
+    const pct = /(\d{1,2})\s*%/.exec(t);
+    const ltvBps = pct ? Number(pct[1]) * 100 : DEFAULT_LTV_BPS;
+    return { action: "quote", kind: "borrow", collateral: usdc ? "USDC" : "XLM", amount, tenorDays, ltvBps };
+  }
+  // Naira (cNGN) is what the loan is paid in, not something to borrow against: say what does work.
+  if (cngn) return { action: "unsupported_asset" };
+  // An amount but no asset: ask for the asset rather than guess one.
+  return { action: "help" };
+}
+
+const ngn = (n: number) => `₦${n.toLocaleString("en-NG", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+const units = (n: number) => n.toLocaleString("en-US", { maximumFractionDigits: 4 });
+const DEMO_NOTE = "_Testnet demo: no real money moves._";
+
+/** `wallet` is the person's linked wallet (shortened), or null if they have not linked one. */
+export function quoteMessage(q: Quote, link: string, wallet: string | null = null): string {
+  const body = borrowMessage(q, link);
+  const note = wallet
+    ? `Signing with your linked wallet ${wallet}.`
+    : "Tip: send *link stellar wallet G…* once, and next time you only have to sign.";
+  return `${body}\n\n${note}`;
+}
+
+function borrowMessage(q: BorrowQuote, link: string): string {
+  const price = q.collateralValueNgn / q.amount;
+  return [
+    `*A T-bill without selling your ${q.collateral}*`,
+    "",
+    `You lock: ${units(q.amount)} ${q.collateral} (about ${ngn(q.collateralValueNgn)})`,
+    `We lend you: ${ngn(q.borrowNgn)} (${q.ltvBps / 100}% of its value)`,
+    `It buys a ${q.tenorDays}-day T-bill that pays ${ngn(q.faceNgn)}`,
+    `Loan interest: ${ngn(q.interestNgn)}`,
+    `*You earn about ${ngn(q.profitNgn)}*, and your ${q.collateral} comes back at maturity.`,
+    "",
+    `Heads up: if ${q.collateral} falls below about ${ngn(q.atRiskPriceNgn)} (now ${ngn(price)}), the loan is flagged at risk.`,
+    "",
+    `Review and sign in your own wallet:\n${link}`,
+    "",
+    `Your ${q.collateral} stays in your wallet until you sign. The link works for 15 minutes.`,
+    DEMO_NOTE,
+  ].join("\n");
+}
+
+export function resultMessage(row: Pick<TbillRequestRow, "state" | "failure" | "kind" | "collateral" | "amount" | "tenorDays" | "txHash">, txUrl: string | null): string {
+  if (row.state === "confirmed") {
+    const what = `${units(row.amount)} ${row.collateral} is locked and your ${row.tenorDays}-day T-bill is bought.`;
+    return [`✅ *Done.* ${what}`, txUrl ? `Transaction: ${txUrl}` : "", "", "Send *my tbills* to see it."].filter((l, i) => l || i === 2).join("\n");
+  }
+  return `❌ That didn't go through${row.failure ? `: ${row.failure}` : ""}\n\nNothing was locked or bought. Ask me again whenever you like.`;
+}
+
+export function positionsMessage(rows: PositionView[]): string {
+  if (rows.length === 0) return "You don't hold any T-bills yet. Try: *borrow against 100 XLM to buy tbills*.";
+  const lines = rows.map((p) => {
+    const status = p.settled ? "paid out" : p.atRisk ? "⚠️ at risk" : "open";
+    const loan = p.borrowNgn > 0 ? `, borrowed ${ngn(p.borrowNgn)}` : "";
+    return `• #${p.id}: pays ${ngn(p.faceNgn)}${loan} (${status})`;
+  });
+  return `*Your T-bills*\n\n${lines.join("\n")}`;
+}
+
+export interface TbillBotDeps {
+  send(phone: string, text: string): Promise<unknown>;
+  /** The page where a person signs. */
+  linkFor(reference: string): string;
+  quote: {
+    borrow(p: { collateral: Collateral; amount: number; ltvBps: number; tenorDays: number }): Promise<BorrowQuote>;
+  };
+  createRequest(p: { userId: string; quote: Quote }): Promise<{ reference: string }>;
+  /** The Stellar wallet a person linked here: a public address only. */
+  wallet: {
+    get(userId: string): Promise<{ address: string; verified: boolean } | null>;
+    link(userId: string, address: string): Promise<unknown>;
+    unlink(userId: string): Promise<boolean>;
+  };
+  /** The positions of every wallet this person has signed with. */
+  positions(userId: string): Promise<PositionView[]>;
+  /** A message for a failure that should be shown as is (the error's own words), or null for an unexpected one. */
+  userMessage(error: unknown): string | null;
+}
+
+export function createTbillBot(deps: TbillBotDeps) {
+  const say = (phone: string, text: string) => deps.send(phone, text);
+
+  /** True when the message was about T-bills and has been answered; false to let the next handler have it. */
+  const shortOf = (a: string) => `${a.slice(0, 5)}…${a.slice(-4)}`;
+
+  async function handleWallet(phone: string, user: any, intent: WalletIntent): Promise<void> {
+    switch (intent.action) {
+      case "link":
+        try {
+          await deps.wallet.link(user.id, intent.address);
+          await say(phone, `✅ Linked ${shortOf(intent.address)}.\n\nYour T-bill quotes are now tied to this wallet, so the page only asks you to sign, and only this wallet can. Send *unlink stellar wallet* to remove it.`);
+        } catch (error) {
+          await say(phone, deps.userMessage(error) ?? (error as Error)?.message ?? "I couldn't link that wallet. Please try again.");
+        }
+        return;
+      case "unlink":
+        await say(phone, (await deps.wallet.unlink(user.id)) ? "Done, your Stellar wallet is unlinked." : "You don't have a Stellar wallet linked.");
+        return;
+      case "bad_address":
+        await say(phone, "That doesn't look like a complete Stellar address. It starts with G and is 56 characters long. Copy it again from your wallet.");
+        return;
+      case "show": {
+        const link = await deps.wallet.get(user.id);
+        await say(phone, link
+          ? `Your linked Stellar wallet is ${shortOf(link.address)}${link.verified ? " (verified: you've signed with it)" : " (not yet used to sign)"}.`
+          : "You haven't linked a Stellar wallet. Send *link stellar wallet G…* with your address.");
+        return;
+      }
+    }
+  }
+
+  async function tryHandle(phone: string, user: any, text: string): Promise<boolean> {
+    const walletIntent = parseWallet(text);
+    if (walletIntent) {
+      await handleWallet(phone, user, walletIntent);
+      return true;
+    }
+    const intent = parseTbills(text);
+    if (!intent) return false;
+
+    switch (intent.action) {
+      case "help":
+        await say(phone, TBILLS_HELP);
+        return true;
+      case "need_amount":
+        await say(phone, "How much? For example *borrow against 100 XLM to buy tbills*.");
+        return true;
+      case "unsupported_asset":
+        await say(phone, "You can borrow against *XLM* or *USDC* to buy T-bills. The loan itself is paid in naira (cNGN), so cNGN isn't something to borrow against.\n\nTry: *borrow against 100 XLM to buy tbills* or *invest 200 USDC in tbills*.");
+        return true;
+      case "list":
+        try {
+          await say(phone, positionsMessage(await deps.positions(user.id)));
+        } catch (error) {
+          await say(phone, deps.userMessage(error) ?? "I couldn't load your T-bills right now. Please try again.");
+        }
+        return true;
+      case "quote":
+        try {
+          const quote: Quote = await deps.quote.borrow({ collateral: intent.collateral, amount: intent.amount, ltvBps: intent.ltvBps, tenorDays: intent.tenorDays });
+          const { reference } = await deps.createRequest({ userId: user.id, quote });
+          const linked = await deps.wallet.get(user.id).catch(() => null);
+          await say(phone, quoteMessage(quote, deps.linkFor(reference), linked ? shortOf(linked.address) : null));
+        } catch (error) {
+          await say(phone, deps.userMessage(error) ?? "I couldn't price that right now. Please try again in a moment.");
+        }
+        return true;
+    }
+  }
+
+  async function handleCommand(phone: string, user: any, args: string): Promise<boolean> {
+    const a = args.trim();
+    if (!a) {
+      await say(phone, TBILLS_HELP);
+      return true;
+    }
+    // "/tbills my" and "/tbills borrow 100 XLM" read like the plain sentences they stand for.
+    if (await tryHandle(phone, user, /t[\s-]?bills?|treasury/i.test(a) ? a : `${a} tbills`)) return true;
+    await say(phone, TBILLS_HELP);
+    return true;
+  }
+
+  /** `/stellar`: show the linked wallet, `/stellar G…` to link, `/stellar unlink` to remove. */
+  async function handleStellarCommand(phone: string, user: any, args: string): Promise<boolean> {
+    const a = args.trim();
+    const intent: WalletIntent | null = !a ? { action: "show" } : /^unlink|^remove/i.test(a) ? { action: "unlink" } : ADDRESS_IN_TEXT.test(a) ? { action: "link", address: ADDRESS_IN_TEXT.exec(a)![0] } : { action: "bad_address" };
+    await handleWallet(phone, user, intent);
+    return true;
+  }
+
+  return { tryHandle, handleCommand, handleStellarCommand };
+}

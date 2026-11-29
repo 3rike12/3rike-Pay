@@ -1,0 +1,263 @@
+import { describe, it, expect, vi } from "vitest";
+import { parseTbills, parseWallet, createTbillBot, quoteMessage, resultMessage, positionsMessage, DEFAULT_LTV_BPS, TBILLS_HELP } from "@/bot/tbills";
+import type { BorrowQuote, PositionView } from "@/services/tbillVault";
+
+const borrowQuote: BorrowQuote = {
+  kind: "borrow", collateral: "XLM", amount: 100, ltvBps: 4000, tenorDays: 91,
+  collateralValueNgn: 62000, borrowNgn: 24800, faceNgn: 25912.94, interestNgn: 618.3, profitNgn: 494.64, atRiskPriceNgn: 363.12, maxLtvBps: 5000,
+};
+const usdcQuote: BorrowQuote = { ...borrowQuote, collateral: "USDC", amount: 200, collateralValueNgn: 310000, borrowNgn: 124000, faceNgn: 129564.71, interestNgn: 3091.5, profitNgn: 2473.21, atRiskPriceNgn: 1815.6 };
+
+describe("parseTbills: what a message about T-bills is asking for", () => {
+  it("ignores anything that does not mention T-bills, so other commands are never hijacked", () => {
+    for (const t of ["buy 5000 of Nvidia", "send 2000 to mum", "borrow against 100 XLM", "invest 10% of my sales", "my balance", "hi", "treasury report"]) {
+      expect(parseTbills(t), t).toBeNull();
+    }
+  });
+
+  it("borrowing against XLM", () => {
+    expect(parseTbills("borrow against 100 XLM to buy tbills")).toEqual({ action: "quote", kind: "borrow", collateral: "XLM", amount: 100, tenorDays: 91, ltvBps: DEFAULT_LTV_BPS });
+    expect(parseTbills("Invest 250.5 lumens in T-bills without selling")).toMatchObject({ kind: "borrow", collateral: "XLM", amount: 250.5 });
+  });
+
+  it("reads the term in days, months or years", () => {
+    expect(parseTbills("invest 500 XLM in 182 day tbills")).toMatchObject({ amount: 500, tenorDays: 182 });
+    expect(parseTbills("invest 500 XLM in 364-day tbills")).toMatchObject({ tenorDays: 364 });
+    expect(parseTbills("invest in 6 month tbills 100 XLM")).toMatchObject({ amount: 100, tenorDays: 182 });
+    expect(parseTbills("buy 3 months tbills with 100 xlm")).toMatchObject({ amount: 100, tenorDays: 91 });
+    expect(parseTbills("lock 100 xlm for a year of tbills")).toMatchObject({ tenorDays: 364 });
+  });
+
+  it("reads how much to borrow when it is said, and never confuses the percent with the amount", () => {
+    expect(parseTbills("borrow 50% against 100 XLM to buy tbills")).toMatchObject({ amount: 100, ltvBps: 5000 });
+  });
+
+  it("amounts with commas and k", () => {
+    expect(parseTbills("borrow against 10,000 XLM to buy tbills")).toMatchObject({ collateral: "XLM", amount: 10000 });
+    expect(parseTbills("invest 5k usdc in tbills")).toMatchObject({ collateral: "USDC", amount: 5000 });
+    expect(parseTbills("lock 1.5m xlm for tbills")).toMatchObject({ amount: 1_500_000 });
+  });
+
+  it("USDC works like XLM: it is something you hold, and can lock without selling", () => {
+    expect(parseTbills("borrow against 200 USDC to buy tbills")).toEqual({ action: "quote", kind: "borrow", collateral: "USDC", amount: 200, tenorDays: 91, ltvBps: DEFAULT_LTV_BPS });
+    expect(parseTbills("invest 200 usd coin in 182 day tbills")).toMatchObject({ collateral: "USDC", tenorDays: 182 });
+  });
+
+  it("only XLM and USDC can be locked: cNGN (naira) is explained, never quoted", () => {
+    for (const t of ["buy 10000 cNGN of tbills", "borrow against 10000 cNGN to buy tbills", "invest 5000 naira in tbills", "buy 5k ngn tbills"]) {
+      expect(parseTbills(t), t).toEqual({ action: "unsupported_asset" });
+    }
+    // Naira mentioned alongside a real asset does not change what is being locked.
+    expect(parseTbills("borrow against 100 XLM, paid out in naira, to buy tbills")).toMatchObject({ kind: "borrow", collateral: "XLM" });
+  });
+
+  it("asks for what is missing instead of guessing", () => {
+    expect(parseTbills("buy tbills")).toEqual({ action: "need_amount" });
+    expect(parseTbills("buy 5000 tbills")).toEqual({ action: "help" }); // an amount but no asset to lock
+  });
+
+  it("my tbills and questions", () => {
+    expect(parseTbills("my tbills")).toEqual({ action: "list" });
+    expect(parseTbills("show my t-bills")).toEqual({ action: "list" });
+    expect(parseTbills("how do tbills work?")).toEqual({ action: "help" });
+    expect(parseTbills("what are treasury bills")).toEqual({ action: "help" });
+  });
+});
+
+function setup(overrides: Record<string, unknown> = {}) {
+  const sent: string[] = [];
+  const deps: any = {
+    send: vi.fn(async (_p: string, t: string) => void sent.push(t)),
+    linkFor: (ref: string) => `https://3rike.test/invest/${ref}`,
+    quote: { borrow: vi.fn(async () => borrowQuote) },
+    createRequest: vi.fn(async () => ({ reference: "REF123" })),
+    positions: vi.fn(async () => [] as PositionView[]),
+    wallet: { get: vi.fn(async () => null), link: vi.fn(async () => ({})), unlink: vi.fn(async () => true) },
+    userMessage: (e: any) => (e?.userFacing ? e.message : null),
+    ...overrides,
+  };
+  return { bot: createTbillBot(deps), deps, sent };
+}
+const user = { id: "u1", phone: "2348000000000" };
+
+describe("the T-bill bot", () => {
+  it("quotes a loan, records the request, and sends a link to sign (no YES step)", async () => {
+    const { bot, deps, sent } = setup();
+    expect(await bot.tryHandle(user.phone, user, "borrow against 100 XLM to buy tbills")).toBe(true);
+    expect(deps.quote.borrow).toHaveBeenCalledWith({ collateral: "XLM", amount: 100, ltvBps: 4000, tenorDays: 91 });
+    expect(deps.createRequest).toHaveBeenCalledWith({ userId: "u1", quote: borrowQuote });
+    expect(sent).toHaveLength(1);
+    expect(sent[0]).toContain("https://3rike.test/invest/REF123");
+    expect(sent[0]).toContain("₦24,800.00");
+    expect(sent[0]).toContain("₦494.64");
+    expect(sent[0]).toMatch(/own wallet/i);
+    expect(sent[0]).toMatch(/testnet/i);
+  });
+
+  it("quotes a USDC loan the same way", async () => {
+    const { bot, deps, sent } = setup({ quote: { borrow: vi.fn(async () => usdcQuote) } });
+    await bot.tryHandle(user.phone, user, "borrow against 200 usdc to buy tbills");
+    expect(deps.quote.borrow).toHaveBeenCalledWith({ collateral: "USDC", amount: 200, ltvBps: 4000, tenorDays: 91 });
+    expect(sent[0]).toContain("without selling your USDC");
+    expect(sent[0]).toContain("₦124,000.00");
+  });
+
+  it("a cNGN request is explained, with no quote and no request made", async () => {
+    const { bot, deps, sent } = setup();
+    expect(await bot.tryHandle(user.phone, user, "buy 10000 cngn of tbills")).toBe(true);
+    expect(deps.quote.borrow).not.toHaveBeenCalled();
+    expect(deps.createRequest).not.toHaveBeenCalled();
+    expect(sent[0]).toMatch(/XLM.*USDC/);
+    expect(sent[0]).toMatch(/cNGN isn't something to borrow against/);
+  });
+
+  it("does not touch a message that is not about T-bills", async () => {
+    const { bot, deps, sent } = setup();
+    expect(await bot.tryHandle(user.phone, user, "buy 5000 of Nvidia")).toBe(false);
+    expect(sent).toHaveLength(0);
+    expect(deps.createRequest).not.toHaveBeenCalled();
+  });
+
+  it("makes no request when the quote is refused, and says why in the error's own words", async () => {
+    const refused = Object.assign(new Error("You can borrow at most 50% of what you lock."), { userFacing: true });
+    const { bot, deps, sent } = setup({ quote: { borrow: vi.fn(async () => { throw refused; }), buy: vi.fn() } });
+    await bot.tryHandle(user.phone, user, "borrow 90% against 100 XLM to buy tbills");
+    expect(deps.createRequest).not.toHaveBeenCalled();
+    expect(sent[0]).toBe("You can borrow at most 50% of what you lock.");
+  });
+
+  it("an unexpected failure is reported generically, never as a raw error", async () => {
+    const { bot, sent } = setup({ quote: { borrow: vi.fn(async () => { throw new Error("ECONNRESET 10.0.0.4:443"); }), buy: vi.fn() } });
+    await bot.tryHandle(user.phone, user, "borrow against 100 XLM to buy tbills");
+    expect(sent[0]).not.toMatch(/ECONNRESET|10\.0/);
+    expect(sent[0]).toMatch(/try again/i);
+  });
+
+  it("asks how much when there is no amount, and shows help for questions", async () => {
+    const { bot, sent } = setup();
+    await bot.tryHandle(user.phone, user, "buy tbills");
+    await bot.tryHandle(user.phone, user, "how do tbills work");
+    expect(sent[0]).toMatch(/how much/i);
+    expect(sent[1]).toBe(TBILLS_HELP);
+  });
+
+  it("lists the person's positions", async () => {
+    const pos: PositionView = { id: 0, faceNgn: 25912.94, borrowNgn: 24800, interestNgn: 618.3, collateralUnits: 100, collateralToken: "C...", maturesAt: 1, settled: false, ltvBps: 4099, atRisk: false };
+    const { bot, deps, sent } = setup({ positions: vi.fn(async () => [pos]) });
+    await bot.tryHandle(user.phone, user, "my tbills");
+    expect(deps.positions).toHaveBeenCalledWith("u1");
+    expect(sent[0]).toContain("₦25,912.94");
+    expect(sent[0]).toContain("open");
+  });
+
+  it("/tbills: help alone, and sub-commands read like sentences", async () => {
+    const { bot, sent } = setup();
+    await bot.handleCommand(user.phone, user, "");
+    await bot.handleCommand(user.phone, user, "my");
+    await bot.handleCommand(user.phone, user, "borrow against 100 XLM");
+    expect(sent[0]).toBe(TBILLS_HELP);
+    expect(sent[1]).toMatch(/don't hold any T-bills/);
+    expect(sent[2]).toContain("invest/REF123");
+  });
+});
+
+describe("messages", () => {
+  it("a loan quote shows the price at which it becomes at risk", () => {
+    const m = quoteMessage(borrowQuote, "https://x/y");
+    expect(m).toContain("₦363.12");
+    expect(m).toContain("now ₦620.00");
+  });
+
+  it("confirmed and failed results", () => {
+    const base = { collateral: "XLM", amount: 100, tenorDays: 91, txHash: "abc" };
+    const ok = resultMessage({ ...base, state: "confirmed", failure: null }, "https://stellar.expert/tx/abc");
+    expect(ok).toContain("100 XLM is locked");
+    expect(ok).toContain("https://stellar.expert/tx/abc");
+    const bad = resultMessage({ ...base, state: "failed", failure: "There are no T-bills left in stock right now." }, null);
+    expect(bad).toContain("Nothing was locked or bought");
+    expect(bad).toContain("no T-bills left");
+  });
+
+  it("an at-risk position is flagged", () => {
+    const m = positionsMessage([{ id: 1, faceNgn: 1000, borrowNgn: 500, interestNgn: 10, collateralUnits: 1, collateralToken: "C", maturesAt: 1, settled: false, ltvBps: 8000, atRisk: true }]);
+    expect(m).toContain("at risk");
+  });
+});
+
+const GADDR = "GDV2MBP3RC6GJMEAD4OGF4V5OB3YXHCGT4S2XQO32NIHGZZ7MNAKJ6Q4";
+
+describe("parseWallet: linking a Stellar wallet", () => {
+  it("a message with a Stellar address and link words links it", () => {
+    expect(parseWallet(`link stellar wallet ${GADDR}`)).toEqual({ action: "link", address: GADDR });
+    expect(parseWallet(`my wallet is ${GADDR}`)).toEqual({ action: "link", address: GADDR });
+    expect(parseWallet(GADDR)).toBeNull(); // a bare address with no words is not enough to act on
+    expect(parseWallet(`use ${GADDR}`)).toEqual({ action: "link", address: GADDR });
+  });
+
+  it("is narrow: ordinary wallet talk is never taken", () => {
+    for (const t of ["what is my wallet balance", "top up my wallet", "wallet", "show my balance", "link my bank account", "borrow against 100 XLM", "my stellar friend", "hi"]) {
+      expect(parseWallet(t), t).toBeNull();
+    }
+  });
+
+  it("asks to see it, and to remove it", () => {
+    expect(parseWallet("which stellar wallet do I have linked")).toEqual({ action: "show" });
+    expect(parseWallet("show my stellar wallet")).toEqual({ action: "show" });
+    expect(parseWallet("unlink stellar wallet")).toEqual({ action: "unlink" });
+    expect(parseWallet("remove my stellar address")).toEqual({ action: "unlink" });
+  });
+
+  it("says so when the address is incomplete, instead of ignoring it", () => {
+    expect(parseWallet("link stellar wallet GDV2MBP3RC6GJMEAD4OGF4V5OB3Y")).toEqual({ action: "bad_address" });
+    expect(parseWallet("link stellar wallet")).toEqual({ action: "show" });
+  });
+});
+
+describe("the bot and the linked wallet", () => {
+  it("links the wallet and says it is now tied to quotes", async () => {
+    const { bot, deps, sent } = setup();
+    expect(await bot.tryHandle(user.phone, user, `link stellar wallet ${GADDR}`)).toBe(true);
+    expect(deps.wallet.link).toHaveBeenCalledWith("u1", GADDR);
+    expect(sent[0]).toContain("GDV2M…J6Q4");
+    expect(sent[0]).not.toContain(GADDR); // the full address is not echoed back
+    expect(sent[0]).toMatch(/only this wallet/i);
+  });
+
+  it("a refused link says why", async () => {
+    const { bot, sent } = setup({ wallet: { get: vi.fn(), link: vi.fn(async () => { throw new Error("That doesn't look like a Stellar address."); }), unlink: vi.fn() } });
+    await bot.tryHandle(user.phone, user, `link stellar wallet ${GADDR}`);
+    expect(sent[0]).toBe("That doesn't look like a Stellar address.");
+  });
+
+  it("a quote names the linked wallet, or tells you how to link one", async () => {
+    const linked = setup({ wallet: { get: vi.fn(async () => ({ address: GADDR, verified: true })), link: vi.fn(), unlink: vi.fn() } });
+    await linked.bot.tryHandle(user.phone, user, "borrow against 100 XLM to buy tbills");
+    expect(linked.sent[0]).toContain("linked wallet GDV2M…J6Q4");
+
+    const plain = setup();
+    await plain.bot.tryHandle(user.phone, user, "borrow against 100 XLM to buy tbills");
+    expect(plain.sent[0]).toMatch(/link stellar wallet/i);
+  });
+
+  it("shows, and removes, the linked wallet", async () => {
+    const { bot, deps, sent } = setup({ wallet: { get: vi.fn(async () => ({ address: GADDR, verified: false })), link: vi.fn(), unlink: vi.fn(async () => true) } });
+    await bot.tryHandle(user.phone, user, "show my stellar wallet");
+    await bot.tryHandle(user.phone, user, "unlink stellar wallet");
+    expect(sent[0]).toContain("GDV2M…J6Q4");
+    expect(sent[0]).toMatch(/not yet used to sign/);
+    expect(deps.wallet.unlink).toHaveBeenCalledWith("u1");
+    expect(sent[1]).toMatch(/unlinked/);
+  });
+
+  it("/stellar works as a command", async () => {
+    const { bot, deps, sent } = setup();
+    await bot.handleStellarCommand(user.phone, user, "");
+    await bot.handleStellarCommand(user.phone, user, GADDR);
+    await bot.handleStellarCommand(user.phone, user, "unlink");
+    await bot.handleStellarCommand(user.phone, user, "GDV2MB");
+    expect(sent[0]).toMatch(/haven't linked/);
+    expect(deps.wallet.link).toHaveBeenCalledWith("u1", GADDR);
+    expect(sent[2]).toMatch(/unlinked/);
+    expect(sent[3]).toMatch(/complete Stellar address/);
+  });
+});

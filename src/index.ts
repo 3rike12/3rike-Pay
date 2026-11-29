@@ -1,4 +1,5 @@
 import { payApiRouter } from "@/api/pay";
+import { tbillsApiRouter } from "@/api/tbills";
 import { startCryptoSweeper } from "@/services/cryptoSweep";
 import { startCryptoQueue, stopCryptoQueue } from "@/services/cryptoQueue";
 import { nearIntents } from "@/services/nearIntents";
@@ -75,6 +76,7 @@ app.get("/health", (_req: express.Request, res: express.Response) => {
 // API Routes
 // ============================================
 app.use("/api/pay", payApiRouter);
+app.use("/api/tbills", tbillsApiRouter);
 app.use("/webhook", webhooksRouter);
 app.use("/webhook/notify", notifyRouter);
 app.use("/webhook/flow/kyc", flowRouter);

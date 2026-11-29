@@ -35,6 +35,10 @@ import { requestWithdrawal, scheduleWithdrawalVerification } from "@/services/wi
 import { checkLimits } from "@/rails/limits";
 import { randomUUID } from "crypto";
 import { createStockBot } from "@/bot/stocks";
+import { createTbillBot, resultMessage as tbillResultMessage } from "@/bot/tbills";
+import * as tbillVault from "@/services/tbillVault";
+import * as tbillRequests from "@/services/tbillRequests";
+import * as tbillWallet from "@/services/tbillWallet";
 import { getStocks, type StockToken } from "@/services/stocks";
 import { positions } from "@/services/positions";
 import * as stockOrders from "@/services/stockOrders";
@@ -252,6 +256,31 @@ stockOrders.setOrderListener(async (order) => {
   if (!user?.phone) return;
   const message = stockBot.settledMessage(order, stocks.find((s) => s.address === order.tokenAddress));
   if (message) await whatsapp.sendTextMessage(user.phone, message);
+});
+
+// T-bills: quote in chat, sign in the person's own wallet on a page we link to.
+const tbillBot = createTbillBot({
+  send: (phone, text) => whatsapp.sendTextMessage(phone, text),
+  linkFor: (reference) => `${(process.env.TBILL_PAGE_URL || config.app.baseUrl || "https://pay.3rike.com").replace(/\/$/, "")}/invest/${encodeURIComponent(reference)}`,
+  quote: { borrow: (p) => tbillVault.quoteBorrow(p) },
+  createRequest: (p) => tbillRequests.createRequest(p),
+  wallet: { get: (userId) => tbillWallet.getLink(userId), link: (userId, address) => tbillWallet.linkWallet(userId, address), unlink: (userId) => tbillWallet.unlinkWallet(userId) },
+  positions: async (userId) => {
+    // The linked wallet, and every wallet this person has signed with. Their keys are never ours; we only know public addresses.
+    const signed = await (prisma as any).tbillRequest.findMany({ where: { userId, state: "confirmed", owner: { not: null } }, select: { owner: true } });
+    const linked = await tbillWallet.getLink(userId);
+    const owners = [...new Set<string>([...(linked ? [linked.address] : []), ...signed.map((r: { owner: string }) => r.owner)])].slice(0, 3);
+    return (await Promise.all(owners.map((o) => tbillVault.listPositions(o)))).flat();
+  },
+  userMessage: (error) => (error instanceof tbillVault.TbillError ? error.message : null),
+});
+
+// A signing that finishes (or fails) on the web page is announced to the person here, once.
+tbillRequests.setRequestListener(async (row) => {
+  const user = await prisma.user.findUnique({ where: { id: row.userId } });
+  if (!user?.phone) return;
+  const txUrl = row.txHash ? `${tbillVault.tbillConfig().explorer}/tx/${row.txHash}` : null;
+  await whatsapp.sendTextMessage(user.phone, tbillResultMessage(row, txUrl));
 });
 
 type FlowData = Record<string, unknown>;
@@ -1227,6 +1256,9 @@ const SLASH_COMMANDS: Record<string, SlashHandler> = {
   stocks: (phone, user) => stockBot.handleCommand(phone, user, "stocks", ""),
   stock: (phone, user, args) => stockBot.handleCommand(phone, user, "stock", args || ""),
   portfolio: (phone, user) => stockBot.handleCommand(phone, user, "portfolio", ""),
+  tbills: (phone, user, args) => tbillBot.handleCommand(phone, user, args || ""),
+  tbill: (phone, user, args) => tbillBot.handleCommand(phone, user, args || ""),
+  stellar: (phone, user, args) => tbillBot.handleStellarCommand(phone, user, args || ""),
   cashout: (phone, user, args) => handleCashoutCommand(phone, user, args || ""),
   tobank: (phone, user, args) => handleCashoutCommand(phone, user, args || ""),
   balance: handleCheckBalance,
@@ -1565,6 +1597,8 @@ async function handleIdle(phone: string, user: any, action?: string, text?: stri
 
   // Stocks come first among the free-text handlers: it recognises only messages that are
   // clearly about stocks and returns false for everything else, so nothing below is hijacked.
+  // T-bills go first: they only answer messages that mention T-bills, and "tbills" must not be mistaken for a stock name.
+  if (text && !action && (await tbillBot.tryHandle(phone, user, text))) return true;
   if (text && !action && (await stockBot.tryHandle(phone, user, text))) return true;
 
   // A retried confirmation tap can arrive after the invoice flow completed and

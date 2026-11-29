@@ -50,11 +50,11 @@ The Vercel project serves the marketing site at `https://3rike.com` and the paym
 **EC2 API**
 
 1. Point `api-pay.3rike.com` to the EC2 public IP. Allow inbound TCP 80 and 443 for Caddy, and restrict SSH to your admin IP. Do not expose the app, Redis, or database ports publicly.
-2. Clone the repository on EC2, create `.env` from `.env.example`, and set production values. In particular, use a reachable Postgres `DATABASE_URL`, `PUBLIC_BASE_URL=https://3rike.com`, `API_DOMAIN=api-pay.3rike.com`, a strong `AGENT_DB_PASSWORD`, and the existing provider secrets.
+2. Clone the repository on EC2, create `.env` from `.env.example`, and set production values. In particular, use a reachable Postgres `DATABASE_URL`, `PUBLIC_BASE_URL=https://pay.3rike.com`, `API_DOMAIN=api-pay.3rike.com`, a strong `AGENT_DB_PASSWORD`, and the existing provider secrets.
 3. Run `docker compose --profile edge up -d --build`. The image builds only the API; Caddy obtains and renews TLS certificates and proxies the API domain to the private app port. Redis and agent memory stay on the Compose network and persistent volumes.
 4. For later releases, run `git pull` and `docker compose --profile edge up -d --build`, then inspect `docker compose ps` and `docker compose logs --tail=100 app caddy`.
 
-The API already permits browser cross-origin requests. WhatsApp invoices use the Vercel root domain because `PUBLIC_BASE_URL` is set to `https://3rike.com`.
+The API already permits browser cross-origin requests. WhatsApp invoice and T-bill signing links use `PUBLIC_BASE_URL`, which is `https://pay.3rike.com` (the Vercel project that serves `/pay` and `/invest`).
 
 Other checks:
 - `npm test` : the unit tests (the 6 that need a local Redis skip themselves when none is running).

@@ -550,3 +550,47 @@ model StockSweep {
   tokenAddress String?                     // one stock; empty means follow the target mix
   createdAt    DateTime @default(now())
 }
+
+// ============================================
+// Tokenized Nigerian T-bills (Stellar testnet), bought through the TbillVault contract.
+// The app never holds the user's keys or funds: a request is a quote and a link. The user
+// connects their own wallet on that page and signs the transaction, and the vault contract
+// (not this database) holds the collateral. This row only remembers who asked, what was
+// quoted, and how it ended, so the bot can say so.
+//   created -> prepared (a transaction was built for a wallet) -> submitted -> confirmed | failed | expired
+// ============================================
+model TbillRequest {
+  id           String    @id @default(uuid())
+  reference    String    @unique
+  userId       String
+  kind         String                        // borrow | buy
+  collateral   String                        // XLM | USDC | CNGN (borrow: the asset locked; buy: CNGN paid)
+  amount       Float                         // whole units of `collateral`
+  ltvBps       Int       @default(0)
+  tenorDays    Int
+  quote        Json                          // what the user was shown, frozen at request time
+  owner        String?                       // the Stellar address that signed
+  txHash       String?
+  positionId   Int?
+  state        String    @default("created")
+  failure      String?
+  expiresAt    DateTime
+  createdAt    DateTime  @default(now())
+  updatedAt    DateTime  @updatedAt
+
+  @@index([userId])
+  @@index([state])
+}
+
+// ============================================
+// The Stellar wallet a person linked in WhatsApp (a PUBLIC address only: never a key).
+// Quotes are tied to it, so only that wallet can sign them. It is "verified" once that wallet has
+// actually signed a request for this person; before that it is just what they told us.
+// ============================================
+model StellarLink {
+  userId    String   @id
+  address   String
+  verified  Boolean  @default(false)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+}
