@@ -36,6 +36,7 @@ vi.mock("@/services/cryptoInvoice", () => ({
 const getInvoiceByReference = vi.fn();
 vi.mock("@/services/invoice", () => ({ getInvoiceByReference: (...a: any[]) => getInvoiceByReference(...a), settleInvoicePayment: vi.fn() }));
 
+import { config } from "@/config";
 import { payApiRouter } from "@/api/pay";
 
 describe("pay API: payment-link QR", () => {

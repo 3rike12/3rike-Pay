@@ -20,3 +20,7 @@
 .inv-state .mark { font-size: 40px; line-height: 1; }
 .inv-state a { color: var(--accent); }
 .inv-testnet { display: inline-block; font-size: 12px; padding: 3px 9px; border-radius: 999px; background: var(--soft); border: 1px solid var(--line); color: var(--muted); margin-bottom: 10px; }
+.inv-brand { display: flex; align-items: center; gap: 10px; font-weight: 650; margin: 4px 4px 14px; }
+.inv-brand img { border-radius: 8px; }
+.inv-next { font-size: 14px; margin: 12px 0 0; color: var(--text); }
+.inv-state .inv-next { text-align: center; }

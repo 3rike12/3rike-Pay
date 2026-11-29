@@ -1,5 +1,5 @@
 import { describe, it, expect, vi } from "vitest";
-import { parseTbills, parseWallet, createTbillBot, quoteMessage, resultMessage, positionsMessage, DEFAULT_LTV_BPS, TBILLS_HELP } from "@/bot/tbills";
+import { parseTbills, parseWallet, createTbillBot, quoteMessage, resultMessage, positionsMessage, timeLeft, DEFAULT_LTV_BPS, TBILLS_HELP } from "@/bot/tbills";
 import type { BorrowQuote, PositionView } from "@/services/tbillVault";
 
 const borrowQuote: BorrowQuote = {
@@ -142,12 +142,13 @@ describe("the T-bill bot", () => {
   });
 
   it("lists the person's positions", async () => {
-    const pos: PositionView = { id: 0, faceNgn: 25912.94, borrowNgn: 24800, interestNgn: 618.3, collateralUnits: 100, collateralToken: "C...", maturesAt: 1, settled: false, ltvBps: 4099, atRisk: false };
+    const pos: PositionView = { id: 0, faceNgn: 25912.94, borrowNgn: 24800, interestNgn: 618.3, collateralUnits: 100, collateralToken: "C...", collateralSymbol: "XLM", maturesAt: 1, settled: false, ltvBps: 4099, atRisk: false };
     const { bot, deps, sent } = setup({ positions: vi.fn(async () => [pos]) });
     await bot.tryHandle(user.phone, user, "my tbills");
     expect(deps.positions).toHaveBeenCalledWith("u1");
+    expect(sent[0]).toContain("100 XLM locked");
     expect(sent[0]).toContain("₦25,912.94");
-    expect(sent[0]).toContain("open");
+    expect(sent[0]).toContain("ready to pay out"); // maturesAt is long past in this fixture
   });
 
   it("/tbills: help alone, and sub-commands read like sentences", async () => {
@@ -179,7 +180,7 @@ describe("messages", () => {
   });
 
   it("an at-risk position is flagged", () => {
-    const m = positionsMessage([{ id: 1, faceNgn: 1000, borrowNgn: 500, interestNgn: 10, collateralUnits: 1, collateralToken: "C", maturesAt: 1, settled: false, ltvBps: 8000, atRisk: true }]);
+    const m = positionsMessage([{ id: 1, faceNgn: 1000, borrowNgn: 500, interestNgn: 10, collateralUnits: 1, collateralToken: "C", collateralSymbol: "XLM", maturesAt: 1, settled: false, ltvBps: 8000, atRisk: true }]);
     expect(m).toContain("at risk");
   });
 });
@@ -259,5 +260,45 @@ describe("the bot and the linked wallet", () => {
     expect(deps.wallet.link).toHaveBeenCalledWith("u1", GADDR);
     expect(sent[2]).toMatch(/unlinked/);
     expect(sent[3]).toMatch(/complete Stellar address/);
+  });
+});
+
+describe("how positions read in chat", () => {
+  const now = 1_000_000_000_000; // ms
+  const secs = now / 1000;
+  const pos = (over: Partial<PositionView>): PositionView => ({ id: 0, faceNgn: 25912.94, borrowNgn: 24800, interestNgn: 618.3, collateralUnits: 100, collateralToken: "C", collateralSymbol: "XLM", maturesAt: secs + 3 * 86400, settled: false, ltvBps: 4000, atRisk: false, ...over });
+
+  it("says what is locked, what it pays, and when", () => {
+    expect(positionsMessage([pos({})], now)).toContain("• 100 XLM locked → pays ₦25,912.94 · matures in 3 days");
+    expect(positionsMessage([pos({ collateralUnits: 200, collateralSymbol: "USDC" })], now)).toContain("200 USDC locked");
+  });
+
+  it("a matured one says it is ready to pay out; a finished one says it is closed", () => {
+    expect(positionsMessage([pos({ maturesAt: secs - 1 })], now)).toContain("ready to pay out");
+    expect(positionsMessage([pos({ settled: true })], now)).toContain("paid out or closed");
+  });
+
+  it("at risk wins over the countdown", () => {
+    expect(positionsMessage([pos({ atRisk: true })], now)).toContain("⚠️ at risk");
+  });
+
+  it("timeLeft picks a readable unit and never shows zero or negative", () => {
+    expect(timeLeft(secs + 40, now)).toBe("in 40 s");
+    expect(timeLeft(secs + 600, now)).toBe("in 10 min");
+    expect(timeLeft(secs + 5 * 3600, now)).toBe("in 5 h");
+    expect(timeLeft(secs + 91 * 86400, now)).toBe("in 91 days");
+    expect(timeLeft(secs, now)).toBeNull();
+    expect(timeLeft(secs - 500, now)).toBeNull();
+  });
+});
+
+describe("the quote message", () => {
+  it("says the loan is spent on the bill, not paid out, and states the real risk", () => {
+    const m = quoteMessage(borrowQuote, "https://x/y");
+    expect(m).toContain("Loan, spent on the bill");
+    expect(m).not.toMatch(/We lend you/);
+    expect(m).toContain("5% fee");
+    expect(m).toContain("Nothing is sold");
+    expect(m).toContain("in 91 days");
   });
 });

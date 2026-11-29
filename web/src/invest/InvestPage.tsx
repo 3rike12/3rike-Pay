@@ -50,7 +50,7 @@ export default function InvestPage({ reference }: { reference: string }) {
 
   const load = useCallback(async () => {
     try { setView(await call<View>(encodeURIComponent(reference))); setLoadError(""); }
-    catch (e: any) { setLoadError(e.message); }
+    catch (e: any) { setLoadError(/not found/i.test(e.message) ? "We couldn't find that request. Ask the bot for a new quote." : e.message); }
   }, [reference]);
 
   useEffect(() => { if (reference) load(); else setLoadError("This link isn't valid."); }, [load, reference]);
@@ -93,12 +93,14 @@ export default function InvestPage({ reference }: { reference: string }) {
 
   if (view.state === "confirmed") {
     return <Shell><State mark="✅" title="Done" body={`${units(view.quote.amount)} ${view.quote.collateral} is locked and your ${view.quote.tenorDays}-day T-bill is bought.`}>
+      <p className="inv-next">After {view.quote.tenorDays} days your {view.quote.collateral} comes back and you get about <b>{ngn(view.quote.profitNgn)}</b> of profit, paid in cNGN.</p>
       {view.txUrl && <p><a href={view.txUrl} target="_blank" rel="noreferrer">See it on the Stellar ledger</a></p>}
       <p className="muted">You can close this page. We've sent you the result on WhatsApp.</p>
     </State></Shell>;
   }
-  if (view.state === "failed") return <Shell><State mark="❌" title="That didn't go through" body={`${view.failure || "The transaction failed."} Nothing was locked or bought. Ask the bot for a new quote.`} /></Shell>;
-  if (view.state === "expired") return <Shell><State mark="⌛" title="This link has expired" body="Quotes last 15 minutes. Ask the bot for a new one." /></Shell>;
+  const again = `borrow against ${units(view.quote.amount)} ${view.quote.collateral} to buy tbills`;
+  if (view.state === "failed") return <Shell><State mark="❌" title="That didn't go through" body={`${view.failure || "The transaction failed."} Nothing was locked or bought.`}><p className="inv-next">To try again, send the bot: <b>{again}</b></p></State></Shell>;
+  if (view.state === "expired") return <Shell><State mark="⌛" title="This link has expired" body="Quotes last 15 minutes, because prices move."><p className="inv-next">For a fresh one, send the bot: <b>{again}</b></p></State></Shell>;
   if (view.state === "submitted") return <Shell><State mark="⏳" title="Waiting for the network" body="Your transaction was sent. This takes a few seconds." /></Shell>;
 
   const q = view.quote;
@@ -110,18 +112,17 @@ export default function InvestPage({ reference }: { reference: string }) {
       <div className="card">
         <span className="inv-testnet">{view.network.name} · demo, no real money</span>
         <h1 className="inv-title">A T-bill without selling your {q.collateral}</h1>
-        <p className="inv-lead">You keep your {q.collateral}. It's locked while the T-bill runs, then returned.</p>
-        <div className="inv-big">{ngn(q.profitNgn)}</div>
-        <div className="sub">what you earn after the loan costs</div>
+        <p className="inv-lead">You keep owning your {q.collateral}. It's locked while the T-bill runs, then returned to you. Nothing is sold.</p>
+        <div className="inv-big">+{ngn(q.profitNgn)}</div>
+        <div className="sub">what you earn in {q.tenorDays} days, after {ngn(q.interestNgn)} loan interest</div>
         <dl className="inv-rows">
           <div className="r"><dt>You lock</dt><dd>{units(q.amount)} {q.collateral}</dd></div>
           <div className="r"><dt>Worth about</dt><dd>{ngn(q.collateralValueNgn)}</dd></div>
-          <div className="r"><dt>We lend you ({q.ltvBps / 100}%)</dt><dd>{ngn(q.borrowNgn)}</dd></div>
+          <div className="r"><dt>Loan, spent on the bill ({q.ltvBps / 100}%)</dt><dd>{ngn(q.borrowNgn)}</dd></div>
           <div className="r"><dt>{q.tenorDays}-day T-bill pays</dt><dd>{ngn(q.faceNgn)}</dd></div>
-          <div className="r"><dt>Loan interest</dt><dd>{ngn(q.interestNgn)}</dd></div>
-          <div className="r earn"><dt>You earn</dt><dd>{ngn(q.profitNgn)}</dd></div>
+          <div className="r"><dt>Loan interest</dt><dd>−{ngn(q.interestNgn)}</dd></div>
         </dl>
-        <p className="inv-warn">Flagged at risk if {q.collateral} falls below about {ngn(q.atRiskPriceNgn)}.</p>
+        <p className="inv-warn">If {q.collateral} falls below about {ngn(q.atRiskPriceNgn)}, the position can be closed early. You'd lose the loan interest and a 5% fee, never the whole {q.collateral}.</p>
 
         {address ? (
           <div className="inv-wallet"><span>Wallet <code>{short(address)}</code></span><button className="inv-btn ghost" style={{ width: "auto", margin: 0, padding: "6px 12px", fontSize: 14 }} onClick={connect} disabled={!!busy}>Change</button></div>
@@ -133,7 +134,7 @@ export default function InvestPage({ reference }: { reference: string }) {
         {error && <p className="inv-err">{error}</p>}
 
         {!address
-          ? <button className="inv-btn" onClick={connect} disabled={!!busy}>{busy === "connect" ? "Opening wallets…" : "Connect your wallet"}</button>
+          ? <button className="inv-btn" onClick={connect} disabled={!!busy}>{busy === "connect" ? "Opening wallets…" : view.wallet ? "Connect your linked wallet" : "Connect your wallet"}</button>
           : <button className="inv-btn" onClick={sign} disabled={!!busy || !!mismatch}>{busy === "sign" ? "Check your wallet…" : "Sign and buy"}</button>}
         <p className="inv-note">Your wallet asks you to approve it. We never see your keys.</p>
       </div>
@@ -142,7 +143,12 @@ export default function InvestPage({ reference }: { reference: string }) {
 }
 
 function Shell({ children }: { children: React.ReactNode }) {
-  return <main>{children}</main>;
+  return (
+    <main>
+      <header className="inv-brand"><img src="/mark.png" alt="" width={28} height={28} /><span>3rike Pay</span></header>
+      {children}
+    </main>
+  );
 }
 
 function State({ mark, title, body, children }: { mark: string; title: string; body: string; children?: React.ReactNode }) {

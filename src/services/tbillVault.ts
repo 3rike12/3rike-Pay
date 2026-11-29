@@ -305,12 +305,16 @@ export interface PositionView {
   interestNgn: number;
   collateralUnits: number;
   collateralToken: string;
+  /** "XLM" or "USDC" when the token is one we know, else a shortened contract id. */
+  collateralSymbol: string;
   maturesAt: number; // unix seconds
   settled: boolean;
   /** Loan-to-value in basis points at today's price; 0 for a plain purchase. */
   ltvBps: number;
   atRisk: boolean;
 }
+
+const symbolOf = (contract: string): string => Object.entries(tbillConfig().assets).find(([, c]) => c === contract)?.[0] ?? `${contract.slice(0, 4)}…`;
 
 export async function listPositions(owner: string): Promise<PositionView[]> {
   const count = Number(await read("count", addr(owner)));
@@ -325,6 +329,7 @@ export async function listPositions(owner: string): Promise<PositionView[]> {
       interestNgn: naira(BigInt(p.interest)),
       collateralUnits: fromStroops(BigInt(p.collateral_amount)),
       collateralToken: String(p.collateral_token),
+      collateralSymbol: symbolOf(String(p.collateral_token)),
       maturesAt: Number(p.matures_at),
       settled: !!p.settled,
       ltvBps: Number(ltv),

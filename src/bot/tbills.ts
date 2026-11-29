@@ -124,12 +124,13 @@ function borrowMessage(q: BorrowQuote, link: string): string {
     `*A T-bill without selling your ${q.collateral}*`,
     "",
     `You lock: ${units(q.amount)} ${q.collateral} (about ${ngn(q.collateralValueNgn)})`,
-    `We lend you: ${ngn(q.borrowNgn)} (${q.ltvBps / 100}% of its value)`,
-    `It buys a ${q.tenorDays}-day T-bill that pays ${ngn(q.faceNgn)}`,
+    `Loan, spent on the bill: ${ngn(q.borrowNgn)} (${q.ltvBps / 100}%)`,
+    `The ${q.tenorDays}-day T-bill pays: ${ngn(q.faceNgn)}`,
     `Loan interest: ${ngn(q.interestNgn)}`,
-    `*You earn about ${ngn(q.profitNgn)}*, and your ${q.collateral} comes back at maturity.`,
     "",
-    `Heads up: if ${q.collateral} falls below about ${ngn(q.atRiskPriceNgn)} (now ${ngn(price)}), the loan is flagged at risk.`,
+    `*You earn about ${ngn(q.profitNgn)} in ${q.tenorDays} days*, and your ${q.collateral} comes back. Nothing is sold.`,
+    "",
+    `If ${q.collateral} falls below about ${ngn(q.atRiskPriceNgn)} (now ${ngn(price)}), the position can be closed early: you'd lose the interest and a 5% fee, never the whole ${q.collateral}.`,
     "",
     `Review and sign in your own wallet:\n${link}`,
     "",
@@ -146,12 +147,23 @@ export function resultMessage(row: Pick<TbillRequestRow, "state" | "failure" | "
   return `❌ That didn't go through${row.failure ? `: ${row.failure}` : ""}\n\nNothing was locked or bought. Ask me again whenever you like.`;
 }
 
-export function positionsMessage(rows: PositionView[]): string {
+/** "in 3 days", "in 12 min", "in 40 s", or null once it is due. */
+export function timeLeft(maturesAtSecs: number, nowMs: number): string | null {
+  const secs = Math.ceil(maturesAtSecs - nowMs / 1000);
+  if (secs <= 0) return null;
+  if (secs < 90) return `in ${secs} s`;
+  if (secs < 90 * 60) return `in ${Math.round(secs / 60)} min`;
+  if (secs < 48 * 3600) return `in ${Math.round(secs / 3600)} h`;
+  return `in ${Math.round(secs / 86400)} days`;
+}
+
+export function positionsMessage(rows: PositionView[], nowMs: number = Date.now()): string {
   if (rows.length === 0) return "You don't hold any T-bills yet. Try: *borrow against 100 XLM to buy tbills*.";
   const lines = rows.map((p) => {
-    const status = p.settled ? "paid out" : p.atRisk ? "⚠️ at risk" : "open";
-    const loan = p.borrowNgn > 0 ? `, borrowed ${ngn(p.borrowNgn)}` : "";
-    return `• #${p.id}: pays ${ngn(p.faceNgn)}${loan} (${status})`;
+    const left = timeLeft(p.maturesAt, nowMs);
+    const status = p.settled ? "paid out or closed" : p.atRisk ? "⚠️ at risk" : left ? `matures ${left}` : "ready to pay out";
+    const locked = p.collateralUnits > 0 ? `${units(p.collateralUnits)} ${p.collateralSymbol} locked → ` : "";
+    return `• ${locked}pays ${ngn(p.faceNgn)} · ${status}`;
   });
   return `*Your T-bills*\n\n${lines.join("\n")}`;
 }
