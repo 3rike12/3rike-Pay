@@ -6,14 +6,16 @@ import { fromUsd } from "@/services/treasury";
 import { generateReference, formatCurrency } from "@/utils/helpers";
 import { createLogger } from "@/utils/logger";
 import { buildPaycrestKyc, mapPaycrestEvent, paycrest, PaycrestError, type RefundAccount, type OnrampOrder } from "@/services/paycrest";
+import { checkCorridor, findCorridor } from "@/services/paycrestCorridors";
 
 const logger = createLogger("paycrest-topup");
 
 // ============================================
-// Naira top-up through Paycrest
+// Local-money top-up through Paycrest (any corridor Paycrest serves)
 //
-//   startPaycrestTopup   builds the payer's KYC from what we stored, creates the order, and records a
-//                        payment (PaymentIntent, rail "paycrest"). Returns the bank account to pay.
+//   startPaycrestTopup   checks the corridor is working right now, builds the payer's KYC from what we stored,
+//                        creates the order, and records a payment (PaymentIntent, rail "paycrest"). Returns the
+//                        account to pay.
 //   applyPaycrestWebhook turns a verified webhook into a state change; on `settled` it credits the
 //                        user's balance exactly once.
 //
@@ -21,37 +23,63 @@ const logger = createLogger("paycrest-topup");
 // ============================================
 
 export type StartTopup =
-  | { ok: true; reference: string; order: OnrampOrder }
+  | { ok: true; reference: string; currency: string; order: OnrampOrder }
   /** Details we still need from the person, by name, so the client can ask for exactly those. */
   | { ok: false; reason: "missing_kyc"; missing: string[] }
-  | { ok: false; reason: "refused" | "unavailable" | "below_minimum" | "not_configured" | "no_treasury" | "no_user"; message: string; fields?: Array<{ field: string; message: string }> };
+  /** The corridor is down, or has no funded provider for this size. Nothing was created; say `message` and offer another time or amount. */
+  | { ok: false; reason: "corridor_down"; message: string; detail: "no_provider" | "no_liquidity" }
+  | { ok: false; reason: "refused" | "unavailable" | "below_minimum" | "not_configured" | "no_treasury" | "no_user" | "unsupported_currency"; message: string; fields?: Array<{ field: string; message: string }> };
 
-export async function startPaycrestTopup(p: { userId: string; amountNgn: number; refundAccount: RefundAccount }): Promise<StartTopup> {
-  if (!config.paycrest.enabled) return { ok: false, reason: "not_configured", message: "Naira top-ups are not switched on yet." };
-  if (!config.treasury.address) return { ok: false, reason: "no_treasury", message: "No treasury address is configured to receive the USDC." };
-  if (!Number.isFinite(p.amountNgn) || p.amountNgn < config.paycrest.minNgn) {
-    return { ok: false, reason: "below_minimum", message: `The smallest naira top-up is ${formatCurrency(config.paycrest.minNgn, "NGN")}.` };
-  }
-
+export async function startPaycrestTopup(p: {
+  userId: string;
+  /** What the payer will send, in `currency`. */
+  amountFiat: number;
+  /** NGN, KES, UGX, TZS, GHS, RWF or ZMW (whichever are switched on). Default: the currency the user picked for their balance, else NGN. */
+  currency?: string;
+  refundAccount: RefundAccount;
+  /** KES: the payer's Kenyan mobile, which gets the payment prompt. */
+  phone?: string;
+  /** Every corridor except NGN: the payer's ID document, collected by the client. NGN uses the stored BVN or NIN. */
+  idDocument?: { type?: string; number?: string; issuerCountry?: string };
+}): Promise<StartTopup> {
   const user = await prisma.user.findUnique({ where: { id: p.userId }, include: { profile: true, credentials: true } });
   if (!user) return { ok: false, reason: "no_user", message: "Unknown user." };
+  // They pay in the currency they chose for their balance unless the client says otherwise: nobody is asked to pick it twice.
+  const currency = (p.currency ?? user.currency ?? "NGN").toUpperCase();
+  if (!config.paycrest.enabled) return { ok: false, reason: "not_configured", message: "Top-ups are not switched on yet." };
+  if (!config.treasury.address) return { ok: false, reason: "no_treasury", message: "No treasury address is configured to receive the USDC." };
+  const corridor = findCorridor(currency);
+  if (!corridor) return { ok: false, reason: "unsupported_currency", message: `We can't take top-ups in ${currency} yet.` };
+  if (!Number.isFinite(p.amountFiat) || p.amountFiat <= 0) return { ok: false, reason: "below_minimum", message: "Enter an amount to add." };
+
+  // Is this corridor working right now? Asked BEFORE anything is created, so nobody is sent to pay into a dead end.
+  const check = await checkCorridor(currency, p.amountFiat);
+  if (check.status === "unavailable") return { ok: false, reason: "corridor_down", message: check.message, detail: check.reason };
+  if (check.status === "available" && check.estimatedUsdc !== null && check.estimatedUsdc < config.paycrest.minUsd) {
+    const minFiat = Math.ceil(config.paycrest.minUsd * check.rate);
+    return { ok: false, reason: "below_minimum", message: `The smallest top-up is about ${formatCurrency(minFiat, currency)}.` };
+  }
 
   const built = buildPaycrestKyc({
+    currency,
     firstName: user.profile?.firstName,
     lastName: user.profile?.lastName,
     fallbackName: user.name,
     birthDate: user.profile?.birthDate,
     bvn: user.credentials?.bvn,
     nin: user.credentials?.nin,
+    idDocument: p.idDocument,
+    phone: p.phone,
   });
   if (!built.ok) return { ok: false, reason: "missing_kyc", missing: built.missing };
 
   const reference = generateReference("pcr");
   let order: OnrampOrder;
   try {
-    order = await paycrest.createOnrampOrder({ reference, amountNgn: p.amountNgn, recipient: config.treasury.address, refundAccount: p.refundAccount, kyc: built.kyc });
+    order = await paycrest.createOnrampOrder({ reference, currency, country: corridor.country, amountFiat: p.amountFiat, recipient: config.treasury.address, refundAccount: p.refundAccount, kyc: built.kyc });
   } catch (error) {
     if (error instanceof PaycrestError) {
+      // A 503 here means no provider could serve it at create time: nothing was created.
       return { ok: false, reason: error.status >= 500 ? "unavailable" : "refused", message: error.message, fields: error.fields };
     }
     throw error;
@@ -66,10 +94,10 @@ export async function startPaycrestTopup(p: { userId: string; amountNgn: number;
     userId: user.id,
     railRef: order.id,
     event: { type: "awaiting_funds", providerStatus: "initiated", detail: { orderId: order.id } },
-    payload: { amountNgn: p.amountNgn, orderId: order.id, providerAccount: order.providerAccount, usdcExpected: order.amount },
+    payload: { currency, country: corridor.country, amountFiat: p.amountFiat, orderId: order.id, providerAccount: order.providerAccount, usdcExpected: order.amount },
   });
-  logger.info("Paycrest top-up started", { reference, orderId: order.id, amountNgn: p.amountNgn });
-  return { ok: true, reference, order };
+  logger.info("Paycrest top-up started", { reference, orderId: order.id, currency, amountFiat: p.amountFiat });
+  return { ok: true, reference, currency, order };
 }
 
 export type WebhookResult =
@@ -126,7 +154,7 @@ export async function applyPaycrestWebhook(payload: any): Promise<WebhookResult>
         amount: credited,
         currency,
         reference,
-        description: "Naira top-up",
+        description: "Top-up",
         metadata: { rail: "paycrest", orderId, usdc, txHash: data.txHash },
         idempotencyKey: `paycrest-credit:${reference}`,
       });
