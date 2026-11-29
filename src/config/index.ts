@@ -363,7 +363,7 @@ export const config = {
   },
 
   /**
-   * Paycrest: naira in (bank transfer) and USDC out to the treasury on Base. NGN only for now.
+   * Paycrest: local money in (bank transfer or mobile money) and USDC out to the treasury on Base, per country.
    * Off until PAYCREST_API_KEY and PAYCREST_API_SECRET (the webhook signing secret) are both set.
    * Webhook URL to register in the Paycrest dashboard (Settings > Webhooks):
    *   https://api-pay.3rike.com/webhook/paycrest
@@ -372,8 +372,10 @@ export const config = {
     baseUrl: (process.env.PAYCREST_API_URL || "https://api.paycrest.io/v2").replace(/\/$/, ""),
     apiKey: process.env.PAYCREST_API_KEY || "",
     apiSecret: process.env.PAYCREST_API_SECRET || "",
-    /** Smallest naira top-up we will start. Paycrest's own floor is about $0.50; we keep ours at the product minimum. */
-    minNgn: Number(process.env.PAYCREST_MIN_NGN || 1000),
+    /** Which fiat corridors to accept, comma-separated. Paycrest serves NGN, KES, UGX, TZS, GHS, RWF and ZMW. */
+    currencies: (process.env.PAYCREST_CURRENCIES || "NGN,KES,UGX,TZS,GHS,RWF,ZMW").split(",").map((c) => c.trim().toUpperCase()).filter(Boolean),
+    /** Smallest top-up we will start, in USD. Paycrest's own floor is about $0.50. Checked when the corridor's rate is known. */
+    minUsd: Number(process.env.PAYCREST_MIN_USD || 1),
     enabled: !!(process.env.PAYCREST_API_KEY && process.env.PAYCREST_API_SECRET),
   },
 
