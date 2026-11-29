@@ -362,6 +362,21 @@ export const config = {
     enabled: !!(process.env.TODEN_SECRET_KEY && todenWorkflowId),
   },
 
+  /**
+   * Paycrest: naira in (bank transfer) and USDC out to the treasury on Base. NGN only for now.
+   * Off until PAYCREST_API_KEY and PAYCREST_API_SECRET (the webhook signing secret) are both set.
+   * Webhook URL to register in the Paycrest dashboard (Settings > Webhooks):
+   *   https://api-pay.3rike.com/webhook/paycrest
+   */
+  paycrest: {
+    baseUrl: (process.env.PAYCREST_API_URL || "https://api.paycrest.io/v2").replace(/\/$/, ""),
+    apiKey: process.env.PAYCREST_API_KEY || "",
+    apiSecret: process.env.PAYCREST_API_SECRET || "",
+    /** Smallest naira top-up we will start. Paycrest's own floor is about $0.50; we keep ours at the product minimum. */
+    minNgn: Number(process.env.PAYCREST_MIN_NGN || 1000),
+    enabled: !!(process.env.PAYCREST_API_KEY && process.env.PAYCREST_API_SECRET),
+  },
+
   features: {
     /**
      * Global dry-run mode.
