@@ -1,0 +1,58 @@
+{
+  "network": "testnet",
+  "passphrase": "Test SDF Network ; September 2015",
+  "note": "Public addresses only. Secret keys live in the Stellar CLI keystore (tbill-issuer, tbill-treasury, tbill-investor), never in the repo.",
+  "issuer": "GCUDQK4J3S4FCYEAA4XVWZLRTJQ3CVKS64ZZJG4UXM6IHWVV4QALBWD7",
+  "treasury": "GCAKBMOOIVA2PWEBAADKV5LJLLQRC6JOG7XW3JCO2WPLJCL7JOJMKDNQ",
+  "testInvestor": "GDV2MBP3RC6GJMEAD4OGF4V5OB3YXHCGT4S2XQO32NIHGZZ7MNAKJ6Q4",
+  "assets": {
+    "NGNTB": {
+      "code": "NGNTB",
+      "issuer": "GCUDQK4J3S4FCYEAA4XVWZLRTJQ3CVKS64ZZJG4UXM6IHWVV4QALBWD7",
+      "contract": "CDHTUUXCCQTEGIMHHVAY4BZHAK44UZSRTUKGGKF6JMKUKDUFZ4BBLG3B",
+      "flags": [
+        "AUTH_REQUIRED",
+        "AUTH_REVOCABLE",
+        "CLAWBACK"
+      ]
+    },
+    "CNGN": {
+      "code": "CNGN",
+      "issuer": "GCUDQK4J3S4FCYEAA4XVWZLRTJQ3CVKS64ZZJG4UXM6IHWVV4QALBWD7",
+      "contract": "CBTSO5X2IM3AIIACFLKNLECY3CMKALZOAGKM4UTXH5I32ZX2XEE2RRWL",
+      "flags": [
+        "AUTH_REQUIRED",
+        "AUTH_REVOCABLE",
+        "CLAWBACK"
+      ],
+      "note": "The naira token the loan and the payout are in. Never collateral. A test stand-in: the real cNGN is not on Stellar testnet."
+    },
+    "XLM": {
+      "code": "XLM",
+      "contract": "CDLZFC3SYJYDZT7K67VZ75HPJVIEUVNIXF47ZG2FB2RMQQVU2HHGCYSC"
+    },
+    "USDC": {
+      "code": "USDC",
+      "issuer": "GBBD47IF6LWK7P7MDEVSCWR7DPUWV3NY3DTQEVFL4NAT4AQH3ZLLFLA5",
+      "contract": "CBIELTK6YBZJU5UP2WWQEUCYKLPU6AUNZ2BQ4WWFEIE3USCIHMXQDAMA",
+      "note": "Circle's testnet USDC (faucet.circle.com). Collateral, priced at 1550 NGN."
+    }
+  },
+  "vault": {
+    "contract": "CAZ6USGPNYRV6N4HCS7O4P64G6LOX4VLFYAGSO33ZP74E4ZKNFQA3JYS",
+    "admin": "GCUDQK4J3S4FCYEAA4XVWZLRTJQ3CVKS64ZZJG4UXM6IHWVV4QALBWD7",
+    "borrowAprBps": 1000,
+    "maxLtvBps": 5000,
+    "liquidationLtvBps": 7000,
+    "yieldBps": {
+      "91": 1800,
+      "182": 1950,
+      "364": 2100
+    },
+    "xlmPriceNgn": 620,
+    "timeScale": 86400,
+    "sdk": "soroban-sdk 28 (stellar-cli 28.1.0)",
+    "note": "TESTNET. The vault is authorized by the issuer to hold the AUTH_REQUIRED assets. timeScale > 1 is a demo clock.",
+    "usdcPriceNgn": 1550
+  }
+}
