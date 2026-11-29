@@ -54,6 +54,7 @@ model UserProfile {
   firstName String?
   lastName  String?
   email     String?
+  birthDate String?  // YYYY-MM-DD, from the ID check. Paycrest requires it on every on-ramp order.
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 }
