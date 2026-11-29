@@ -1,35 +1,13 @@
 # syntax=docker/dockerfile:1
-# 3rike Pay API (+ the web app it serves)
-#
-# Three build stages. `web` and `api` do not depend on each other, so BuildKit builds them AT THE SAME TIME
-# instead of one after the other (the web install and Vite build are the slowest steps).
-#
-#   docker build .                              the production image
-#   docker build --target web-typecheck .       type-check the web app (not part of the image build; run it in CI)
-
-# Node 24 ships npm 11, which web/package-lock.json needs, so there is no `npm install -g npm@11` step.
-# The web app also requires Node 22 or later.
+# 3rike Pay API only. The marketing site and customer payment pages are deployed
+# separately from this repository to Vercel.
 FROM node:24-alpine AS base
 WORKDIR /app
 # Prisma needs OpenSSL on Alpine
 RUN apk add --no-cache openssl libc6-compat
 
-# ---- web: install and build, independent of the API ----
-FROM base AS web
-# Vite bundles the wallet libraries (several thousand modules); give Node room so it does not thrash the GC.
-ENV NODE_OPTIONS=--max-old-space-size=4096
-COPY web/package.json web/package-lock.json ./web/
-RUN --mount=type=cache,target=/root/.npm npm --prefix web ci --include=dev --no-audit --no-fund
-COPY web ./web
-# Straight to the bundler: the type-check is its own target (web-typecheck), not a second pass here.
-RUN npm --prefix web run build:bundle
-
-# Not built unless asked for: `docker build --target web-typecheck .`
-FROM web AS web-typecheck
-RUN npm --prefix web run typecheck
-
-# ---- api: install, generate the Prisma client, compile, then drop dev dependencies ----
-FROM base AS api
+# ---- API: install, generate the Prisma client, compile, then drop dev dependencies ----
+FROM base AS build
 COPY package.json package-lock.json ./
 RUN --mount=type=cache,target=/root/.npm npm ci --include=dev --no-audit --no-fund
 COPY prisma ./prisma
@@ -48,15 +26,13 @@ ENV NODE_ENV=production
 RUN apk add --no-cache openssl libc6-compat
 
 COPY package.json package-lock.json ./
-COPY --from=api /app/node_modules ./node_modules
+COPY --from=build /app/node_modules ./node_modules
 
-COPY --from=api /app/dist ./dist
-COPY --from=web /app/web/dist ./web/dist
-COPY --from=api /app/prisma ./prisma
-COPY public ./public
+COPY --from=build /app/dist ./dist
+COPY --from=build /app/prisma ./prisma
 COPY docker-start.sh ./docker-start.sh
 # Prisma client generated files
-COPY --from=api /app/node_modules/.prisma ./node_modules/.prisma
+COPY --from=build /app/node_modules/.prisma ./node_modules/.prisma
 
 EXPOSE 3000
 

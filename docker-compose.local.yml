@@ -1,4 +1,4 @@
-# Local-only: publish ports on your machine. NOT used by Coolify.
+# Local-only: publish ports on your machine. Do not use this override in production.
 # Enable by adding this to your .env:
 #   COMPOSE_FILE=docker-compose.yml:docker-compose.local.yml
 services:

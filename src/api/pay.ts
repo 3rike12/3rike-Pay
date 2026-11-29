@@ -1,4 +1,3 @@
-import path from "path";
 import { Router, Request, Response } from "express";
 import rateLimit from "express-rate-limit";
 import { prisma } from "@/db/prisma";
@@ -17,10 +16,8 @@ import { createLogger } from "@/utils/logger";
 
 const logger = createLogger("pay-page");
 
-// ============================================
-// Public buyer-facing pay page.
+// Public buyer-facing payment API. The HTML payment flow is hosted on Vercel.
 //
-//   GET  /pay/:reference              the HTML page
 //   GET  /api/pay/:reference          invoice + payable tokens (+ live quote if any)
 //   POST /api/pay/:reference/quote    {symbol, chain} -> deposit address for that token
 //   GET  /api/pay/:reference/status   poll -> awaiting_payment | processing | paid | refunded | failed | expired
@@ -37,40 +34,18 @@ const limiter = rateLimit({
   legacyHeaders: false,
 });
 
-export const payPageRouter = Router();
 export const payApiRouter = Router();
 
-// Where the page should call the API. The backend serves its own pay page from
-// the same origin, so this is empty; a separately hosted copy (Vercel) generates
-// its own file at build time.
-// /pay with no reference: a small holder page where a person can enter the
-// reference from their link. Static; it only redirects to /pay/<reference>.
-payPageRouter.get("/", (_req: Request, res: Response) => {
-  res.sendFile(path.join(__dirname, "../../public/pay-home.html"));
-});
-
-payPageRouter.get("/config.js", (_req: Request, res: Response) => {
-  res.type("application/javascript").set("Cache-Control", "no-cache").send("window.PAY_CONFIG = window.PAY_CONFIG || {};\n");
-});
-
-// Brand favicon. Declared before "/:reference" so it is not read as an invoice.
-payPageRouter.get("/favicon.png", (_req: Request, res: Response) => {
-  res.set("Cache-Control", "public, max-age=86400").sendFile(path.join(__dirname, "../../public/favicon.png"));
-});
-
-// QR of the pay link itself (the thing a customer scans in person), as a PNG.
-payPageRouter.get("/:reference/qr.png", limiter, async (req: Request, res: Response) => {
+// QR image for a payment link. This remains an API endpoint; the page itself is
+// served by Vercel at /pay/:reference.
+payApiRouter.get("/:reference/qr.png", limiter, async (req: Request, res: Response) => {
   try {
     const origin = config.app.baseUrl || `${req.protocol}://${req.get("host")}`;
     const png = await paymentQrPng(`${origin}/pay/${encodeURIComponent(req.params.reference)}`);
     res.type("png").set("Cache-Control", "public, max-age=3600").send(png);
-  } catch (error: any) {
+  } catch {
     res.status(500).json({ error: "Could not render the QR code" });
   }
-});
-
-payPageRouter.get("/:reference", limiter, (_req: Request, res: Response) => {
-  res.set("Cache-Control", "no-store").sendFile(path.join(__dirname, "../../web/dist/pay.html"));
 });
 
 async function publicView(reference: string) {

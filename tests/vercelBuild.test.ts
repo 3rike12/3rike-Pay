@@ -32,8 +32,10 @@ describe("vercel.json routes", () => {
     expect(rewrites).toContainEqual({ source: "/pay/:ref", destination: "/pay.html" });
   });
 
-  it("does not give the homepage or any other path a page, so they stay 404", () => {
-    expect(rewrites.map((r) => r.source)).not.toContain("/");
-    expect(rewrites.map((r) => r.source)).not.toContain("/(.*)");
+  it("keeps the marketing SPA deep links and does not mark the site noindex", () => {
+    expect(rewrites.some((r) => r.destination === "/index.html")).toBe(true);
+    expect(config.headers.flatMap((item: any) => item.headers)).not.toContainEqual(
+      { key: "X-Robots-Tag", value: "noindex" },
+    );
   });
 });

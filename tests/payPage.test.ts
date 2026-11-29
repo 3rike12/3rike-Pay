@@ -36,48 +36,16 @@ vi.mock("@/services/cryptoInvoice", () => ({
 const getInvoiceByReference = vi.fn();
 vi.mock("@/services/invoice", () => ({ getInvoiceByReference: (...a: any[]) => getInvoiceByReference(...a), settleInvoicePayment: vi.fn() }));
 
-import { config } from "@/config";
-import { payPageRouter, payApiRouter } from "@/api/pay";
+import { payApiRouter } from "@/api/pay";
 
-describe("pay page QR", () => {
-  it("serves a PNG QR of the pay link", async () => {
+describe("pay API: payment-link QR", () => {
+  it("serves a PNG QR of the Vercel payment link", async () => {
     const app = express();
-    app.use("/pay", payPageRouter);
-    const res = await request(app).get("/pay/3RIKE-TEST-1/qr.png");
+    app.use("/api/pay", payApiRouter);
+    const res = await request(app).get("/api/pay/3RIKE-TEST-1/qr.png");
     expect(res.status).toBe(200);
     expect(res.headers["content-type"]).toContain("image/png");
     expect(res.body.length).toBeGreaterThan(500);
-    // PNG magic bytes
-    expect(res.body.subarray(0, 4).toString("hex")).toBe("89504e47");
-  });
-
-  it("serves an empty config so the backend's own page calls its own origin", async () => {
-    const app = express();
-    app.use("/pay", payPageRouter);
-    const res = await request(app).get("/pay/config.js");
-    expect(res.status).toBe(200);
-    expect(res.headers["content-type"]).toContain("javascript");
-    expect(res.text).toContain("window.PAY_CONFIG");
-    expect(res.text).not.toContain("apiBase");
-  });
-
-  it("serves a small holder page at /pay (no reference), separate from the invoice page", async () => {
-    const app = express();
-    app.use("/pay", payPageRouter);
-    const res = await request(app).get("/pay");
-    expect(res.status).toBe(200);
-    expect(res.type).toMatch(/html/);
-    expect(res.text).toContain("Pay an invoice");
-    expect(res.text).toContain("/pay/"); // sends the person on to /pay/<reference>
-    expect(res.text).not.toContain("PAY_CONFIG"); // no API calls: it is a static holder
-  });
-
-  it("serves the favicon as a PNG, not as an invoice reference", async () => {
-    const app = express();
-    app.use("/pay", payPageRouter);
-    const res = await request(app).get("/pay/favicon.png");
-    expect(res.status).toBe(200);
-    expect(res.headers["content-type"]).toContain("image/png");
     expect(res.body.subarray(0, 4).toString("hex")).toBe("89504e47");
   });
 });

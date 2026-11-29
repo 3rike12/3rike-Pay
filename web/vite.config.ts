@@ -1,11 +1,30 @@
-import { defineConfig } from "vite";
+import { defineConfig, type Plugin } from "vite";
 import react from "@vitejs/plugin-react";
 import tailwindcss from "@tailwindcss/vite";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
+function payRouteDevRewrites(): Plugin {
+  return {
+    name: "pay-route-dev-rewrites",
+    configureServer(server) {
+      server.middlewares.use((req, _res, next) => {
+        const url = req.url || "/";
+        const queryAt = url.indexOf("?");
+        const pathname = queryAt < 0 ? url : url.slice(0, queryAt);
+        const query = queryAt < 0 ? "" : url.slice(queryAt);
+
+        if (pathname === "/pay") req.url = `/pay-home.html${query}`;
+        else if (pathname === "/pay/favicon.png") req.url = `/mark.png${query}`;
+        else if (/^\/pay\/[^/]+$/.test(pathname)) req.url = `/pay.html${query}`;
+        next();
+      });
+    },
+  };
+}
+
 export default defineConfig({
-  plugins: [react(), tailwindcss()],
+  plugins: [react(), tailwindcss(), payRouteDevRewrites()],
   resolve: {
     alias: { "@": path.resolve(__dirname, "src") },
   },

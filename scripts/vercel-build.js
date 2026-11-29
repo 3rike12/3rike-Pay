@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Vercel build step for the separately hosted pay page.
+// Vercel build step for the marketing site and payment pages.
 //
 // The React payment page calls the backend for invoice and merchant details.
 // The backend address is set in Vercel as PAY_API_URL; emit it after the Vite build.
@@ -34,9 +34,6 @@ if (require.main === module) {
     const out = path.join(__dirname, "..", "web", "dist", "config.js");
     fs.mkdirSync(path.dirname(out), { recursive: true });
     fs.writeFileSync(out, buildConfig(process.env.PAY_API_URL));
-    // This Vercel project serves only the payment flow; the marketing site is
-    // hosted separately, so keep the root path as a 404 as before.
-    fs.rmSync(path.join(path.dirname(out), "index.html"), { force: true });
     console.log(`Wrote ${path.relative(process.cwd(), out)} for ${new URL(process.env.PAY_API_URL).origin}`);
   } catch (error) {
     console.error(`vercel-build: ${error.message}`);

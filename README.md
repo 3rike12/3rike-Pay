@@ -21,8 +21,8 @@ Requires Node 18+. Steps 1 to 5 only call the public 1Click API (quotes mint a d
    - `DATABASE_URL=file:./prisma/dev.db`
    - `NEAR_INTENTS_RECIPIENT=<an address you control>` (an `0x...` EVM address, or a NEAR account for an Intents treasury)
 3. `npm run db:generate:sqlite && npm run db:push:sqlite`
-4. `npm run demo:invoice` : prints an invoice reference and a **pay link**. See: `Pay link: http://localhost:3000/pay/3RIKE-...`
-5. `npm run dev`, then open the pay link. Choose **USDC on arb** and press **Get payment details**. See: the exact amount to send, the network, the deposit address, a QR code, and a progress tracker waiting for payment.
+4. In one terminal run `npm run dev` (API); in another run `npm run dev:web` (Vite site).
+5. `npm run demo:invoice` prints a reference. Open `http://localhost:5173/pay/<reference>`, choose **USDC on arb**, then press **Get payment details**. The page shows the amount, network, deposit address, QR code, and payment status.
 6. *(Optional, real money, about $3.50)* Send exactly the amount shown, on the network shown, to the address. See: the tracker moves to "Payment received, converting" and then **Paid**; the merchant's ledger balance increases. Check with `npm run treasury:report`.
 
 ### Or with Docker (API + Redis + Postgres, one command)
@@ -32,23 +32,29 @@ Requires Node 18+. Steps 1 to 5 only call the public 1Click API (quotes mint a d
    - `NEAR_INTENTS_RECIPIENT=<an address you control>`
    - `COMPOSE_FILE=docker-compose.yml:docker-compose.local.yml` (publishes ports on your machine)
 2. `docker compose --profile local-db up --build` (wait until `docker compose ps` shows the app as healthy)
-3. `docker compose exec app node dist/cli/demoInvoice.js` : prints a **pay link**. Open it. See: the same pay page as above.
+3. `docker compose exec app node dist/cli/demoInvoice.js` prints a reference. With the Vite site running locally, open `http://localhost:5173/pay/<reference>` to view the payment page.
 4. `docker compose logs app | grep -i queue` : See: `Durable crypto payment queue started`. Redis is wired in, so payment tracking runs on a BullMQ queue that survives restarts.
 
 The app runs `prisma db push` on boot, so `DATABASE_URL` must point at a database you intend it to change.
 
-**Deploying with Coolify.** `docker-compose.yml` is written for it: no fixed container names, no published ports, and none of your variables are set in the file. Use the "Docker Compose" build pack, set your variables in Coolify (see `.env.example`), give the `app` service your domain on port 3000, and use a Coolify or hosted Postgres through `DATABASE_URL` (do not enable the `local-db` profile). Redis persists to a volume and never evicts jobs, which the payment queue needs.
+### Production: Vercel website + EC2 API
 
-### Hosting the pay page separately (Vercel)
+The Vercel project serves the marketing site at `https://3rike.com` and the payment flow at `/pay` and `/pay/<reference>`. The API runs separately on EC2 at `https://api-pay.3rike.com`.
 
-The React and Wagmi payment page can live on its own domain (e.g. `pay.3rike.com`) while the backend runs elsewhere. It calls the backend directly from the browser for invoice details; the backend already allows cross-origin requests.
+**Vercel**
 
-1. Import the repo into Vercel. `vercel.json` installs the web app and builds its two React entry points into `web/dist`.
-2. Add one environment variable in the Vercel project: `PAY_API_URL=https://<your backend's public URL>`. The build (`scripts/vercel-build.js`) writes it into `web/dist/config.js`; no URL is committed.
-3. Add `pay.3rike.com` as the project's domain, and set `PUBLIC_BASE_URL=https://pay.3rike.com` on the backend so WhatsApp links point there.
-4. Routes: `/pay/<reference>` is the invoice page, `/pay` is a small holder page where someone can enter a reference or paste a link, `/pay/favicon.png` is the icon, and **everything else, including `/`, is a 404**. An unknown reference shows an "Invoice not found" screen.
+1. Use the existing `3rike-pay` Vercel project with its root directory set to the repository root so it reads `vercel.json`.
+2. Ensure Production has `PAY_API_URL=https://api-pay.3rike.com`. The CLI can inspect/update it with `vercel env ls production` and `vercel env update PAY_API_URL production --value https://api-pay.3rike.com --type config --yes`.
+3. Add `3rike.com` to the project with `vercel domains add 3rike.com 3rike-pay`, then inspect the required records with `vercel domains inspect 3rike.com`. Apply those records at the DNS provider, keeping existing mail and provider-verification records. The `/pay` rewrites continue to serve the invoice UI.
 
-Tested with a simulated static host plus a stand-in API on a different origin, not on Vercel itself.
+**EC2 API**
+
+1. Point `api-pay.3rike.com` to the EC2 public IP. Allow inbound TCP 80 and 443 for Caddy, and restrict SSH to your admin IP. Do not expose the app, Redis, or database ports publicly.
+2. Clone the repository on EC2, create `.env` from `.env.example`, and set production values. In particular, use a reachable Postgres `DATABASE_URL`, `PUBLIC_BASE_URL=https://3rike.com`, `API_DOMAIN=api-pay.3rike.com`, a strong `AGENT_DB_PASSWORD`, and the existing provider secrets.
+3. Run `docker compose --profile edge up -d --build`. The image builds only the API; Caddy obtains and renews TLS certificates and proxies the API domain to the private app port. Redis and agent memory stay on the Compose network and persistent volumes.
+4. For later releases, run `git pull` and `docker compose --profile edge up -d --build`, then inspect `docker compose ps` and `docker compose logs --tail=100 app caddy`.
+
+The API already permits browser cross-origin requests. WhatsApp invoices use the Vercel root domain because `PUBLIC_BASE_URL` is set to `https://3rike.com`.
 
 Other checks:
 - `npm test` : the unit tests (the 6 that need a local Redis skip themselves when none is running).

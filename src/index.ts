@@ -1,4 +1,4 @@
-import { payPageRouter, payApiRouter } from "@/api/pay";
+import { payApiRouter } from "@/api/pay";
 import { startCryptoSweeper } from "@/services/cryptoSweep";
 import { startCryptoQueue, stopCryptoQueue } from "@/services/cryptoQueue";
 import { nearIntents } from "@/services/nearIntents";
@@ -9,8 +9,6 @@ import { registerConfiguredVenue } from "@/services/stockVenueSetup";
 import { verifyConfiguredModel } from "@/services/llm";
 import { announceScheduledStockRun, sendStockAlert, startAgentMemoryMaintenance } from "@/bot";
 import express from "express";
-import path from "path";
-import fs from "fs";
 import cors from "cors";
 import helmet from "helmet";
 import morgan from "morgan";
@@ -74,7 +72,6 @@ app.get("/health", (_req: express.Request, res: express.Response) => {
 // ============================================
 // API Routes
 // ============================================
-app.use("/pay", payPageRouter);
 app.use("/api/pay", payApiRouter);
 app.use("/webhook", webhooksRouter);
 app.use("/webhook/notify", notifyRouter);
@@ -84,36 +81,11 @@ app.use("/webhook/flow/revalidation", revalidationFlowRouter);
 app.use("/webhook/flow/business", businessFlowRouter);
 
 // ============================================
-// Serve React frontend (built output)
+// API-only fallback. The website and /pay pages are hosted by Vercel.
 // ============================================
-const webDist = path.join(__dirname, "../web/dist");
-const webIndex = path.join(webDist, "index.html");
-const hasFrontend = fs.existsSync(webIndex);
-
-if (hasFrontend) {
-  app.use(express.static(webDist));
-
-  // SPA fallback - serve index.html for all non-API routes
-  app.get("*", (req: express.Request, res: express.Response) => {
-    if (req.path.startsWith("/api/") || req.path.startsWith("/webhook/") || req.path === "/health") {
-      return res.status(404).json({ error: "Not found" });
-    }
-    res.sendFile(webIndex);
-  });
-} else {
-  // No frontend built yet - return a graceful landing response instead of
-  // crashing on requests to the root URL (e.g. Render's uptime check).
-  app.get("*", (req: express.Request, res: express.Response) => {
-    if (req.path.startsWith("/api/") || req.path.startsWith("/webhook/") || req.path === "/health") {
-      return res.status(404).json({ error: "Not found" });
-    }
-    res.json({
-      service: config.app.name,
-      status: "running",
-      message: "Frontend not built. Webhooks are available under /webhook.",
-    });
-  });
-}
+app.use((req: express.Request, res: express.Response) => {
+  res.status(404).json({ error: "Not found" });
+});
 
 // ============================================
 // Error handler

@@ -1,17 +1,16 @@
-# 3rike Pay - API + Redis, with an optional Postgres.
+# 3rike Pay - API + Redis, with an optional Postgres and EC2 HTTPS edge.
 #
-# Built for Coolify (Docker Compose build pack) and works the same locally:
-#   - no fixed container_name and no published host ports, so redeploys and
-#     other apps on the same server never collide. Coolify's proxy routes your
-#     domain to the app's port 3000. For local ports see docker-compose.local.yml.
-#   - Your variables are NOT set here. Set them in Coolify (or in a local .env):
-#     see .env.example for the full list. `.env` is optional.
+# The app image contains only the API. Vercel serves the website and /pay pages.
+# On EC2, start the `edge` profile to expose Caddy on 80/443; Caddy obtains TLS
+# certificates for API_DOMAIN and proxies requests to the app.
+# Local-only host port publishing is in docker-compose.local.yml.
+#   - Set production variables in .env; see .env.example for the full list.
 #   - Redis runs the durable payment-tracking queue (BullMQ). The API process
 #     hosts the worker, so there is no separate worker container.
 #
-# Coolify: choose "Docker Compose", point it at this file, set your variables,
-# give the `app` service your domain (port 3000), and do NOT enable the
-# local-db profile - use a Coolify Postgres (or any hosted one) via DATABASE_URL.
+# EC2: configure .env and run `docker compose --profile edge up -d --build`.
+# Use hosted Postgres via DATABASE_URL unless you intend to manage backups and
+# database upgrades on this instance.
 #
 # Local, everything included (API + Redis + Postgres):
 #   cp .env.example .env
@@ -23,7 +22,7 @@
 # eviction off). The app is wired to it by REDIS_URL, set in this file, so you
 # never set it yourself.
 #
-# Variables to set in Coolify: section 1 of .env.example is the minimum
+# Required environment: section 1 of .env.example is the minimum
 # (DATABASE_URL, PUBLIC_BASE_URL, the WHATSAPP_* values, NEAR_INTENTS_RECIPIENT,
 # TREASURY_ADDRESS); later sections switch on payouts, the Privy signer and KYC.
 #
@@ -31,7 +30,7 @@
 # database you intend it to change.
 
 services:
-  # Opt-in: only starts with `--profile local-db`. Not for Coolify.
+  # Opt-in local database. Production should use a managed Postgres service.
   postgres:
     image: postgres:16-alpine
     profiles: ["local-db"]
@@ -57,8 +56,8 @@ services:
     restart: unless-stopped
     environment:
       POSTGRES_USER: agent
-      # Coolify generates SERVICE_PASSWORD_AGENTDB for you; anywhere else a built-in value is used. The database is not
-      # reachable from outside this stack, so nothing needs setting.
+      # Coolify may set SERVICE_PASSWORD_AGENTDB; on EC2 set AGENT_DB_PASSWORD. The database is not
+      # reachable from outside this stack.
       POSTGRES_PASSWORD: ${SERVICE_PASSWORD_AGENTDB:-${AGENT_DB_PASSWORD:-change-me-agent-memory}}
       POSTGRES_DB: agent_memory
     volumes:
@@ -118,7 +117,28 @@ services:
       retries: 4
       start_period: 40s # `prisma db push` runs before the server starts
 
+  # EC2 ingress. Redis and both databases stay on the private Compose network.
+  caddy:
+    image: caddy:2-alpine
+    profiles: ["edge"]
+    restart: unless-stopped
+    environment:
+      API_DOMAIN: ${API_DOMAIN:-api-pay.3rike.com}
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    depends_on:
+      app:
+        condition: service_healthy
+
 volumes:
   pgdata:
   redisdata:
   agentdata:
+  caddy_data:
+  caddy_config:
