@@ -67,28 +67,51 @@ export function mapPaycrestEvent(event: string): IntentState | null {
 // KYC: what Paycrest needs about the payer
 // --------------------------------------------
 
+export interface IdDocument {
+  type: "BVN" | "nationalID" | "passport" | "driverLicense";
+  number: string;
+  /** ISO 3166-1 alpha-2. */
+  issuerCountry: string;
+}
+
 export interface PaycrestKyc {
   entityType: "person";
   personDetails: {
     fullName: string;
     /** YYYY-MM-DD; Paycrest requires the payer to be 18 or over. */
     birthDate: string;
-    idDocument: { type: "BVN" | "nationalID"; number: string; issuerCountry: "NG" };
+    idDocument: IdDocument;
+    /** Kenya only: the mobile that gets the payment prompt. */
+    contact?: { phoneE164: string };
   };
 }
 
-export type KycBuild = { ok: true; kyc: PaycrestKyc } | { ok: false; missing: Array<"fullName" | "birthDate" | "idNumber" | "adult"> };
+export type KycMissing = "fullName" | "birthDate" | "idNumber" | "idDocument" | "phone" | "adult";
+export type KycBuild = { ok: true; kyc: PaycrestKyc } | { ok: false; missing: KycMissing[] };
 
-/** Build the KYC block from what we stored. A BVN is preferred; a NIN is sent as `nationalID`. */
+const DOC_TYPES = ["nationalID", "passport", "driverLicense"] as const;
+
+/**
+ * Build the KYC block from what we stored (and what the client collected).
+ *
+ *  - NGN: from the stored BVN (preferred) or NIN, sent as `nationalID`. The only rule the docs give besides Kenya's.
+ *  - KES: an ID document plus a Kenyan mobile (+2547… or +2541…), which gets the payment prompt.
+ *  - Every other corridor: an ID document the client supplies. Paycrest's docs state no per-country rule for these,
+ *    so a document it will not take comes back as a refusal with nothing created.
+ */
 export function buildPaycrestKyc(input: {
+  currency?: string;
   firstName?: string | null;
   lastName?: string | null;
   fallbackName?: string | null;
   birthDate?: string | null;
   bvn?: string | null;
   nin?: string | null;
+  idDocument?: { type?: string; number?: string; issuerCountry?: string } | null;
+  phone?: string | null;
 }, now = new Date()): KycBuild {
-  const missing: Array<"fullName" | "birthDate" | "idNumber" | "adult"> = [];
+  const currency = (input.currency ?? "NGN").toUpperCase();
+  const missing: KycMissing[] = [];
   const fullName = [input.firstName, input.lastName].filter(Boolean).join(" ").trim() || (input.fallbackName ?? "").trim();
   if (!fullName) missing.push("fullName");
 
@@ -100,13 +123,31 @@ export function buildPaycrestKyc(input: {
     if (eighteen.getTime() > now.getTime()) missing.push("adult");
   }
 
-  const bvn = (input.bvn ?? "").replace(/\D/g, "");
-  const nin = (input.nin ?? "").replace(/\D/g, "");
-  const id = bvn.length === 11 ? ({ type: "BVN", number: bvn } as const) : nin.length === 11 ? ({ type: "nationalID", number: nin } as const) : null;
-  if (!id) missing.push("idNumber");
+  let id: IdDocument | null = null;
+  if (currency === "NGN") {
+    const bvn = (input.bvn ?? "").replace(/\D/g, "");
+    const nin = (input.nin ?? "").replace(/\D/g, "");
+    id = bvn.length === 11 ? { type: "BVN", number: bvn, issuerCountry: "NG" } : nin.length === 11 ? { type: "nationalID", number: nin, issuerCountry: "NG" } : null;
+    if (!id) missing.push("idNumber");
+  } else {
+    const d = input.idDocument;
+    const number = (d?.number ?? "").trim();
+    const country = (d?.issuerCountry ?? "").trim().toUpperCase();
+    if (d && (DOC_TYPES as readonly string[]).includes(d.type ?? "") && number.length >= 4 && /^[A-Z]{2}$/.test(country)) {
+      id = { type: d.type as IdDocument["type"], number, issuerCountry: country };
+    } else missing.push("idDocument");
+  }
+
+  let contact: { phoneE164: string } | undefined;
+  if (currency === "KES") {
+    const phone = (input.phone ?? "").replace(/[\s-]/g, "");
+    const e164 = phone.startsWith("+") ? phone : phone.startsWith("254") ? `+${phone}` : phone;
+    if (/^\+254[17]\d{8}$/.test(e164)) contact = { phoneE164: e164 };
+    else missing.push("phone");
+  }
 
   if (missing.length || !id) return { ok: false, missing };
-  return { ok: true, kyc: { entityType: "person", personDetails: { fullName, birthDate, idDocument: { ...id, issuerCountry: "NG" } } } };
+  return { ok: true, kyc: { entityType: "person", personDetails: { fullName, birthDate, idDocument: id, ...(contact ? { contact } : {}) } } };
 }
 
 // --------------------------------------------
@@ -170,18 +211,29 @@ export const paycrest = {
     return { rate, providerIds: data?.buy?.providerIds ?? [] };
   },
 
+  /**
+   * The live on-ramp book (public): who is funded and available right now. Returns the rows, or null when the
+   * reply is not in a shape we recognise, so a format change reads as "unknown" and never as "nobody is available".
+   */
+  async marketBook(filter: { fiat?: string } = {}): Promise<Array<Record<string, any>> | null> {
+    const q = new URLSearchParams({ side: "buy", token: PAYCREST_TOKEN, network: PAYCREST_NETWORK, ...(filter.fiat ? { fiat: filter.fiat } : {}) });
+    const data = await call<any>("GET", `/markets?${q}`, undefined, false);
+    const rows = Array.isArray(data) ? data : data?.book ?? data?.rows ?? data?.markets;
+    return Array.isArray(rows) ? rows : null;
+  },
+
   /** Banks Paycrest can refund to. Public: needs no key. */
   async institutions(currency = "NGN"): Promise<Array<{ name: string; code: string; type: string }>> {
     return (await call<any>("GET", `/institutions/${currency}`, undefined, false)) ?? [];
   },
 
-  /** Start a naira -> USDC order. `amountNgn` is what the payer sends; USDC goes to `recipient` on Base. */
-  async createOnrampOrder(p: { reference: string; amountNgn: number; recipient: string; refundAccount: RefundAccount; kyc: PaycrestKyc }): Promise<OnrampOrder> {
+  /** Start a fiat -> USDC order. `amountFiat` is what the payer sends, in `currency`; USDC goes to `recipient` on Base. */
+  async createOnrampOrder(p: { reference: string; currency: string; country: string; amountFiat: number; recipient: string; refundAccount: RefundAccount; kyc: PaycrestKyc }): Promise<OnrampOrder> {
     return call<OnrampOrder>("POST", "/sender/orders", {
-      amount: String(p.amountNgn),
+      amount: String(p.amountFiat),
       amountIn: "fiat",
       reference: p.reference,
-      source: { type: "fiat", currency: "NGN", country: "NG", refundAccount: p.refundAccount, kyc: p.kyc },
+      source: { type: "fiat", currency: p.currency, country: p.country, refundAccount: p.refundAccount, kyc: p.kyc },
       destination: { type: "crypto", currency: PAYCREST_TOKEN, recipient: { address: p.recipient, network: PAYCREST_NETWORK } },
     });
   },

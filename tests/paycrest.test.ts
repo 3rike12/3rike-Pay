@@ -74,3 +74,27 @@ describe("buildPaycrestKyc", () => {
     expect(buildPaycrestKyc({ ...base, birthDate: "2008-11-30" }, now)).toEqual({ ok: false, missing: ["adult"] });
   });
 });
+
+describe("buildPaycrestKyc for other corridors", () => {
+  const now = new Date("2026-11-29T00:00:00Z");
+  const person = { firstName: "Wanjiru", lastName: "Kamau", birthDate: "1992-02-02" };
+  const doc = { type: "nationalID", number: "12345678", issuerCountry: "ke" };
+
+  it("Kenya needs an ID document and a Kenyan mobile, and normalises the number", () => {
+    const r = buildPaycrestKyc({ ...person, currency: "KES", idDocument: doc, phone: "254 712 345 678" }, now);
+    expect(r.ok && r.kyc.personDetails).toMatchObject({ idDocument: { type: "nationalID", number: "12345678", issuerCountry: "KE" }, contact: { phoneE164: "+254712345678" } });
+    expect(buildPaycrestKyc({ ...person, currency: "KES", idDocument: doc }, now)).toEqual({ ok: false, missing: ["phone"] });
+    expect(buildPaycrestKyc({ ...person, currency: "KES", idDocument: doc, phone: "+254512345678" }, now)).toEqual({ ok: false, missing: ["phone"] });
+    expect(buildPaycrestKyc({ ...person, currency: "KES", phone: "+254712345678" }, now)).toEqual({ ok: false, missing: ["idDocument"] });
+  });
+  it("any other corridor takes the client's document, and ignores a stored BVN", () => {
+    const r = buildPaycrestKyc({ ...person, currency: "GHS", idDocument: { type: "passport", number: "G1234567", issuerCountry: "GH" }, bvn: "22212345678" }, now);
+    expect(r.ok && r.kyc.personDetails.idDocument).toEqual({ type: "passport", number: "G1234567", issuerCountry: "GH" });
+    expect(r.ok && r.kyc.personDetails.contact).toBeUndefined();
+    expect(buildPaycrestKyc({ ...person, currency: "GHS", bvn: "22212345678" }, now)).toEqual({ ok: false, missing: ["idDocument"] });
+  });
+  it("refuses a document type Paycrest does not list, or a malformed country", () => {
+    expect(buildPaycrestKyc({ ...person, currency: "UGX", idDocument: { type: "BVN", number: "12345678901", issuerCountry: "UG" } }, now)).toEqual({ ok: false, missing: ["idDocument"] });
+    expect(buildPaycrestKyc({ ...person, currency: "UGX", idDocument: { type: "passport", number: "P1234567", issuerCountry: "UGA" } }, now)).toEqual({ ok: false, missing: ["idDocument"] });
+  });
+});
