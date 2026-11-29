@@ -11,6 +11,7 @@
     "typecheck": "tsc -b --noEmit"
   },
   "dependencies": {
+    "@creit.tech/stellar-wallets-kit": "^2.8.0",
     "@tanstack/react-query": "^5.107.1",
     "@walletconnect/ethereum-provider": "^2.26.0",
     "lenis": "^1.1.18",

@@ -1,0 +1,157 @@
+import { useCallback, useEffect, useRef, useState } from "react";
+import { StellarWalletsKit } from "@creit.tech/stellar-wallets-kit/sdk";
+import { defaultModules } from "@creit.tech/stellar-wallets-kit/modules/utils";
+import { Networks } from "@creit.tech/stellar-wallets-kit/types";
+
+// Where a person signs the T-bill the bot quoted them. Their own wallet holds the keys and does the signing:
+// this page never sees a key, and the server only ever receives a transaction that is already signed.
+
+type BorrowQuote = {
+  kind: "borrow"; collateral: string; amount: number; ltvBps: number; tenorDays: number;
+  collateralValueNgn: number; borrowNgn: number; faceNgn: number; interestNgn: number; profitNgn: number; atRiskPriceNgn: number;
+};
+type View = {
+  reference: string;
+  state: "created" | "prepared" | "submitted" | "confirmed" | "failed" | "expired";
+  quote: BorrowQuote;
+  failure: string | null;
+  txUrl: string | null;
+  /** The wallet this request is tied to (shortened), when the person linked one in WhatsApp. */
+  wallet: string | null;
+  network: { passphrase: string; name: string };
+};
+
+const api = (path: string) => `${(window as any).PAY_CONFIG?.apiBase || ""}/api/tbills/${path}`;
+const ngn = (n: number) => `₦${n.toLocaleString("en-NG", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+const units = (n: number) => n.toLocaleString("en-US", { maximumFractionDigits: 4 });
+const short = (a: string) => `${a.slice(0, 5)}…${a.slice(-4)}`;
+
+async function call<T>(path: string, body?: unknown): Promise<T> {
+  const res = await fetch(api(path), body === undefined ? undefined : { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data?.error || "Something went wrong. Please try again.");
+  return data as T;
+}
+
+let kitReady = false;
+function startKit() {
+  if (kitReady) return;
+  StellarWalletsKit.init({ modules: defaultModules(), network: Networks.TESTNET });
+  kitReady = true;
+}
+
+export default function InvestPage({ reference }: { reference: string }) {
+  const [view, setView] = useState<View | null>(null);
+  const [loadError, setLoadError] = useState("");
+  const [address, setAddress] = useState("");
+  const [busy, setBusy] = useState<"" | "connect" | "sign">("");
+  const [error, setError] = useState("");
+  const poll = useRef<number | null>(null);
+
+  const load = useCallback(async () => {
+    try { setView(await call<View>(encodeURIComponent(reference))); setLoadError(""); }
+    catch (e: any) { setLoadError(e.message); }
+  }, [reference]);
+
+  useEffect(() => { if (reference) load(); else setLoadError("This link isn't valid."); }, [load, reference]);
+
+  // A transaction the network is still settling: keep asking until it lands.
+  useEffect(() => {
+    if (view?.state !== "submitted") return;
+    poll.current = window.setInterval(load, 3000);
+    return () => { if (poll.current) window.clearInterval(poll.current); };
+  }, [view?.state, load]);
+
+  async function connect() {
+    setError(""); setBusy("connect");
+    try {
+      startKit();
+      const { address: a } = await StellarWalletsKit.authModal();
+      setAddress(a);
+    } catch (e: any) {
+      // Closing the picker is not an error worth showing.
+      if (!/closed|cancel|reject/i.test(String(e?.message ?? e))) setError("Couldn't connect to that wallet. Try again or pick another.");
+    } finally { setBusy(""); }
+  }
+
+  async function sign() {
+    if (!view || !address) return;
+    setError(""); setBusy("sign");
+    try {
+      const prepared = await call<{ xdr: string; networkPassphrase: string }>(`${encodeURIComponent(reference)}/prepare`, { address });
+      const { signedTxXdr } = await StellarWalletsKit.signTransaction(prepared.xdr, { networkPassphrase: prepared.networkPassphrase, address });
+      setView(await call<View>(`${encodeURIComponent(reference)}/submit`, { signedXdr: signedTxXdr }));
+    } catch (e: any) {
+      const m = String(e?.message ?? e);
+      setError(/declin|reject|cancel|denied|closed/i.test(m) ? "You didn't sign, so nothing happened. Tap Sign when you're ready." : m);
+      await load();
+    } finally { setBusy(""); }
+  }
+
+  if (loadError) return <Shell><State mark="⚠️" title="This link doesn't work" body={loadError} /></Shell>;
+  if (!view) return <Shell><State mark="…" title="Loading" body="" /></Shell>;
+
+  if (view.state === "confirmed") {
+    return <Shell><State mark="✅" title="Done" body={`${units(view.quote.amount)} ${view.quote.collateral} is locked and your ${view.quote.tenorDays}-day T-bill is bought.`}>
+      {view.txUrl && <p><a href={view.txUrl} target="_blank" rel="noreferrer">See it on the Stellar ledger</a></p>}
+      <p className="muted">You can close this page. We've sent you the result on WhatsApp.</p>
+    </State></Shell>;
+  }
+  if (view.state === "failed") return <Shell><State mark="❌" title="That didn't go through" body={`${view.failure || "The transaction failed."} Nothing was locked or bought. Ask the bot for a new quote.`} /></Shell>;
+  if (view.state === "expired") return <Shell><State mark="⌛" title="This link has expired" body="Quotes last 15 minutes. Ask the bot for a new one." /></Shell>;
+  if (view.state === "submitted") return <Shell><State mark="⏳" title="Waiting for the network" body="Your transaction was sent. This takes a few seconds." /></Shell>;
+
+  const q = view.quote;
+  // If a wallet was linked in WhatsApp, only that one can sign this.
+  const mismatch = view.wallet && address && short(address) !== view.wallet;
+
+  return (
+    <Shell>
+      <div className="card">
+        <span className="inv-testnet">{view.network.name} · demo, no real money</span>
+        <h1 className="inv-title">A T-bill without selling your {q.collateral}</h1>
+        <p className="inv-lead">You keep your {q.collateral}. It's locked while the T-bill runs, then returned.</p>
+        <div className="inv-big">{ngn(q.profitNgn)}</div>
+        <div className="sub">what you earn after the loan costs</div>
+        <dl className="inv-rows">
+          <div className="r"><dt>You lock</dt><dd>{units(q.amount)} {q.collateral}</dd></div>
+          <div className="r"><dt>Worth about</dt><dd>{ngn(q.collateralValueNgn)}</dd></div>
+          <div className="r"><dt>We lend you ({q.ltvBps / 100}%)</dt><dd>{ngn(q.borrowNgn)}</dd></div>
+          <div className="r"><dt>{q.tenorDays}-day T-bill pays</dt><dd>{ngn(q.faceNgn)}</dd></div>
+          <div className="r"><dt>Loan interest</dt><dd>{ngn(q.interestNgn)}</dd></div>
+          <div className="r earn"><dt>You earn</dt><dd>{ngn(q.profitNgn)}</dd></div>
+        </dl>
+        <p className="inv-warn">Flagged at risk if {q.collateral} falls below about {ngn(q.atRiskPriceNgn)}.</p>
+
+        {address ? (
+          <div className="inv-wallet"><span>Wallet <code>{short(address)}</code></span><button className="inv-btn ghost" style={{ width: "auto", margin: 0, padding: "6px 12px", fontSize: 14 }} onClick={connect} disabled={!!busy}>Change</button></div>
+        ) : view.wallet ? (
+          <p className="inv-note">Sign with your linked wallet <code>{view.wallet}</code>.</p>
+        ) : null}
+
+        {mismatch && <p className="inv-err">This request is for wallet {view.wallet}. Connect that one to continue.</p>}
+        {error && <p className="inv-err">{error}</p>}
+
+        {!address
+          ? <button className="inv-btn" onClick={connect} disabled={!!busy}>{busy === "connect" ? "Opening wallets…" : "Connect your wallet"}</button>
+          : <button className="inv-btn" onClick={sign} disabled={!!busy || !!mismatch}>{busy === "sign" ? "Check your wallet…" : "Sign and buy"}</button>}
+        <p className="inv-note">Your wallet asks you to approve it. We never see your keys.</p>
+      </div>
+    </Shell>
+  );
+}
+
+function Shell({ children }: { children: React.ReactNode }) {
+  return <main>{children}</main>;
+}
+
+function State({ mark, title, body, children }: { mark: string; title: string; body: string; children?: React.ReactNode }) {
+  return (
+    <div className="card inv-state">
+      <div className="mark">{mark}</div>
+      <h1 className="inv-title" style={{ marginTop: 10 }}>{title}</h1>
+      {body && <p className="inv-lead">{body}</p>}
+      {children}
+    </div>
+  );
+}
