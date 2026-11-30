@@ -39,7 +39,7 @@
     }
   },
   "vault": {
-    "contract": "CAZ6USGPNYRV6N4HCS7O4P64G6LOX4VLFYAGSO33ZP74E4ZKNFQA3JYS",
+    "contract": "CDLIR3Z3LNDO53FTR3GAB3IP5CLR2WNLBZY3HGLSF3J2FYNEUBFDZFQJ",
     "admin": "GCUDQK4J3S4FCYEAA4XVWZLRTJQ3CVKS64ZZJG4UXM6IHWVV4QALBWD7",
     "borrowAprBps": 1000,
     "maxLtvBps": 5000,
@@ -49,10 +49,13 @@
       "182": 1950,
       "364": 2100
     },
+    "fees": {
+      "interestShareBps": 2000,
+      "billFeeBps": 50
+    },
     "xlmPriceNgn": 620,
     "timeScale": 86400,
     "sdk": "soroban-sdk 28 (stellar-cli 28.1.0)",
-    "note": "TESTNET. The vault is authorized by the issuer to hold the AUTH_REQUIRED assets. timeScale > 1 is a demo clock.",
-    "usdcPriceNgn": 1550
+    "note": "TESTNET. The vault is authorized by the issuer to hold the AUTH_REQUIRED assets. timeScale > 1 is a demo clock."
   }
 }

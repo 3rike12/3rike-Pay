@@ -38,10 +38,23 @@ Addresses are in [`testnet.json`](./testnet.json). Secret keys live in the Stell
 | `health(owner, id)` / `at_risk` | anyone | Loan-to-value at today's price; flags a position past the at-risk line. |
 | `quote_face`, `quote_price`, `price`, `limits` | anyone | Read-only, for quotes. |
 | `set_price`, `set_yield`, `set_time_scale` | admin | Testnet oracle and demo clock. |
+| `set_fees(interest_share_bps, bill_fee_bps)` | admin | What the protocol earns. Start at zero; capped in code at 50% of the interest and 2% of the amount borrowed. |
+| `fee_terms`, `fees(token)` | anyone | The current terms, and what the protocol has earned and not yet taken. |
+| `withdraw_fees(token, to, amount)` | admin | Take earned fees. Only what has been earned can leave this way, never pool cash or collateral. |
 | `fund_pool`, `stock_bills` | anyone | Put CNGN / NGNTB in the vault. |
 
 Safety rules enforced in the contract: borrow at most `max_ltv`; refuse a loan that costs more than the bill earns;
 refuse when the vault has no bills left; mark a position settled **before** any money moves.
+
+## How 3rike earns
+
+The borrower keeps their XLM or USDC and still earns the T-bill yield, so there is room for a small fee:
+
+- **Bill fee:** a one-time fee on the amount borrowed (testnet: 0.5%). The borrower pays no cash when the loan opens: it is added to what they owe at maturity, so it comes out of their profit.
+- **Interest share:** the protocol's cut of the interest a loan pays (testnet: 20%). It is not an extra cost to the borrower; the rest of the interest stays in the pool for lenders.
+- **Liquidation:** everything taken from the collateral when a risky position is closed goes to the protocol.
+
+Fees are fixed when a loan opens, tracked per token apart from the pool's cash, and a loan the fee would turn into a loss is refused. On the example loan (₦24,800, 91 days) 3rike earns ₦123.66 + ₦124.00 = ₦247.66, about 1%, and the borrower keeps ₦370.64.
 
 ## Known limits (testnet)
 
@@ -55,7 +68,7 @@ refuse when the vault has no bills left; mark a position settled **before** any 
 
 ```bash
 cd contracts
-cargo test                      # 33 unit tests
+cargo test                      # 44 unit tests
 stellar contract build          # builds target/wasm32v1-none/release/tbill_vault.wasm
 ./scripts/deploy-testnet.sh     # deploys a new vault, configures it, funds the pool, rewrites testnet.json
 ```

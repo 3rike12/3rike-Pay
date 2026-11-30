@@ -15,6 +15,12 @@
 //! a collateral token, scaled by 1e7, and are set by the admin. This is a TESTNET oracle; a real
 //! deployment needs a live, manipulation-resistant feed.
 //!
+//! Fees (all start at zero and are capped in code, so they cannot be set abusively):
+//!   - a bill fee, a small share of the amount borrowed, added to what the borrower owes at maturity (they pay nothing upfront);
+//!   - an interest share: the protocol's cut of the interest the loan pays, the rest staying in the pool for lenders;
+//!   - on a liquidation, everything taken from the collateral goes to the protocol.
+//! Fees are tracked per token, apart from the pool's cash, and only what has actually been earned can be withdrawn.
+//!
 //! Liquidation: when a position's loan-to-value reaches the at-risk line, anyone may call `liquidate`. It
 //! closes the position early: the bill is sold back to the vault at cost (which repays the borrowed naira),
 //! the loan's interest and a penalty are taken from the collateral, and the rest of the collateral goes back to
@@ -30,6 +36,9 @@ const YEAR_DAYS: i128 = 365;
 const MAX_TENOR_DAYS: u32 = 364;
 /// Taken from the collateral on liquidation, as a share of what was borrowed.
 const LIQUIDATION_PENALTY_BPS: i128 = 500;
+/// The most the protocol may take: half of the interest, and 2% of an amount borrowed. Enforced in `set_fees`.
+const MAX_INTEREST_SHARE_BPS: u32 = 5_000;
+const MAX_BILL_FEE_BPS: u32 = 200;
 
 // A day of ledgers is about 17,280 (5 second ledgers). Keep a position's record alive for a year.
 const LEDGERS_PER_DAY: u32 = 17_280;
@@ -53,6 +62,8 @@ pub enum Error {
     NoSuchPosition = 11,
     PoolTooSmall = 12,
     NotAtRisk = 13,
+    FeeTooHigh = 14,
+    NotEnoughFees = 15,
 }
 
 #[contracttype]
@@ -83,6 +94,12 @@ pub enum Key {
     ReservedBills,
     /// TESTNET DEMO ONLY: how many times faster than real time a bill matures. 1 (the default) is real time.
     TimeScale,
+    /// The protocol's share of loan interest, in basis points of the interest. Zero until the admin sets it.
+    InterestShareBps,
+    /// A one-time fee on each loan, in basis points of the amount borrowed. Zero until the admin sets it.
+    BillFeeBps,
+    /// What the protocol has earned in a token and not yet withdrawn.
+    Fees(Address),
     /// How many positions an owner has opened (the next id).
     Count(Address),
     Position(Address, u32),
@@ -98,6 +115,8 @@ pub struct Position {
     pub borrowed: i128,
     /// Interest on the loan to maturity, fixed at the start.
     pub interest: i128,
+    /// The bill fee, fixed at the start and owed at maturity along with the loan and its interest.
+    pub fee: i128,
     /// What the bill cost.
     pub principal: i128,
     /// What the bill pays at maturity.
@@ -209,6 +228,48 @@ impl TbillVault {
         env.storage().instance().get(&Key::TimeScale).unwrap_or(1)
     }
 
+    /// Admin: set what the protocol earns. `interest_share_bps` is its cut of the interest a loan pays (at most 50%);
+    /// `bill_fee_bps` is a one-time fee on the amount borrowed (at most 2%), owed at maturity. Both start at zero.
+    /// Applies to loans opened afterwards: a loan's fee is fixed when it opens.
+    pub fn set_fees(env: Env, interest_share_bps: u32, bill_fee_bps: u32) -> Result<(), Error> {
+        config(&env)?.admin.require_auth();
+        if interest_share_bps > MAX_INTEREST_SHARE_BPS || bill_fee_bps > MAX_BILL_FEE_BPS {
+            return Err(Error::FeeTooHigh);
+        }
+        env.storage().instance().set(&Key::InterestShareBps, &interest_share_bps);
+        env.storage().instance().set(&Key::BillFeeBps, &bill_fee_bps);
+        Ok(())
+    }
+
+    /// The current fee terms: (interest share bps, bill fee bps).
+    pub fn fee_terms(env: Env) -> (u32, u32) {
+        (
+            env.storage().instance().get(&Key::InterestShareBps).unwrap_or(0),
+            env.storage().instance().get(&Key::BillFeeBps).unwrap_or(0),
+        )
+    }
+
+    /// What the protocol has earned in `token` and not yet withdrawn.
+    pub fn fees(env: Env, token: Address) -> i128 {
+        env.storage().instance().get(&Key::Fees(token)).unwrap_or(0)
+    }
+
+    /// Admin: take earned fees. Only what has been EARNED can leave this way, never the pool's cash or anyone's collateral.
+    pub fn withdraw_fees(env: Env, token: Address, to: Address, amount: i128) -> Result<(), Error> {
+        config(&env)?.admin.require_auth();
+        if amount <= 0 {
+            return Err(Error::BadAmount);
+        }
+        let earned: i128 = env.storage().instance().get(&Key::Fees(token.clone())).unwrap_or(0);
+        if amount > earned {
+            return Err(Error::NotEnoughFees);
+        }
+        // Take it off the books BEFORE the money moves.
+        env.storage().instance().set(&Key::Fees(token.clone()), &(earned - amount));
+        token::Client::new(&env, &token).transfer(&env.current_contract_address(), &to, &amount);
+        Ok(())
+    }
+
     /// Anyone: put CNGN in the pool that pays bills at maturity.
     pub fn fund_pool(env: Env, from: Address, amount: i128) -> Result<(), Error> {
         from.require_auth();
@@ -241,7 +302,7 @@ impl TbillVault {
         Self::reserve(&env, &cfg, face)?;
 
         token::Client::new(&env, &cfg.cngn).transfer(&owner, &env.current_contract_address(), &amount);
-        Ok(Self::open(&env, &owner, cfg.cngn, 0, 0, 0, amount, face, tenor_days))
+        Ok(Self::open(&env, &owner, cfg.cngn, 0, 0, 0, 0, amount, face, tenor_days))
     }
 
     /// Buy a bill against collateral you keep. Locks `collateral_amount` of `collateral_token`,
@@ -276,10 +337,16 @@ impl TbillVault {
         }
         let face = face_for_price(borrowed, yield_bps, tenor_days);
         let interest = borrowed * cfg.borrow_apr_bps as i128 * tenor_days as i128 / (BPS * YEAR_DAYS);
+        let bill_fee_bps: u32 = env.storage().instance().get(&Key::BillFeeBps).unwrap_or(0);
+        let fee = borrowed * bill_fee_bps as i128 / BPS;
+        // What the bill pays must cover the loan, its interest and the fee, or the holder would lose money.
+        if face <= borrowed + interest + fee {
+            return Err(Error::BorrowCostsMoreThanBillEarns);
+        }
         Self::reserve(&env, &cfg, face)?;
 
         token::Client::new(&env, &collateral_token).transfer(&owner, &env.current_contract_address(), &collateral_amount);
-        Ok(Self::open(&env, &owner, collateral_token, collateral_amount, borrowed, interest, borrowed, face, tenor_days))
+        Ok(Self::open(&env, &owner, collateral_token, collateral_amount, borrowed, interest, fee, borrowed, face, tenor_days))
     }
 
     /// At or after maturity, pay the holder the bill's face value less any loan and its interest,
@@ -294,7 +361,7 @@ impl TbillVault {
         if env.ledger().timestamp() < p.matures_at {
             return Err(Error::NotMatured);
         }
-        let payout = p.face - p.borrowed - p.interest;
+        let payout = p.face - p.borrowed - p.interest - p.fee;
         let here = env.current_contract_address();
         let cngn = token::Client::new(&env, &cfg.cngn);
         // The vault pays from the CNGN it holds: the pool, plus holders' purchase money.
@@ -306,6 +373,10 @@ impl TbillVault {
         p.settled = true;
         save(&env, &owner, id, &p);
         env.storage().instance().set(&Key::ReservedBills, &(reserved(&env) - p.face));
+
+        // The protocol earned its share of the interest, and the bill fee. Booked apart from the pool's cash.
+        let share_bps: u32 = env.storage().instance().get(&Key::InterestShareBps).unwrap_or(0);
+        Self::earn(&env, &cfg.cngn, p.interest * share_bps as i128 / BPS + p.fee);
 
         if payout > 0 {
             cngn.transfer(&here, &owner, &payout);
@@ -333,12 +404,12 @@ impl TbillVault {
         }
         let price: i128 = env.storage().instance().get(&Key::Price(p.collateral_token.clone())).ok_or(Error::NoPrice)?;
         let value = p.collateral_amount * price / PRICE_SCALE;
-        let ltv = if value <= 0 { i128::MAX } else { (p.borrowed + p.interest) * BPS / value };
+        let ltv = if value <= 0 { i128::MAX } else { (p.borrowed + p.interest + p.fee) * BPS / value };
         if ltv < cfg.liquidation_ltv_bps as i128 {
             return Err(Error::NotAtRisk);
         }
 
-        let charge = p.interest + p.borrowed * LIQUIDATION_PENALTY_BPS / BPS;
+        let charge = p.interest + p.fee + p.borrowed * LIQUIDATION_PENALTY_BPS / BPS;
         // Round up, so the vault is never short by a fraction of a unit; and never more than there is.
         let wanted = (charge * PRICE_SCALE + price - 1) / price;
         let seized = core::cmp::min(wanted, p.collateral_amount);
@@ -347,6 +418,9 @@ impl TbillVault {
         p.settled = true;
         save(&env, &owner, id, &p);
         env.storage().instance().set(&Key::ReservedBills, &(reserved(&env) - p.face));
+
+        // Everything taken from the collateral goes to the protocol, in the collateral's own token.
+        Self::earn(&env, &p.collateral_token, seized);
 
         let back = p.collateral_amount - seized;
         if back > 0 {
@@ -363,8 +437,8 @@ impl TbillVault {
         env.storage().persistent().get(&Key::Count(owner)).unwrap_or(0)
     }
 
-    /// The loan-to-value of a position in basis points, at today's price: what is owed over what the
-    /// collateral is worth. Zero for a purchase with no loan. At or above `liquidation_ltv_bps` it is at risk.
+    /// The loan-to-value of a position in basis points, at today's price: what is owed (the loan, its interest and
+    /// the bill fee) over what the collateral is worth. Zero for a purchase with no loan. At or above `liquidation_ltv_bps` it is at risk.
     pub fn health(env: Env, owner: Address, id: u32) -> Result<u32, Error> {
         let p = load(&env, &owner, id)?;
         if p.borrowed == 0 || p.settled {
@@ -375,7 +449,7 @@ impl TbillVault {
         if value <= 0 {
             return Ok(u32::MAX);
         }
-        let ltv = (p.borrowed + p.interest) * BPS / value;
+        let ltv = (p.borrowed + p.interest + p.fee) * BPS / value;
         Ok(if ltv > u32::MAX as i128 { u32::MAX } else { ltv as u32 })
     }
 
@@ -397,6 +471,16 @@ impl TbillVault {
 }
 
 impl TbillVault {
+    /// Book `amount` of `token` as earned by the protocol. It stays in the vault until the admin withdraws it.
+    fn earn(env: &Env, token: &Address, amount: i128) {
+        if amount <= 0 {
+            return;
+        }
+        let key = Key::Fees(token.clone());
+        let so_far: i128 = env.storage().instance().get(&key).unwrap_or(0);
+        env.storage().instance().set(&key, &(so_far + amount));
+    }
+
     /// Promise `face` bills to a new position, refusing if the vault's stock cannot cover it.
     fn reserve(env: &Env, cfg: &Config, face: i128) -> Result<(), Error> {
         let stock = token::Client::new(env, &cfg.bill).balance(&env.current_contract_address());
@@ -416,6 +500,7 @@ impl TbillVault {
         collateral_amount: i128,
         borrowed: i128,
         interest: i128,
+        fee: i128,
         principal: i128,
         face: i128,
         tenor_days: u32,
@@ -433,6 +518,7 @@ impl TbillVault {
                 collateral_amount,
                 borrowed,
                 interest,
+                fee,
                 principal,
                 face,
                 opened_at: now,

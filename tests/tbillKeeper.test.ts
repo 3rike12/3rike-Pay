@@ -10,7 +10,7 @@ const ALICE = "G" + "A".repeat(55);
 const BOB = "G" + "B".repeat(55);
 
 const pos = (over: Partial<PositionView> = {}): PositionView => ({
-  id: 0, faceNgn: 25912.94, borrowNgn: 24800, interestNgn: 618.3, collateralUnits: 100, collateralToken: "C", collateralSymbol: "XLM",
+  id: 0, faceNgn: 25912.94, borrowNgn: 24800, interestNgn: 618.3, feeNgn: 0, collateralUnits: 100, collateralToken: "C", collateralSymbol: "XLM",
   maturesAt: secs + 86400, settled: false, ltvBps: 4000, atRisk: false, ...over,
 });
 const contractError = (code: number) => Object.assign(new TbillError(`contract #${code}`), { code });

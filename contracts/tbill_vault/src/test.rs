@@ -509,3 +509,185 @@ fn liquidating_an_unknown_position_is_refused() {
     let w = world();
     assert_eq!(w.vault.try_liquidate(&w.alice, &7), Err(Ok(Error::NoSuchPosition)));
 }
+
+// ----- fees -----
+
+/// 20% of the interest, 0.5% of the amount borrowed.
+fn with_fees(w: &World) {
+    w.vault.set_fees(&2_000, &50);
+}
+
+#[test]
+fn fees_start_at_zero_and_change_nothing() {
+    let w = world();
+    assert_eq!(w.vault.fee_terms(), (0, 0));
+    let id = w.vault.borrow_and_buy(&w.alice, &w.xlm.address, &(100 * UNIT), &4_000, &91);
+    assert_eq!(w.vault.position(&w.alice, &id).fee, 0);
+    advance(&w.env, 91);
+    w.vault.settle(&w.alice, &id);
+    assert_eq!(w.vault.fees(&w.cngn.address), 0);
+}
+
+#[test]
+fn fees_are_capped_in_code_and_only_the_admin_can_set_them() {
+    let w = world();
+    assert_eq!(w.vault.try_set_fees(&5_001, &0), Err(Ok(Error::FeeTooHigh)));
+    assert_eq!(w.vault.try_set_fees(&0, &201), Err(Ok(Error::FeeTooHigh)));
+    assert!(w.vault.try_set_fees(&5_000, &200).is_ok()); // exactly at the caps is allowed
+    assert_eq!(w.vault.fee_terms(), (5_000, 200));
+
+    w.env.set_auths(&[]);
+    assert!(matches!(w.vault.try_set_fees(&0, &0), Err(Err(_))));
+    assert!(matches!(w.vault.try_withdraw_fees(&w.cngn.address, &w.alice, &1), Err(Err(_))));
+}
+
+#[test]
+fn the_bill_fee_is_owed_at_maturity_and_nothing_is_paid_upfront() {
+    let w = world();
+    w.vault.set_fees(&0, &50);
+    let cngn_before = w.cngn.balance(&w.alice);
+    let id = w.vault.borrow_and_buy(&w.alice, &w.xlm.address, &(100 * UNIT), &4_000, &91);
+    let p = w.vault.position(&w.alice, &id);
+
+    // 0.5% of the 24,800 borrowed.
+    assert_eq!(p.fee, 24_800 * UNIT * 50 / 10_000);
+    assert_eq!(w.cngn.balance(&w.alice), cngn_before, "the borrower pays no cash when the loan opens");
+
+    advance(&w.env, 91);
+    let payout = w.vault.settle(&w.alice, &id);
+    assert_eq!(payout, p.face - p.borrowed - p.interest - p.fee, "the fee comes out of the profit");
+    assert!(payout > 0, "the borrower still comes out ahead");
+    assert_eq!(w.xlm.balance(&w.alice), 1_000 * UNIT, "and gets every XLM back");
+}
+
+#[test]
+fn the_interest_share_and_the_fee_are_booked_apart_from_the_pool() {
+    let w = world();
+    with_fees(&w);
+    let id = w.vault.borrow_and_buy(&w.alice, &w.xlm.address, &(100 * UNIT), &4_000, &91);
+    let p = w.vault.position(&w.alice, &id);
+    let pool_before = w.cngn.balance(&w.vault.address);
+    advance(&w.env, 91);
+    let payout = w.vault.settle(&w.alice, &id);
+
+    let earned = p.interest * 2_000 / 10_000 + p.fee;
+    assert_eq!(w.vault.fees(&w.cngn.address), earned);
+    // The vault only paid the borrower; the fees were never a payment out, they just stay put as the protocol's.
+    assert_eq!(w.cngn.balance(&w.vault.address), pool_before - payout);
+    // The other 80% of the interest stays in the pool for lenders.
+    assert!(w.cngn.balance(&w.vault.address) >= earned);
+}
+
+#[test]
+fn the_admin_withdraws_only_what_was_earned() {
+    let w = world();
+    with_fees(&w);
+    let id = w.vault.borrow_and_buy(&w.alice, &w.xlm.address, &(100 * UNIT), &4_000, &91);
+    advance(&w.env, 91);
+    w.vault.settle(&w.alice, &id);
+    let earned = w.vault.fees(&w.cngn.address);
+    assert!(earned > 0);
+
+    let treasury = Address::generate(&w.env);
+    // More than was earned: refused. The pool's cash is not available through this door, however large the pool is.
+    assert!(w.cngn.balance(&w.vault.address) > earned * 100);
+    assert_eq!(w.vault.try_withdraw_fees(&w.cngn.address, &treasury, &(earned + 1)), Err(Ok(Error::NotEnoughFees)));
+    assert_eq!(w.vault.try_withdraw_fees(&w.cngn.address, &treasury, &0), Err(Ok(Error::BadAmount)));
+    assert_eq!(w.vault.try_withdraw_fees(&w.cngn.address, &treasury, &-5), Err(Ok(Error::BadAmount)));
+    assert_eq!(w.cngn.balance(&treasury), 0);
+
+    // Part now, the rest later; the books follow each step.
+    w.vault.withdraw_fees(&w.cngn.address, &treasury, &(earned / 2));
+    assert_eq!(w.cngn.balance(&treasury), earned / 2);
+    assert_eq!(w.vault.fees(&w.cngn.address), earned - earned / 2);
+    w.vault.withdraw_fees(&w.cngn.address, &treasury, &(earned - earned / 2));
+    assert_eq!(w.cngn.balance(&treasury), earned);
+    assert_eq!(w.vault.fees(&w.cngn.address), 0);
+    assert_eq!(w.vault.try_withdraw_fees(&w.cngn.address, &treasury, &1), Err(Ok(Error::NotEnoughFees)));
+}
+
+#[test]
+fn the_health_of_a_loan_counts_the_fee() {
+    let w = world();
+    w.vault.set_fees(&0, &100); // 1%
+    let id = w.vault.borrow_and_buy(&w.alice, &w.xlm.address, &(100 * UNIT), &4_000, &91);
+    let with = w.vault.health(&w.alice, &id);
+    // Owed is the 24,800 plus 618.30 interest plus a 248 fee, over 62,000 of collateral.
+    let expected = (24_800 * UNIT + 24_800 * UNIT * 1_000 * 91 / (10_000 * 365) + 24_800 * UNIT * 100 / 10_000) * 10_000 / (62_000 * UNIT);
+    assert_eq!(with as i128, expected);
+}
+
+#[test]
+fn a_fee_that_would_make_the_bill_a_loss_is_refused() {
+    let w = world();
+    w.vault.set_yield(&182, &1_050); // 10.5% a year against a 10% loan: a thin spread
+    w.vault.set_fees(&0, &200); // and a 2% fee that the spread cannot cover
+    assert_eq!(w.vault.try_borrow_and_buy(&w.alice, &w.xlm.address, &(100 * UNIT), &4_000, &182), Err(Ok(Error::BorrowCostsMoreThanBillEarns)));
+    // Nothing was locked.
+    assert_eq!(w.xlm.balance(&w.alice), 1_000 * UNIT);
+    // With no fee, the same loan is fine.
+    w.vault.set_fees(&0, &0);
+    assert!(w.vault.try_borrow_and_buy(&w.alice, &w.xlm.address, &(100 * UNIT), &4_000, &182).is_ok());
+}
+
+#[test]
+fn a_loans_fee_is_fixed_when_it_opens() {
+    let w = world();
+    let early = w.vault.borrow_and_buy(&w.alice, &w.xlm.address, &(100 * UNIT), &4_000, &91); // no fees yet
+    with_fees(&w);
+    let late = w.vault.borrow_and_buy(&w.alice, &w.xlm.address, &(100 * UNIT), &4_000, &91);
+    assert_eq!(w.vault.position(&w.alice, &early).fee, 0);
+    assert!(w.vault.position(&w.alice, &late).fee > 0);
+    // Raising the fee afterwards changes neither.
+    w.vault.set_fees(&5_000, &200);
+    assert_eq!(w.vault.position(&w.alice, &early).fee, 0);
+    assert_eq!(w.vault.position(&w.alice, &late).fee, 24_800 * UNIT * 50 / 10_000);
+}
+
+#[test]
+fn a_plain_purchase_carries_no_fee() {
+    let w = world();
+    with_fees(&w);
+    let id = w.vault.buy(&w.alice, &(10_000 * UNIT), &91);
+    let p = w.vault.position(&w.alice, &id);
+    assert_eq!(p.fee, 0);
+    advance(&w.env, 91);
+    assert_eq!(w.vault.settle(&w.alice, &id), p.face);
+    assert_eq!(w.vault.fees(&w.cngn.address), 0);
+}
+
+#[test]
+fn a_liquidation_charges_the_fee_too_and_every_unit_taken_goes_to_the_protocol() {
+    let w = world();
+    with_fees(&w);
+    let id = w.vault.borrow_and_buy(&w.alice, &w.xlm.address, &(100 * UNIT), &4_000, &91);
+    let p = w.vault.position(&w.alice, &id);
+    w.vault.set_price(&w.xlm.address, &(310 * UNIT));
+
+    let seized = w.vault.liquidate(&w.alice, &id);
+    let charge = p.interest + p.fee + p.borrowed * 500 / 10_000;
+    assert_eq!(seized, (charge * UNIT + 310 * UNIT - 1) / (310 * UNIT), "interest, the bill fee and the penalty, at today's price");
+    assert_eq!(w.vault.fees(&w.xlm.address), seized, "all of it is the protocol's, in XLM");
+    assert_eq!(w.vault.fees(&w.cngn.address), 0, "no naira fee was booked: the bill never matured");
+    assert_eq!(w.xlm.balance(&w.alice), 900 * UNIT + (100 * UNIT - seized));
+
+    let treasury = Address::generate(&w.env);
+    w.vault.withdraw_fees(&w.xlm.address, &treasury, &seized);
+    assert_eq!(w.xlm.balance(&treasury), seized);
+    assert_eq!(w.xlm.balance(&w.vault.address), 0, "nothing of the borrower's is left behind");
+}
+
+#[test]
+fn fees_in_different_tokens_are_kept_apart() {
+    let w = world();
+    with_fees(&w);
+    let a = w.vault.borrow_and_buy(&w.alice, &w.xlm.address, &(100 * UNIT), &4_000, &91);
+    advance(&w.env, 91);
+    w.vault.settle(&w.alice, &a);
+    let naira = w.vault.fees(&w.cngn.address);
+    assert!(naira > 0);
+    assert_eq!(w.vault.fees(&w.xlm.address), 0);
+    let treasury = Address::generate(&w.env);
+    // Naira fees cannot be taken out as XLM.
+    assert_eq!(w.vault.try_withdraw_fees(&w.xlm.address, &treasury, &1), Err(Ok(Error::NotEnoughFees)));
+}

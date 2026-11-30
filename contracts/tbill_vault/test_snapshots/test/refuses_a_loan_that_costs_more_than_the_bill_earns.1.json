@@ -867,6 +867,14 @@
                   },
                   {
                     "key": {
+                      "symbol": "fee"
+                    },
+                    "val": {
+                      "i128": "0"
+                    }
+                  },
+                  {
+                    "key": {
                       "symbol": "interest"
                     },
                     "val": {

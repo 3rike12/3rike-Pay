@@ -7,7 +7,7 @@ import { useStellarWallet } from "./useStellarWallet";
 
 type BorrowQuote = {
   kind: "borrow"; collateral: string; amount: number; ltvBps: number; tenorDays: number;
-  collateralValueNgn: number; borrowNgn: number; faceNgn: number; interestNgn: number; profitNgn: number; atRiskPriceNgn: number;
+  collateralValueNgn: number; borrowNgn: number; faceNgn: number; interestNgn: number; profitNgn: number; billFeeNgn: number; billFeeBps: number; atRiskPriceNgn: number;
 };
 type View = {
   reference: string;
@@ -100,13 +100,14 @@ export default function InvestPage({ reference }: { reference: string }) {
         <h1 className="inv-title">A T-bill without selling your {q.collateral}</h1>
         <p className="inv-lead">You keep owning your {q.collateral}. It's locked while the T-bill runs, then returned to you. Nothing is sold.</p>
         <div className="inv-big">+{ngn(q.profitNgn)}</div>
-        <div className="sub">what you earn in {q.tenorDays} days, after {ngn(q.interestNgn)} loan interest</div>
+        <div className="sub">what you keep in {q.tenorDays} days, after {ngn(q.interestNgn)} loan interest{q.billFeeNgn > 0 ? ` and a ${ngn(q.billFeeNgn)} fee` : ""}</div>
         <dl className="inv-rows">
           <div className="r"><dt>You lock</dt><dd>{units(q.amount)} {q.collateral}</dd></div>
           <div className="r"><dt>Worth about</dt><dd>{ngn(q.collateralValueNgn)}</dd></div>
           <div className="r"><dt>Loan, spent on the bill ({q.ltvBps / 100}%)</dt><dd>{ngn(q.borrowNgn)}</dd></div>
           <div className="r"><dt>{q.tenorDays}-day T-bill pays</dt><dd>{ngn(q.faceNgn)}</dd></div>
           <div className="r"><dt>Loan interest</dt><dd>−{ngn(q.interestNgn)}</dd></div>
+          {q.billFeeNgn > 0 && <div className="r"><dt>3rike fee ({q.billFeeBps / 100}%)</dt><dd>−{ngn(q.billFeeNgn)}</dd></div>}
         </dl>
         <p className="inv-warn">If {q.collateral} falls below about {ngn(q.atRiskPriceNgn)}, the position can be closed early. You'd lose the loan interest and a 5% fee, never the whole {q.collateral}.</p>
 

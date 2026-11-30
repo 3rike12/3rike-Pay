@@ -1,7 +1,7 @@
 import { describe, it, expect, afterEach, vi } from "vitest";
 vi.mock("@/config", () => ({ config: { logLevel: "silent" } }));
 import { Account, BASE_FEE, Contract, Keypair, Networks, Address, TransactionBuilder, nativeToScVal, scValToNative, xdr } from "@stellar/stellar-sdk";
-import { checkSigned, submit, toStroops, fromStroops, tbillConfig, setStellarServer, quoteBorrow, keeperCall, COLLATERALS, TbillError, TbillRejected } from "@/services/tbillVault";
+import { checkSigned, submit, toStroops, fromStroops, tbillConfig, setStellarServer, quoteBorrow, keeperCall, resetTbillCache, COLLATERALS, TbillError, TbillRejected } from "@/services/tbillVault";
 
 const cfg = tbillConfig();
 const i128 = (n: bigint) => nativeToScVal(n, { type: "i128" });
@@ -204,5 +204,61 @@ describe("keeperCall: paying out someone else's position", () => {
     const seen = network();
     await expect(keeperCall("not-a-secret", "settle", alice.publicKey(), 0)).rejects.toBeTruthy();
     expect(seen.sent).toBe(0);
+  });
+});
+
+describe("quoteBorrow: the quote matches the contract's own arithmetic, fee included", () => {
+  /** A network that answers a read like the vault does: by function name. */
+  const chain = (terms: { share: number; fee: number; yieldBps?: number }) => {
+    const yieldBps = BigInt(terms.yieldBps ?? 1800);
+    const answers: Record<string, (args: any[]) => any> = {
+      limits: () => nativeToScVal({ max_ltv_bps: 5000, liquidation_ltv_bps: 7000, borrow_apr_bps: 1000 }),
+      fee_terms: () => nativeToScVal([terms.share, terms.fee]),
+      price: () => nativeToScVal(6_200_000_000n, { type: "i128" }), // 620 NGN per XLM, times 1e7
+      quote_face: (args) => {
+        const principal = BigInt(scValToNative(args[0]));
+        const days = BigInt(scValToNative(args[1]));
+        return nativeToScVal((principal * (10_000n * 365n + yieldBps * days)) / (10_000n * 365n), { type: "i128" });
+      },
+    };
+    resetTbillCache();
+    setStellarServer({
+      getAccount: async (a: string) => new Account(a, "1"),
+      simulateTransaction: async (tx: any) => {
+        const call = (tx.operations[0] as any).func.invokeContract;
+        return { result: { retval: answers[call.functionName.toString()](call.args) } };
+      },
+    } as any);
+  };
+  afterEach(() => { setStellarServer(null); resetTbillCache(); });
+
+  const quote = () => quoteBorrow({ collateral: "XLM", amount: 100, ltvBps: 4000, tenorDays: 91 });
+
+  it("with no fee it is the quote we have always shown", async () => {
+    chain({ share: 0, fee: 0 });
+    expect(await quote()).toMatchObject({ borrowNgn: 24800, faceNgn: 25912.94, interestNgn: 618.3, billFeeNgn: 0, billFeeBps: 0, profitNgn: 494.64, atRiskPriceNgn: 363.12 });
+  });
+
+  it("with a 0.5% fee the fee comes out of the profit, and the danger price moves up a little", async () => {
+    chain({ share: 2000, fee: 50 });
+    const q = await quote();
+    expect(q).toMatchObject({ borrowNgn: 24800, faceNgn: 25912.94, interestNgn: 618.3, billFeeNgn: 124, billFeeBps: 50, profitNgn: 370.64 });
+    // The fee is part of what is owed, so the position is flagged a little sooner: owed 25,542.30 / (100 XLM x 70%).
+    expect(q.atRiskPriceNgn).toBeGreaterThan(363.12);
+    expect(q.atRiskPriceNgn).toBeCloseTo(364.89, 2);
+  });
+
+  it("the protocol's interest share is not an extra cost: it does not change what the borrower sees", async () => {
+    chain({ share: 5000, fee: 50 });
+    const high = await quote();
+    chain({ share: 0, fee: 50 });
+    const none = await quote();
+    expect(high.profitNgn).toBe(none.profitNgn);
+    expect(high.interestNgn).toBe(none.interestNgn);
+  });
+
+  it("refuses, in words, a term whose yield cannot cover the loan, its interest and the fee", async () => {
+    chain({ share: 0, fee: 200, yieldBps: 1050 });
+    await expect(quote()).rejects.toThrow(/doesn't earn enough to cover the loan and the fee/);
   });
 });

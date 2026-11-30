@@ -14,6 +14,9 @@ POOL_CNGN="${POOL_CNGN:-50000000000000}"      # 5,000,000 CNGN, in 7-decimal uni
 BILL_STOCK="${BILL_STOCK:-9000000000000}"     # 900,000 NGNTB
 XLM_PRICE_NGN="${XLM_PRICE_NGN:-620}"
 USDC_PRICE_NGN="${USDC_PRICE_NGN:-1550}"
+# What the protocol earns: its share of loan interest (20%) and a one-time fee on each loan (0.5%). Capped in the contract at 50% and 2%.
+INTEREST_SHARE_BPS="${INTEREST_SHARE_BPS:-2000}"
+BILL_FEE_BPS="${BILL_FEE_BPS:-50}"
 
 j() { python3 -c "import json,sys;d=json.load(open('testnet.json'));print(eval(sys.argv[1]))" "$1"; }
 ISS=$(j "d['issuer']"); TRE=$(j "d['treasury']")
@@ -33,6 +36,7 @@ call tbill-issuer set_price --token "$XLM"  --price_e7 "$((XLM_PRICE_NGN * 10000
 call tbill-issuer set_price --token "$USDC" --price_e7 "$((USDC_PRICE_NGN * 10000000))"
 call tbill-issuer set_price --token "$CNGN" --price_e7 10000000
 call tbill-issuer set_time_scale --scale "$TIME_SCALE"
+call tbill-issuer set_fees --interest_share_bps "$INTEREST_SHARE_BPS" --bill_fee_bps "$BILL_FEE_BPS"
 
 # The assets are allowlisted (AUTH_REQUIRED): the vault must be approved to hold them, like any investor.
 for T in "$CNGN" "$BILL"; do
@@ -43,14 +47,14 @@ stellar tx new payment --source tbill-issuer --network $NET --destination "$TRE"
 call tbill-treasury fund_pool   --from "$TRE" --amount "$POOL_CNGN"
 call tbill-treasury stock_bills --from "$TRE" --amount "$BILL_STOCK"
 
-VAULT="$VAULT" TIME_SCALE="$TIME_SCALE" XLM_PRICE_NGN="$XLM_PRICE_NGN" python3 - <<'PY'
+VAULT="$VAULT" INTEREST_SHARE_BPS="$INTEREST_SHARE_BPS" BILL_FEE_BPS="$BILL_FEE_BPS" TIME_SCALE="$TIME_SCALE" XLM_PRICE_NGN="$XLM_PRICE_NGN" python3 - <<'PY'
 import json, os
 d = json.load(open("testnet.json"))
 d["vault"] = {
     "contract": os.environ["VAULT"], "admin": d["issuer"],
     "borrowAprBps": 1000, "maxLtvBps": 5000, "liquidationLtvBps": 7000,
     "yieldBps": {"91": 1800, "182": 1950, "364": 2100},
-    "xlmPriceNgn": int(os.environ["XLM_PRICE_NGN"]), "timeScale": int(os.environ["TIME_SCALE"]),
+    "fees": {"interestShareBps": int(os.environ["INTEREST_SHARE_BPS"]), "billFeeBps": int(os.environ["BILL_FEE_BPS"])}, "xlmPriceNgn": int(os.environ["XLM_PRICE_NGN"]), "timeScale": int(os.environ["TIME_SCALE"]),
     "sdk": "soroban-sdk 28 (stellar-cli 28.1.0)",
     "note": "TESTNET. The vault is authorized by the issuer to hold the AUTH_REQUIRED assets. timeScale > 1 is a demo clock.",
 }

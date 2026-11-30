@@ -20,7 +20,7 @@ export function tbillConfig() {
   return {
     rpcUrl: process.env.STELLAR_RPC_URL || "https://soroban-testnet.stellar.org",
     passphrase: process.env.STELLAR_NETWORK_PASSPHRASE || Networks.TESTNET,
-    vault: process.env.TBILL_VAULT_CONTRACT || "CAZ6USGPNYRV6N4HCS7O4P64G6LOX4VLFYAGSO33ZP74E4ZKNFQA3JYS",
+    vault: process.env.TBILL_VAULT_CONTRACT || "CDLIR3Z3LNDO53FTR3GAB3IP5CLR2WNLBZY3HGLSF3J2FYNEUBFDZFQJ",
     /** A funded account, used only as the source of read-only simulations. */
     readAccount: process.env.TBILL_READ_ACCOUNT || "GCAKBMOOIVA2PWEBAADKV5LJLLQRC6JOG7XW3JCO2WPLJCL7JOJMKDNQ",
     tenors: [91, 182, 364],
@@ -61,6 +61,8 @@ const CONTRACT_ERRORS: Record<number, string> = {
   11: "No such position.",
   12: "The payout pool is short right now. Please try again later.",
   13: "That position isn't at risk, so it can't be liquidated.",
+  14: "That fee is above the limit.",
+  15: "There aren't that many fees to withdraw.",
 };
 
 function explain(error: unknown): TbillError {
@@ -118,6 +120,10 @@ export interface Limits {
   maxLtvBps: number;
   liquidationLtvBps: number;
   borrowAprBps: number;
+  /** The protocol's cut of loan interest, in basis points of the interest. It is not an extra cost to the borrower. */
+  interestShareBps: number;
+  /** A one-time fee on the amount borrowed, in basis points. Owed at maturity, so it comes out of the profit. */
+  billFeeBps: number;
 }
 
 let limitsCache: { at: number; value: Limits } | null = null;
@@ -127,8 +133,14 @@ export function resetTbillCache() {
 
 export async function getLimits(now = Date.now()): Promise<Limits> {
   if (limitsCache && now - limitsCache.at < 60_000) return limitsCache.value;
-  const l = await read("limits");
-  const value = { maxLtvBps: Number(l.max_ltv_bps), liquidationLtvBps: Number(l.liquidation_ltv_bps), borrowAprBps: Number(l.borrow_apr_bps) };
+  const [l, fees] = await Promise.all([read("limits"), read("fee_terms")]);
+  const value = {
+    maxLtvBps: Number(l.max_ltv_bps),
+    liquidationLtvBps: Number(l.liquidation_ltv_bps),
+    borrowAprBps: Number(l.borrow_apr_bps),
+    interestShareBps: Number(fees?.[0] ?? 0),
+    billFeeBps: Number(fees?.[1] ?? 0),
+  };
   limitsCache = { at: now, value };
   return value;
 }
@@ -145,7 +157,11 @@ export interface BorrowQuote {
   borrowNgn: number;
   faceNgn: number;
   interestNgn: number;
+  /** What the borrower keeps: the bill's face value less the loan, its interest and the fee. */
   profitNgn: number;
+  /** The one-time fee, owed at maturity. Zero when the protocol charges none. */
+  billFeeNgn: number;
+  billFeeBps: number;
   /** The collateral price (NGN per unit) at which the position becomes at risk. */
   atRiskPriceNgn: number;
   maxLtvBps: number;
@@ -173,7 +189,11 @@ export async function quoteBorrow(p: { collateral: Collateral; amount: number; l
   if (borrowed <= 0n) throw new TbillError("That's too small to borrow against.");
   const face = BigInt(await read("quote_face", i128(borrowed), u32(p.tenorDays)));
   const interest = (borrowed * BigInt(limits.borrowAprBps) * BigInt(p.tenorDays)) / (BPS * 365n);
-  const owed = borrowed + interest;
+  // The bill fee, worked out the way the contract does it. It is owed at maturity along with the loan and its interest.
+  const fee = (borrowed * BigInt(limits.billFeeBps)) / BPS;
+  const owed = borrowed + interest + fee;
+  // The contract refuses a loan the bill cannot repay with everything on top, so say so here, in words, before anyone signs.
+  if (face <= owed) throw new TbillError("That term doesn't earn enough to cover the loan and the fee. Try a longer term.");
   // Where the loan-to-value reaches the at-risk line: owed / (amount * price) = line.
   const atRisk = (owed * BPS * PRICE_SCALE) / (stroops * BigInt(limits.liquidationLtvBps));
 
@@ -188,6 +208,8 @@ export async function quoteBorrow(p: { collateral: Collateral; amount: number; l
     faceNgn: naira(face),
     interestNgn: naira(interest),
     profitNgn: naira(face - owed),
+    billFeeNgn: naira(fee),
+    billFeeBps: limits.billFeeBps,
     atRiskPriceNgn: naira(atRisk),
     maxLtvBps: limits.maxLtvBps,
   };
@@ -342,6 +364,7 @@ export interface PositionView {
   faceNgn: number;
   borrowNgn: number;
   interestNgn: number;
+  feeNgn: number;
   collateralUnits: number;
   collateralToken: string;
   /** "XLM" or "USDC" when the token is one we know, else a shortened contract id. */
@@ -366,6 +389,7 @@ export async function listPositions(owner: string): Promise<PositionView[]> {
       faceNgn: naira(BigInt(p.face)),
       borrowNgn: naira(BigInt(p.borrowed)),
       interestNgn: naira(BigInt(p.interest)),
+      feeNgn: naira(BigInt(p.fee ?? 0)),
       collateralUnits: fromStroops(BigInt(p.collateral_amount)),
       collateralToken: String(p.collateral_token),
       collateralSymbol: symbolOf(String(p.collateral_token)),

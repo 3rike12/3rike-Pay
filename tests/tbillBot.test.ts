@@ -4,9 +4,9 @@ import type { BorrowQuote, PositionView } from "@/services/tbillVault";
 
 const borrowQuote: BorrowQuote = {
   kind: "borrow", collateral: "XLM", amount: 100, ltvBps: 4000, tenorDays: 91,
-  collateralValueNgn: 62000, borrowNgn: 24800, faceNgn: 25912.94, interestNgn: 618.3, profitNgn: 494.64, atRiskPriceNgn: 363.12, maxLtvBps: 5000,
+  collateralValueNgn: 62000, borrowNgn: 24800, faceNgn: 25912.94, interestNgn: 618.3, profitNgn: 494.64, billFeeNgn: 0, billFeeBps: 0, atRiskPriceNgn: 363.12, maxLtvBps: 5000,
 };
-const usdcQuote: BorrowQuote = { ...borrowQuote, collateral: "USDC", amount: 200, collateralValueNgn: 310000, borrowNgn: 124000, faceNgn: 129564.71, interestNgn: 3091.5, profitNgn: 2473.21, atRiskPriceNgn: 1815.6 };
+const usdcQuote: BorrowQuote = { ...borrowQuote, collateral: "USDC", amount: 200, collateralValueNgn: 310000, borrowNgn: 124000, faceNgn: 129564.71, interestNgn: 3091.5, profitNgn: 2473.21, billFeeNgn: 0, billFeeBps: 0, atRiskPriceNgn: 1815.6 };
 
 describe("parseTbills: what a message about T-bills is asking for", () => {
   it("ignores anything that does not mention T-bills, so other commands are never hijacked", () => {
@@ -142,7 +142,7 @@ describe("the T-bill bot", () => {
   });
 
   it("lists the person's positions", async () => {
-    const pos: PositionView = { id: 0, faceNgn: 25912.94, borrowNgn: 24800, interestNgn: 618.3, collateralUnits: 100, collateralToken: "C...", collateralSymbol: "XLM", maturesAt: 1, settled: false, ltvBps: 4099, atRisk: false };
+    const pos: PositionView = { id: 0, faceNgn: 25912.94, borrowNgn: 24800, interestNgn: 618.3, feeNgn: 0, collateralUnits: 100, collateralToken: "C...", collateralSymbol: "XLM", maturesAt: 1, settled: false, ltvBps: 4099, atRisk: false };
     const { bot, deps, sent } = setup({ positions: vi.fn(async () => [pos]) });
     await bot.tryHandle(user.phone, user, "my tbills");
     expect(deps.positions).toHaveBeenCalledWith("u1");
@@ -180,7 +180,7 @@ describe("messages", () => {
   });
 
   it("an at-risk position is flagged", () => {
-    const m = positionsMessage([{ id: 1, faceNgn: 1000, borrowNgn: 500, interestNgn: 10, collateralUnits: 1, collateralToken: "C", collateralSymbol: "XLM", maturesAt: 1, settled: false, ltvBps: 8000, atRisk: true }]);
+    const m = positionsMessage([{ id: 1, faceNgn: 1000, borrowNgn: 500, interestNgn: 10, feeNgn: 0, collateralUnits: 1, collateralToken: "C", collateralSymbol: "XLM", maturesAt: 1, settled: false, ltvBps: 8000, atRisk: true }]);
     expect(m).toContain("at risk");
   });
 });
@@ -266,7 +266,7 @@ describe("the bot and the linked wallet", () => {
 describe("how positions read in chat", () => {
   const now = 1_000_000_000_000; // ms
   const secs = now / 1000;
-  const pos = (over: Partial<PositionView>): PositionView => ({ id: 0, faceNgn: 25912.94, borrowNgn: 24800, interestNgn: 618.3, collateralUnits: 100, collateralToken: "C", collateralSymbol: "XLM", maturesAt: secs + 3 * 86400, settled: false, ltvBps: 4000, atRisk: false, ...over });
+  const pos = (over: Partial<PositionView>): PositionView => ({ id: 0, faceNgn: 25912.94, borrowNgn: 24800, interestNgn: 618.3, feeNgn: 0, collateralUnits: 100, collateralToken: "C", collateralSymbol: "XLM", maturesAt: secs + 3 * 86400, settled: false, ltvBps: 4000, atRisk: false, ...over });
 
   it("says what is locked, what it pays, and when", () => {
     expect(positionsMessage([pos({})], now)).toContain("• 100 XLM locked → pays ₦25,912.94 · matures in 3 days");
@@ -505,5 +505,24 @@ describe("the guard that keeps stock requests with the stock bot", () => {
   it("whether a message could be about this at all", () => {
     for (const m of ["is my xlm safe", "borrow against my coins", "can i earn interest on my savings", `link ${GADDR}`, "what are tbills"]) expect(mightBeMine(m), m).toBe(true);
     for (const m of ["hello", "yes", "what is my balance", "send 2000 to mum", "buy 5000 of Tesla", "my invoice"]) expect(mightBeMine(m), m).toBe(false);
+  });
+});
+
+describe("the quote shows the fee, and the profit is what is left after it", () => {
+  const feeQuote: BorrowQuote = { ...borrowQuote, billFeeNgn: 124, billFeeBps: 50, profitNgn: 370.64, atRiskPriceNgn: 364.89 };
+
+  it("names the 3rike fee, with its percentage, and the profit after interest and fees", () => {
+    const m = quoteMessage(feeQuote, "https://x/y");
+    expect(m).toContain("3rike fee (0.5%): ₦124.00");
+    expect(m).toContain("You keep about ₦370.64 in 91 days");
+    expect(m).toContain("after interest and fees");
+    expect(m).toContain("Nothing is sold");
+  });
+
+  it("says nothing about a fee when there is none", () => {
+    const m = quoteMessage(borrowQuote, "https://x/y");
+    expect(m).not.toMatch(/3rike fee/);
+    expect(m).not.toMatch(/after interest and fees/);
+    expect(m).toContain("You keep about ₦494.64");
   });
 });
