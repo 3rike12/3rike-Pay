@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
+import QRCode from "qrcode";
 import { useConnect, useConnection, useDisconnect, useSendTransaction, useSwitchChain } from "wagmi";
 
 type Token = { symbol: string; chain: string; label: string };
@@ -35,6 +36,8 @@ export default function PayPage({ initial }: { initial: PayData }) {
   const [error, setError] = useState("");
   const [message, setMessage] = useState("");
   const [modal, setModal] = useState<"wallet" | "paywith" | null>(null);
+  const [wcUri, setWcUri] = useState<string | null>(null);
+  const [wcQr, setWcQr] = useState<string | null>(null);
   const [showItems, setShowItems] = useState(false);
   const [showMerchant, setShowMerchant] = useState(false);
   const [left, setLeft] = useState(0);
@@ -60,7 +63,10 @@ export default function PayPage({ initial }: { initial: PayData }) {
     const symbol = valid(chain, "USDT") ? "USDT" : symbols[0] || "";
     return { chain, symbol };
   })();
-  const availableConnectors = connectors;
+  // A phone has no browser extension. Only offer "browser wallet" when something is really injected (an in-app browser).
+  const phone = typeof window !== "undefined" && !!window.matchMedia?.("(pointer: coarse)").matches;
+  const hasInjected = typeof window !== "undefined" && !!(window as any).ethereum;
+  const availableConnectors = connectors.filter((item) => item.type !== "injected" || item.id !== "injected" || hasInjected || !phone);
   // Stellar has no browser-wallet flow here: the payer sends from any Stellar wallet or exchange using the address and memo,
   // and gives a Stellar address for refunds. Everyone else uses the connected EVM wallet's address.
   const isStellar = selected.chain === "stellar";
@@ -76,9 +82,18 @@ export default function PayPage({ initial }: { initial: PayData }) {
       if (item.type === "injected") {
         const provider = await item.getProvider();
         if (!provider) {
-          setError("No wallet is available in this browser. Open this link in your wallet app or choose WalletConnect.");
+          setError("No wallet is available in this browser. Pick a wallet app instead.");
           return;
         }
+      }
+      if (item.type === "walletConnect") {
+        // Own pairing sheet: on a phone the person picks a wallet app they already have; on a computer they scan.
+        const onMessage = ({ type, data }: { type: string; data?: unknown }) => { if (type === "display_uri" && typeof data === "string") setWcUri(data); };
+        item.emitter.on("message", onMessage);
+        try { await connectAsync({ connector: item }); }
+        finally { item.emitter.off("message", onMessage); setWcUri(null); }
+        setModal(null);
+        return;
       }
       await connectAsync({ connector: item });
       setModal(null);
@@ -87,6 +102,13 @@ export default function PayPage({ initial }: { initial: PayData }) {
       setError(cause?.shortMessage || cause?.message || "Could not connect wallet. Open this link in your wallet app or try WalletConnect.");
     }
   };
+
+  useEffect(() => {
+    if (!wcUri) { setWcQr(null); return; }
+    let live = true;
+    QRCode.toString(wcUri, { type: "svg", margin: 1, errorCorrectionLevel: "M" }).then((out) => live && setWcQr(out)).catch(() => live && setWcQr(null));
+    return () => { live = false; };
+  }, [wcUri]);
 
   const refreshQuote = useCallback(async (symbol: string, chain: string, refundTo?: string) => {
     if (invoice.network === "tidepool" && !refundTo) { setQuote(null); return; }
@@ -194,7 +216,7 @@ export default function PayPage({ initial }: { initial: PayData }) {
         {message && <div className="msg" role="status">{message}</div>}
         {isTidepoolNeedsWallet ? <button className="cta" onClick={() => setModal("wallet")} disabled={!availableConnectors.length}>Connect wallet</button> : quote && !locked && !isStellar && <button className="cta" onClick={() => address ? void pay() : setModal("wallet")} disabled={busy}>{busy ? "Confirm in your wallet…" : address ? `Pay ${amountLabel}` : "Connect wallet"}</button>}
         {address && <div className="wallet-line"><span className="live" />{connector?.name} · {short(address)}<button className="link" onClick={() => void disconnectAsync()}>Disconnect</button></div>}
-        {!availableConnectors.length && <div className="hint">No wallet detected. Open this page inside your wallet app or use the deposit details below.</div>}
+        {!availableConnectors.length && <div className="hint">No wallet available. Use the deposit details below.</div>}
         {quote && <><ol className="stepper">{["Waiting for payment", "Converting", "Paid"].map((step, i) => <li className={statusStep > i + 1 ? "on" : statusStep === i + 1 ? "now" : ""} key={step}><span className="sdot" />{step}</li>)}</ol><details open={isStellar}><summary>{isStellar ? "Send from your Stellar wallet or an exchange" : "Pay from an exchange or another wallet"}</summary>{quote.qr && <img className="qr" src={quote.qr} alt="Deposit address QR code" />}<span className="lbl2">Send exactly <b>{amountLabel} on {displayChain(quote.origin?.chain)}</b> to</span><div className="addr">{quote.depositAddress}</div><button className="small-btn" onClick={() => navigator.clipboard.writeText(quote.depositAddress).then(() => { setCopyLabel("Copied"); window.setTimeout(() => setCopyLabel("Copy address"), 1500); })}>{copyLabel}</button>{quote.depositMemo && <div><span className="lbl2">Memo (required)</span><div className="addr">{quote.depositMemo}</div></div>}<div className="warn">Only send on the {displayChain(quote.origin?.chain)} network. Sending on another network can lose your funds.</div><div className="muted">{quote.refundTo ? `If the swap fails, your funds return to ${short(quote.refundTo)}.` : "If the swap fails, contact the merchant to arrange a refund."}</div></details></>}
       </>}
     </section>}
@@ -203,7 +225,18 @@ export default function PayPage({ initial }: { initial: PayData }) {
     <footer>Payments routed by NEAR Intents · 3rike Pay</footer>
 
     {modal && <div className="backdrop" role="presentation" onClick={() => setModal(null)}><div className="sheet" role="dialog" aria-modal="true" onClick={(event) => event.stopPropagation()}><div className="sheet-head"><h2>{modal === "wallet" ? "Connect a wallet" : "Pay with"}</h2><button className="x" onClick={() => setModal(null)} aria-label="Close">×</button></div>
-      {modal === "wallet" ? <div className="list">{error && <div className="msg bad" role="alert">{error}</div>}{availableConnectors.map((item) => <button className="item" key={item.uid} onClick={() => void connectWallet(item)}><span className="wicon" /><span className="t"><b>{item.name}</b><small>{item.type === "walletConnect" ? "Mobile and other wallets" : "Detected in this browser"}</small></span></button>)}{connectError && <div className="msg bad">{connectError.message}</div>}</div> : <><div className="field-label">Network</div><div className="scroll-row">{chains.map((chain) => <button className="net" aria-checked={chain === selected.chain} key={chain} onClick={() => setSelection({ ...selected, chain })}>{displayChain(chain)}</button>)}</div><div className="field-label">Token on {displayChain(selected.chain)}</div><div className="list">{ordered(symbols, ["USDC", "USDT", "ETH"]).map((symbol) => { const ok = valid(selected.chain, symbol); return <button className="item" disabled={!ok} aria-checked={ok && symbol === selected.symbol} key={symbol} onClick={() => { setSelection({ chain: selected.chain, symbol }); setModal(null); }}><span className="ico">{symbol.slice(0, 1)}</span><span className="t"><b>{symbol}</b><small>{ok ? tokenNames[symbol] || symbol : `Not available on ${displayChain(selected.chain)}`}</small></span></button>; })}</div></>}
+      {modal === "wallet" && wcUri ? <div className="list">{phone ? <>
+        <div className="field-label">Open with</div>
+        <a className="item" href={wcUri}><span className="wicon" /><span className="t"><b>Choose a wallet on this phone</b><small>Pick any wallet app you already have installed</small></span></a>
+        {[["MetaMask", `https://metamask.app.link/wc?uri=${encodeURIComponent(wcUri)}`], ["Trust Wallet", `https://link.trustwallet.com/wc?uri=${encodeURIComponent(wcUri)}`], ["Rainbow", `https://rnbwapp.com/wc?uri=${encodeURIComponent(wcUri)}`], ["Coinbase Wallet", `https://go.cb-w.com/wc?uri=${encodeURIComponent(wcUri)}`], ["OKX Wallet", `okx://main/wc?uri=${encodeURIComponent(wcUri)}`]].map(([name, href]) => <a className="item" key={name} href={href}><span className="wicon" /><span className="t"><b>{name}</b></span></a>)}
+        <details><summary>On another device?</summary>{wcQr && <div aria-label="WalletConnect QR code" role="img" dangerouslySetInnerHTML={{ __html: wcQr }} />}</details>
+      </> : <>
+        <div className="field-label">Scan with your wallet app</div>
+        {wcQr ? <div aria-label="WalletConnect QR code" role="img" style={{ background: "#fff", padding: 8, borderRadius: 12 }} dangerouslySetInnerHTML={{ __html: wcQr }} /> : <small>Preparing the code…</small>}
+      </>}
+        <button className="item" onClick={() => void navigator.clipboard?.writeText(wcUri)}><span className="t"><b>Copy connection link</b></span></button>
+        <small>Waiting for your wallet to approve…</small></div>
+      : modal === "wallet" ? <div className="list">{error && <div className="msg bad" role="alert">{error}</div>}{availableConnectors.map((item) => <button className="item" key={item.uid} onClick={() => void connectWallet(item)}><span className="wicon" /><span className="t"><b>{item.name}</b><small>{item.type === "walletConnect" ? (phone ? "Open a wallet app on this phone" : "Scan with a mobile wallet") : "Detected in this browser"}</small></span></button>)}{connectError && <div className="msg bad">{connectError.message}</div>}</div> : <><div className="field-label">Network</div><div className="scroll-row">{chains.map((chain) => <button className="net" aria-checked={chain === selected.chain} key={chain} onClick={() => setSelection({ ...selected, chain })}>{displayChain(chain)}</button>)}</div><div className="field-label">Token on {displayChain(selected.chain)}</div><div className="list">{ordered(symbols, ["USDC", "USDT", "ETH"]).map((symbol) => { const ok = valid(selected.chain, symbol); return <button className="item" disabled={!ok} aria-checked={ok && symbol === selected.symbol} key={symbol} onClick={() => { setSelection({ chain: selected.chain, symbol }); setModal(null); }}><span className="ico">{symbol.slice(0, 1)}</span><span className="t"><b>{symbol}</b><small>{ok ? tokenNames[symbol] || symbol : `Not available on ${displayChain(selected.chain)}`}</small></span></button>; })}</div></>}
     </div></div>}
   </main>;
 }

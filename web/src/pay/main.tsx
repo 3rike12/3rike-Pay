@@ -52,7 +52,7 @@ function wagmiConfig(data: PayData) {
       ...(data.walletConnectProjectId ? [walletConnect({
         projectId: data.walletConnectProjectId,
         relayUrl: "wss://relay.walletconnect.com",
-        showQrModal: true,
+        showQrModal: false, // PayPage draws its own sheet: wallet-app buttons on a phone, a QR code on a computer
         metadata: { name: "3rike Pay", description: "Pay an invoice", url: window.location.origin, icons: [] },
       })] : []),
     ],
