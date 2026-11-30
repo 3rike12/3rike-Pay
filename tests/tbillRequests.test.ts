@@ -26,7 +26,7 @@ vi.mock("@/db/prisma", () => ({
 const v = vi.hoisted(() => ({ prepare: vi.fn(), submit: vi.fn() }));
 vi.mock("@/services/tbillVault", async (orig) => ({ ...(await orig<typeof import("@/services/tbillVault")>()), prepare: v.prepare, submit: v.submit }));
 
-import { createRequest, currentRequest, prepareRequest, submitRequest, setRequestListener, REQUEST_TTL_MS } from "@/services/tbillRequests";
+import { cancelRequest, createRequest, currentRequest, prepareRequest, submitRequest, setRequestListener, REQUEST_TTL_MS } from "@/services/tbillRequests";
 import { TbillError, TbillRejected } from "@/services/tbillVault";
 
 const quote: any = { kind: "borrow", collateral: "XLM", amount: 100, ltvBps: 4000, tenorDays: 91 };
@@ -219,5 +219,16 @@ describe("a person's linked wallet", () => {
     const orig = links.set.bind(links);
     links.set = () => { throw new Error("db down"); };
     try { expect((await submitRequest(r.reference, "SIGNED")).state).toBe("confirmed"); } finally { links.set = orig; }
+  });
+});
+
+describe("cancelling", () => {
+  it("a request nobody has signed can be cancelled, and then cannot be prepared or submitted", async () => {
+    const r = await make();
+    await prepareRequest(r.reference, ALICE);
+    expect((await cancelRequest(r.reference)).state).toBe("cancelled");
+    expect((await cancelRequest(r.reference)).state).toBe("cancelled");
+    await expect(prepareRequest(r.reference, ALICE)).rejects.toThrow(/cancelled/);
+    await expect(submitRequest(r.reference, "signed")).rejects.toThrow(/cancelled/);
   });
 });

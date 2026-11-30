@@ -64,3 +64,33 @@ export const WC_PENDING_WINDOW_MS = 15 * 60_000;
 export function isPending(startedAt: number | null | undefined, now: number): boolean {
   return !!startedAt && Number.isFinite(startedAt) && now - startedAt >= 0 && now - startedAt <= WC_PENDING_WINDOW_MS;
 }
+
+// ----- Stellar wallets that can be opened from a phone, from the WalletConnect registry -----
+
+export interface RegistryWallet { name: string; mobile?: { native?: string | null; universal?: string | null }; app?: { android?: string | null; ios?: string | null } }
+export interface PhoneWallet { name: string; link: string }
+
+/** The link that opens a wallet app and hands it the pairing `uri`, the way Reown AppKit builds it. Null when it has none. */
+export function walletLinkFor(w: RegistryWallet, uri: string): string | null {
+  const enc = encodeURIComponent(uri);
+  const universal = (w.mobile?.universal || "").trim();
+  if (/^https:\/\//.test(universal)) {
+    // Some wallets publish a link that already ends in /wc.
+    return /\/wc\/?$/.test(universal) ? `${universal.replace(/\/$/, "")}?uri=${enc}` : `${universal.replace(/\/?$/, "/")}wc?uri=${enc}`;
+  }
+  const native = (w.mobile?.native || "").trim();
+  if (/^[a-z][a-z0-9+.-]*:\/\/\S*$/i.test(native)) return `${native.replace(/\/?$/, "/")}wc?uri=${enc}`;
+  return null;
+}
+
+/** Wallets that exist on this kind of phone and can be opened by link, in the registry's order. */
+export function phoneWallets(list: RegistryWallet[], uri: string, platform: "android" | "ios" | "other", max = 8): PhoneWallet[] {
+  const out: PhoneWallet[] = [];
+  for (const w of list) {
+    if (platform !== "other" && !w.app?.[platform]) continue;
+    const link = walletLinkFor(w, uri);
+    if (link && w.name) out.push({ name: w.name.trim(), link });
+    if (out.length >= max) break;
+  }
+  return out;
+}

@@ -11,7 +11,8 @@ type BorrowQuote = {
 };
 type View = {
   reference: string;
-  state: "created" | "prepared" | "submitted" | "confirmed" | "failed" | "expired";
+  state: "created" | "prepared" | "submitted" | "confirmed" | "failed" | "expired" | "cancelled";
+  expiresAt?: string;
   quote: BorrowQuote;
   failure: string | null;
   txUrl: string | null;
@@ -40,6 +41,8 @@ export default function InvestPage({ reference }: { reference: string }) {
   const [busy, setBusy] = useState<"" | "sign">("");
   const [error, setError] = useState("");
   const poll = useRef<number | null>(null);
+  // Seconds until the quote lapses. Prices move, so a quote is only good for a few minutes.
+  const [left, setLeft] = useState<number | null>(null);
 
   const load = useCallback(async () => {
     try { setView(await call<View>(encodeURIComponent(reference))); setLoadError(""); }
@@ -59,6 +62,26 @@ export default function InvestPage({ reference }: { reference: string }) {
     poll.current = window.setInterval(load, 3000);
     return () => { if (poll.current) window.clearInterval(poll.current); };
   }, [view?.state, load]);
+
+  useEffect(() => {
+    if (!view?.expiresAt || !["created", "prepared"].includes(view.state)) { setLeft(null); return; }
+    const end = new Date(view.expiresAt).getTime();
+    const tick = () => {
+      const s = Math.max(0, Math.round((end - Date.now()) / 1000));
+      setLeft(s);
+      if (s === 0) { window.clearInterval(id); void load(); } // the server marks it expired; show that
+    };
+    const id = window.setInterval(tick, 1000);
+    tick();
+    return () => window.clearInterval(id);
+  }, [view?.expiresAt, view?.state, load]);
+
+  async function cancel() {
+    wallet.cancel();
+    setError("");
+    try { setView(await call<View>(`${encodeURIComponent(reference)}/cancel`, {})); }
+    catch (e: any) { setError(String(e?.message ?? e)); }
+  }
 
   async function sign() {
     if (!view || !address) return;
@@ -87,6 +110,7 @@ export default function InvestPage({ reference }: { reference: string }) {
   const again = `borrow against ${units(view.quote.amount)} ${view.quote.collateral} to buy tbills`;
   if (view.state === "failed") return <Shell><State mark="❌" title="That didn't go through" body={`${view.failure || "The transaction failed."} Nothing was locked or bought.`}><p className="inv-next">To try again, send the bot: <b>{again}</b></p></State></Shell>;
   if (view.state === "expired") return <Shell><State mark="⌛" title="This link has expired" body="Quotes last 15 minutes, because prices move."><p className="inv-next">For a fresh one, send the bot: <b>{again}</b></p></State></Shell>;
+  if (view.state === "cancelled") return <Shell><State mark="🚫" title="Cancelled" body="Nothing was signed, locked or bought."><p className="inv-next">To start again, send the bot: <b>{again}</b></p></State></Shell>;
   if (view.state === "submitted") return <Shell><State mark="⏳" title="Waiting for the network" body="Your transaction was sent. This takes a few seconds." /></Shell>;
 
   const q = view.quote;
@@ -126,9 +150,11 @@ export default function InvestPage({ reference }: { reference: string }) {
             {wallet.walletLink ? <a className="inv-btn ghost inv-link" href={wallet.walletLink}>Open your wallet to approve</a> : "Open your wallet app to approve."}
           </p>
         )}
+        {left !== null && <p className="inv-note">{left > 0 ? `This quote is good for ${Math.floor(left / 60)}:${String(left % 60).padStart(2, "0")} more, because prices move.` : "This quote has run out."}</p>}
+        {!busy && <button className="inv-btn ghost" onClick={() => void cancel()}>Cancel</button>}
         <p className="inv-note">Your wallet asks you to approve it. We never see your keys.</p>
       </div>
-      <ConnectSheet uri={wallet.uri} onClose={wallet.cancel} />
+      <ConnectSheet uri={wallet.uri} onClose={wallet.cancel} projectId={view.walletConnectProjectId} chain="stellar:pubnet" />
     </Shell>
   );
 }

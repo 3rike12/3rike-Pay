@@ -2,7 +2,7 @@ import { Router, Request, Response } from "express";
 import rateLimit from "express-rate-limit";
 import { config } from "@/config";
 import { createLogger } from "@/utils/logger";
-import { currentRequest, prepareRequest, submitRequest, type TbillRequestRow } from "@/services/tbillRequests";
+import { cancelRequest, currentRequest, prepareRequest, submitRequest, type TbillRequestRow } from "@/services/tbillRequests";
 import { TbillError, tbillConfig } from "@/services/tbillVault";
 import { shortAddress } from "@/services/tbillWallet";
 
@@ -69,6 +69,14 @@ tbillsApiRouter.post("/:reference/prepare", limiter, async (req: Request, res: R
     res.json({ xdr: prepared.xdr, networkPassphrase: prepared.networkPassphrase });
   } catch (error) {
     fail(res, error, "T-bill prepare failed");
+  }
+});
+
+tbillsApiRouter.post("/:reference/cancel", limiter, async (req: Request, res: Response) => {
+  try {
+    res.json(view(await cancelRequest(req.params.reference)));
+  } catch (error) {
+    fail(res, error, "T-bill cancel failed");
   }
 });
 

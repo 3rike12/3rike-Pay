@@ -23,7 +23,7 @@ const logger = createLogger("tbill-requests");
 
 export const REQUEST_TTL_MS = 15 * 60_000;
 
-export type RequestState = "created" | "prepared" | "submitted" | "confirmed" | "failed" | "expired";
+export type RequestState = "created" | "prepared" | "submitted" | "confirmed" | "failed" | "expired" | "cancelled";
 
 export interface TbillRequestRow {
   id: string;
@@ -105,6 +105,7 @@ export async function prepareRequest(reference: string, owner: string, now = Dat
   const row = await currentRequest(reference, now);
   if (!row) throw new vault.TbillError("This link isn't valid.");
   if (row.state === "expired") throw new vault.TbillError("This link has expired. Ask the bot for a new one.");
+  if (row.state === "cancelled") throw new vault.TbillError("This request was cancelled. Ask the bot for a new one.");
   if (row.state !== "created" && row.state !== "prepared") throw new vault.TbillError("This request is already done.");
   // The wallet linked in WhatsApp is only a suggestion: a phone's wallet app usually has a different address from the
   // desktop one. Whoever signs borrows against their own XLM, so the signing wallet simply becomes the owner below.
@@ -114,12 +115,22 @@ export async function prepareRequest(reference: string, owner: string, now = Dat
   return prepared;
 }
 
+/** The person backed out. Only a request nothing has been sent for yet can be cancelled; a repeat is harmless. */
+export async function cancelRequest(reference: string, now = Date.now()): Promise<TbillRequestRow> {
+  const row = await currentRequest(reference, now);
+  if (!row) throw new vault.TbillError("This link isn't valid.");
+  if (row.state === "created" || row.state === "prepared") await advance(reference, ["created", "prepared"], "cancelled");
+  else if (!["cancelled", "expired"].includes(row.state)) throw new vault.TbillError("This request is already on its way, so it can't be cancelled.");
+  return (await load(reference))!;
+}
+
 /** The wallet signed: check it, send it, and record how it went. Safe to call again. */
 export async function submitRequest(reference: string, signedXdr: string, now = Date.now()): Promise<TbillRequestRow> {
   const row = await currentRequest(reference, now);
   if (!row) throw new vault.TbillError("This link isn't valid.");
   if (row.state === "confirmed" || row.state === "failed") return row; // a repeat: the same answer
   if (row.state === "expired") throw new vault.TbillError("This link has expired. Ask the bot for a new one.");
+  if (row.state === "cancelled") throw new vault.TbillError("This request was cancelled. Ask the bot for a new one.");
   if (!row.owner) throw new vault.TbillError("Connect your wallet first.");
   const fn = "borrow_and_buy";
 
