@@ -20,7 +20,8 @@ const errorMessage = (e: unknown): string => (typeof e === "string" ? e : (e as 
 
 function withTimeout<T>(p: Promise<T>, ms: number, message: string): Promise<T> {
   return new Promise<T>((resolve, reject) => {
-    const t = setTimeout(() => { wcPromise = null; reject(new Error(message)); }, ms);
+    // Next try uses the other relay hostname, in case this one cannot be reached from here.
+    const t = setTimeout(() => { wcPromise = null; relayIndex += 1; reject(new Error(message)); }, ms);
     p.then((v) => { clearTimeout(t); resolve(v); }, (e) => { clearTimeout(t); reject(e); });
   });
 }
@@ -73,6 +74,10 @@ export async function signWithFreighter(address: string, xdr: string, passphrase
 
 // ----- WalletConnect -----
 
+// WalletConnect's relay has two hostnames. Some networks cannot resolve one of them (a phone's ERR_NAME_NOT_RESOLVED on
+// relay.walletconnect.org left the page stuck), so use .com first, as the pay page does, and fall back to .org.
+const RELAYS = ["wss://relay.walletconnect.com", "wss://relay.walletconnect.org"];
+let relayIndex = 0;
 let wcPromise: Promise<SignClientLike> | null = null;
 const deleteListeners = new Set<(topic: string) => void>();
 
@@ -89,6 +94,7 @@ async function getClient(projectId: string): Promise<SignClientLike> {
       const origin = window.location.origin;
       const client = (await SignClient.init({
         projectId,
+        relayUrl: RELAYS[relayIndex % RELAYS.length],
         metadata: {
           name: "3rike Pay",
           description: "Sign your T-bill",
@@ -116,12 +122,12 @@ export async function findStellarSession(projectId: string, passphrase: string):
 
 /** Start a pairing and wait for the wallet to approve. `onUri` gets the link as soon as it exists. Abort the signal to stop waiting. */
 export async function connectWalletConnect(opts: { projectId: string; passphrase: string; onUri: (uri: string) => void; signal?: AbortSignal }): Promise<{ address: string; topic: string }> {
-  const client = await withTimeout(getClient(opts.projectId), 15000, "Couldn't reach the wallet network. Check your connection and tap Connect again.");
+  const client = await withTimeout(getClient(opts.projectId), 15000, "Couldn't reach WalletConnect, so there's no wallet link yet. Check your connection and tap Connect again. If it keeps happening, this site's domain may not be allowed on the WalletConnect project.");
   const chain: StellarWcChain = chainFor(opts.passphrase);
   const { uri, approval } = await withTimeout(client.connect({
     requiredNamespaces: { stellar: { methods: [WC_STELLAR_METHODS.SIGN], chains: [chain], events: [] } },
     optionalNamespaces: { stellar: { methods: [WC_STELLAR_METHODS.SIGN_AND_SUBMIT, WC_STELLAR_METHODS.SIGN_AUTH_ENTRY, WC_STELLAR_METHODS.SIGN_MESSAGE], chains: [chain], events: [] } },
-  }), 15000, "Couldn't reach the wallet network. Check your connection and tap Connect again.");
+  }), 15000, "Couldn't reach WalletConnect, so there's no wallet link yet. Check your connection and tap Connect again. If it keeps happening, this site's domain may not be allowed on the WalletConnect project.");
   if (uri) opts.onUri(uri);
 
   const cancelled = new Promise<never>((_, reject) => {

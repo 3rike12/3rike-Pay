@@ -15,7 +15,7 @@ const loadRegistry = (projectId: string, chain: string): Promise<RegistryWallet[
 };
 const platform = (): "android" | "ios" | "other" => /android/i.test(navigator.userAgent) ? "android" : /iphone|ipad|ipod/i.test(navigator.userAgent) ? "ios" : "other";
 
-export default function ConnectSheet({ uri, onClose, projectId, chain }: { uri: string | null; onClose: () => void; projectId?: string | null; chain?: string }) {
+export default function ConnectSheet({ uri, onClose, projectId, chain, connecting }: { uri: string | null; onClose: () => void; projectId?: string | null; chain?: string; connecting?: boolean }) {
   const [wallets, setWallets] = useState<PhoneWallet[]>([]);
   const [svg, setSvg] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
@@ -37,7 +37,19 @@ export default function ConnectSheet({ uri, onClose, projectId, chain }: { uri: 
     return () => { live = false; };
   }, [uri, phone, projectId, chain]);
 
-  if (!uri) return null;
+  // Before the pairing link exists, still show the sheet so the person sees something is happening.
+  if (!uri) {
+    if (!connecting) return null;
+    return (
+      <div className="inv-overlay" role="dialog" aria-modal="true" aria-label="Connecting" onClick={onClose}>
+        <div className="inv-sheet" onClick={(e) => e.stopPropagation()}>
+          <div className="inv-sheet-head"><h2 className="inv-title">Connect your wallet</h2><button className="inv-x" onClick={onClose} aria-label="Close">×</button></div>
+          <p className="inv-wait"><span className="inv-dot" aria-hidden /> Contacting WalletConnect…</p>
+          <p className="inv-note">If this takes more than a few seconds, check your connection.</p>
+        </div>
+      </div>
+    );
+  }
 
   const copy = async () => {
     try { await navigator.clipboard.writeText(uri); setCopied(true); setTimeout(() => setCopied(false), 1800); } catch { /* the link is also the button above */ }
