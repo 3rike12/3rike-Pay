@@ -1,7 +1,6 @@
-import { useCallback, useEffect, useRef, useState } from "react";
-import { StellarWalletsKit } from "@creit.tech/stellar-wallets-kit/sdk";
-import { defaultModules } from "@creit.tech/stellar-wallets-kit/modules/utils";
-import { Networks } from "@creit.tech/stellar-wallets-kit/types";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import ConnectSheet from "./ConnectSheet";
+import { useStellarWallet } from "./useStellarWallet";
 
 // Where a person signs the T-bill the bot quoted them. Their own wallet holds the keys and does the signing:
 // this page never sees a key, and the server only ever receives a transaction that is already signed.
@@ -19,6 +18,8 @@ type View = {
   /** The wallet this request is tied to (shortened), when the person linked one in WhatsApp. */
   wallet: string | null;
   network: { passphrase: string; name: string };
+  /** WalletConnect project id, for connecting a wallet app on a phone. */
+  walletConnectProjectId: string | null;
 };
 
 const api = (path: string) => `${(window as any).PAY_CONFIG?.apiBase || ""}/api/tbills/${path}`;
@@ -33,18 +34,10 @@ async function call<T>(path: string, body?: unknown): Promise<T> {
   return data as T;
 }
 
-let kitReady = false;
-function startKit() {
-  if (kitReady) return;
-  StellarWalletsKit.init({ modules: defaultModules(), network: Networks.TESTNET });
-  kitReady = true;
-}
-
 export default function InvestPage({ reference }: { reference: string }) {
   const [view, setView] = useState<View | null>(null);
   const [loadError, setLoadError] = useState("");
-  const [address, setAddress] = useState("");
-  const [busy, setBusy] = useState<"" | "connect" | "sign">("");
+  const [busy, setBusy] = useState<"" | "sign">("");
   const [error, setError] = useState("");
   const poll = useRef<number | null>(null);
 
@@ -55,6 +48,11 @@ export default function InvestPage({ reference }: { reference: string }) {
 
   useEffect(() => { if (reference) load(); else setLoadError("This link isn't valid."); }, [load, reference]);
 
+  // The wallet connection: Freighter if installed, otherwise WalletConnect (QR on a computer, "Open wallet app" on a phone).
+  const walletCfg = useMemo(() => (view ? { projectId: view.walletConnectProjectId, passphrase: view.network.passphrase } : null), [view?.walletConnectProjectId, view?.network.passphrase]); // eslint-disable-line react-hooks/exhaustive-deps
+  const wallet = useStellarWallet(walletCfg);
+  const address = wallet.address ?? "";
+
   // A transaction the network is still settling: keep asking until it lands.
   useEffect(() => {
     if (view?.state !== "submitted") return;
@@ -62,25 +60,13 @@ export default function InvestPage({ reference }: { reference: string }) {
     return () => { if (poll.current) window.clearInterval(poll.current); };
   }, [view?.state, load]);
 
-  async function connect() {
-    setError(""); setBusy("connect");
-    try {
-      startKit();
-      const { address: a } = await StellarWalletsKit.authModal();
-      setAddress(a);
-    } catch (e: any) {
-      // Closing the picker is not an error worth showing.
-      if (!/closed|cancel|reject/i.test(String(e?.message ?? e))) setError("Couldn't connect to that wallet. Try again or pick another.");
-    } finally { setBusy(""); }
-  }
-
   async function sign() {
     if (!view || !address) return;
     setError(""); setBusy("sign");
     try {
       const prepared = await call<{ xdr: string; networkPassphrase: string }>(`${encodeURIComponent(reference)}/prepare`, { address });
-      const { signedTxXdr } = await StellarWalletsKit.signTransaction(prepared.xdr, { networkPassphrase: prepared.networkPassphrase, address });
-      setView(await call<View>(`${encodeURIComponent(reference)}/submit`, { signedXdr: signedTxXdr }));
+      const signedXdr = await wallet.sign(prepared.xdr);
+      setView(await call<View>(`${encodeURIComponent(reference)}/submit`, { signedXdr }));
     } catch (e: any) {
       const m = String(e?.message ?? e);
       setError(/declin|reject|cancel|denied|closed/i.test(m) ? "You didn't sign, so nothing happened. Tap Sign when you're ready." : m);
@@ -125,19 +111,25 @@ export default function InvestPage({ reference }: { reference: string }) {
         <p className="inv-warn">If {q.collateral} falls below about {ngn(q.atRiskPriceNgn)}, the position can be closed early. You'd lose the loan interest and a 5% fee, never the whole {q.collateral}.</p>
 
         {address ? (
-          <div className="inv-wallet"><span>Wallet <code>{short(address)}</code></span><button className="inv-btn ghost" style={{ width: "auto", margin: 0, padding: "6px 12px", fontSize: 14 }} onClick={connect} disabled={!!busy}>Change</button></div>
+          <div className="inv-wallet"><span>Wallet <code>{short(address)}</code></span><button className="inv-btn ghost" style={{ width: "auto", margin: 0, padding: "6px 12px", fontSize: 14 }} onClick={async () => { await wallet.disconnect(); void wallet.connect(); }} disabled={!!busy || wallet.connecting}>Change</button></div>
         ) : view.wallet ? (
           <p className="inv-note">Sign with your linked wallet <code>{view.wallet}</code>.</p>
         ) : null}
 
         {mismatch && <p className="inv-err">This request is for wallet {view.wallet}. Connect that one to continue.</p>}
-        {error && <p className="inv-err">{error}</p>}
+        {(error || wallet.error) && <p className="inv-err">{error || wallet.error}</p>}
 
         {!address
-          ? <button className="inv-btn" onClick={connect} disabled={!!busy}>{busy === "connect" ? "Opening wallets…" : view.wallet ? "Connect your linked wallet" : "Connect your wallet"}</button>
-          : <button className="inv-btn" onClick={sign} disabled={!!busy || !!mismatch}>{busy === "sign" ? "Check your wallet…" : "Sign and buy"}</button>}
+          ? <button className="inv-btn" onClick={() => void wallet.connect()} disabled={wallet.connecting}>{wallet.connecting ? "Waiting for your wallet…" : view.wallet ? "Connect your linked wallet" : "Connect your wallet"}</button>
+          : <button className="inv-btn" onClick={sign} disabled={!!busy || !!mismatch}>{busy === "sign" ? "Approve in your wallet…" : "Sign and buy"}</button>}
+        {busy === "sign" && wallet.walletLink !== null && (
+          <p className="inv-note inv-approve">
+            {wallet.walletLink ? <a className="inv-btn ghost inv-link" href={wallet.walletLink}>Open your wallet to approve</a> : "Open your wallet app to approve."}
+          </p>
+        )}
         <p className="inv-note">Your wallet asks you to approve it. We never see your keys.</p>
       </div>
+      <ConnectSheet uri={wallet.uri} onClose={wallet.cancel} />
     </Shell>
   );
 }

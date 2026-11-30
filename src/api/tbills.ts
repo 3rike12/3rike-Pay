@@ -1,5 +1,6 @@
 import { Router, Request, Response } from "express";
 import rateLimit from "express-rate-limit";
+import { config } from "@/config";
 import { createLogger } from "@/utils/logger";
 import { currentRequest, prepareRequest, submitRequest, type TbillRequestRow } from "@/services/tbillRequests";
 import { TbillError, tbillConfig } from "@/services/tbillVault";
@@ -40,6 +41,8 @@ function view(row: TbillRequestRow) {
     // The wallet this request is tied to, shortened. Never the person, only the public address's ends.
     wallet: row.owner ? shortAddress(row.owner) : null,
     network: { passphrase: cfg.passphrase, name: "Stellar testnet" },
+    // Public by design (it is sent to browsers): lets a phone connect a wallet app over WalletConnect.
+    walletConnectProjectId: config.walletConnect.projectId || null,
   };
 }
 

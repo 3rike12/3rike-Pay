@@ -24,3 +24,20 @@
 .inv-brand img { border-radius: 8px; }
 .inv-next { font-size: 14px; margin: 12px 0 0; color: var(--text); }
 .inv-state .inv-next { text-align: center; }
+
+/* wallet connect panel */
+.inv-overlay { position: fixed; inset: 0; background: var(--overlay); display: flex; align-items: flex-end; justify-content: center; z-index: 50; }
+@media (min-width: 560px) { .inv-overlay { align-items: center; } }
+.inv-sheet { width: 100%; max-width: 440px; background: var(--card); border: 1px solid var(--line); border-radius: 20px 20px 0 0; padding: 20px 20px calc(20px + env(safe-area-inset-bottom)); box-shadow: var(--shadow); max-height: 92vh; overflow: auto; }
+@media (min-width: 560px) { .inv-sheet { border-radius: 20px; } }
+.inv-sheet-head { display: flex; justify-content: space-between; align-items: center; margin-bottom: 6px; }
+.inv-x { background: none; border: 0; font-size: 28px; line-height: 1; color: var(--muted); padding: 0 6px; }
+.inv-link { display: block; text-align: center; text-decoration: none; }
+.inv-qr { margin: 8px auto 4px; width: 100%; max-width: 15rem; aspect-ratio: 1; background: #fff; border-radius: 16px; padding: 10px; display: grid; place-items: center; }
+.inv-qr svg { width: 100%; height: 100%; }
+.inv-more { margin-top: 10px; font-size: 14px; color: var(--muted); }
+.inv-more summary { cursor: pointer; padding: 4px 0; }
+.inv-wait { display: flex; align-items: center; justify-content: center; gap: 8px; font-size: 13px; color: var(--muted); margin: 14px 0 0; }
+.inv-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--accent); animation: inv-pulse 1.2s ease-in-out infinite; }
+@keyframes inv-pulse { 50% { opacity: .25; } }
+.inv-approve { text-align: center; }
