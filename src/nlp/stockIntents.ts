@@ -120,13 +120,15 @@ export function parseStockRequestSmart(input: string, extraWords: string[] = kno
 
 const REFERS_BACK = /\b(it|its|it's|that|this|those|them|they|the stock|the price|the company|that one|this one)\b/i;
 const CONTINUES = /^(and|but|so|then|also|what about|how about|what if|why|how come|really)\b/i;
-const OTHER_TOPIC = /\b(invoice|invoices|balance|top ?up|cash ?out|withdraw\w*|payment|payments|paid|product|products|shop|business|currency|verify|verification|kyc|bank|airtime|pin|password|transfer|receipt|support)\b/i;
+/** Things people ask about a stock they were just discussing, without saying "it": "what are the sentiments like". */
+const RESEARCH_TOPIC = /\b(sentiments?|outlook|forecast|predictions?|analysts?|bullish|bearish|risks?|risky|volatil\w*|valuation|overvalued|undervalued|opinions?|news|dividends?|trend(?:ing|s)?|good (?:time|buy|investment)|worth (?:it|buying))\b|\bwhat do (?:people|analysts|investors) think\b/i;
+const OTHER_TOPIC = /\b(invoice|invoices|balance|top(?:ping)? ?up|cash(?:ing)? ?out|withdraw\w*|payment|payments|paid|product|products|shop|business|currency|verify|verification|kyc|bank|airtime|pin|password|transfer|receipt|support)\b/i;
 
 export function looksLikeFollowUp(text: string): boolean {
   const t = (text || "").trim();
   if (!t || t.startsWith("/") || t.length > 200) return false;
   if (OTHER_TOPIC.test(t)) return false;
   const words = t.split(/\s+/).length;
-  return REFERS_BACK.test(t) || CONTINUES.test(t) || (words <= 3 && /\?\s*$/.test(t));
+  return REFERS_BACK.test(t) || CONTINUES.test(t) || RESEARCH_TOPIC.test(t) || (words <= 3 && /\?\s*$/.test(t));
 }
 

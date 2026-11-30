@@ -1,5 +1,5 @@
 import { describe, it, expect, vi } from "vitest";
-import { parseTbills, parseWallet, createTbillBot, quoteMessage, resultMessage, positionsMessage, timeLeft, DEFAULT_LTV_BPS, TBILLS_HELP } from "@/bot/tbills";
+import { parseTbills, parseTbillsLoose, parseWallet, createTbillBot, quoteMessage, resultMessage, positionsMessage, timeLeft, DEFAULT_LTV_BPS, TBILLS_HELP } from "@/bot/tbills";
 import type { BorrowQuote, PositionView } from "@/services/tbillVault";
 
 const borrowQuote: BorrowQuote = {
@@ -300,5 +300,91 @@ describe("the quote message", () => {
     expect(m).toContain("5% fee");
     expect(m).toContain("Nothing is sold");
     expect(m).toContain("in 91 days");
+  });
+});
+
+// What people actually type. The messages below are the kind a person sends without knowing the "right" words.
+const read = (m: string) => parseTbills(m) ?? parseTbillsLoose(m);
+
+describe("understanding what people mean, without the magic word", () => {
+  it("investing or locking XLM or USDC is a T-bill request even if nobody says T-bill", () => {
+    expect(read("invest 5 XLM")).toEqual({ action: "quote", kind: "borrow", collateral: "XLM", amount: 5, tenorDays: 91, ltvBps: DEFAULT_LTV_BPS });
+    expect(read("lock 50 xlm")).toMatchObject({ action: "quote", collateral: "XLM", amount: 50 });
+    expect(read("use my 200 usdc to earn")).toMatchObject({ action: "quote", collateral: "USDC", amount: 200 });
+    expect(read("i have 200 usdc, how can i earn from it")).toMatchObject({ action: "quote", collateral: "USDC", amount: 200 });
+  });
+
+  it("'how much will I make' is answered with a real estimate", () => {
+    expect(read("how much will I make on 100 xlm")).toMatchObject({ action: "quote", collateral: "XLM", amount: 100 });
+  });
+
+  it("a term in plain words is understood, and is not mistaken for the amount", () => {
+    expect(read("invest 100 xlm for a year")).toMatchObject({ amount: 100, tenorDays: 364 });
+    expect(read("invest 5 xlm for 6 months")).toMatchObject({ amount: 5, tenorDays: 182 });
+    expect(read("lock 20 xlm for 3 months")).toMatchObject({ amount: 20, tenorDays: 91 });
+  });
+
+  it("a question with no amount gets a helpful nudge, not silence", () => {
+    for (const m of ["can I earn on my XLM", "can i get interest on my usdc", "I want to invest my xlm without selling it", "borrow against my xlm"]) {
+      expect(read(m), m).toEqual({ action: "earn_hint" });
+    }
+  });
+
+  it("an amount, an asset and 'tbill' is enough, with no verb", () => {
+    expect(read("5 xlm tbill 182 days")).toMatchObject({ action: "quote", collateral: "XLM", amount: 5, tenorDays: 182 });
+  });
+
+  it("wanting out of a T-bill is explained, not answered with a list", () => {
+    for (const m of ["sell my tbills", "withdraw my tbills", "cash out my t-bills", "redeem my tbills"]) expect(read(m), m).toEqual({ action: "exit" });
+    expect(read("my tbills")).toEqual({ action: "list" }); // asking to SEE them is still a list
+  });
+});
+
+describe("T-bills never take what belongs to stocks or other flows", () => {
+  it("a stock request that mentions XLM or USDC stays with the stock bot", () => {
+    for (const m of ["invest 200 usdc in tesla", "buy 200 usdc of nvidia", "invest 50 usdc in apple for a year", "buy 5000 of Tesla", "invest 5000 in nvidia"]) {
+      expect(read(m), m).toBeNull();
+    }
+  });
+
+  it("paying, sending, topping up and asking prices are left alone", () => {
+    for (const m of ["top up 50 usdc", "withdraw my usdc", "send 5 usdc to john", "I paid 5 usdc", "pay with xlm", "why is xlm up", "what is the price of xlm", "hi", "yes"]) {
+      expect(read(m), m).toBeNull();
+    }
+  });
+
+  it("a message that names neither asset is never loosely taken", () => {
+    for (const m of ["invest 100", "I want to earn money", "lock my account", "how can i earn interest"]) expect(parseTbillsLoose(m), m).toBeNull();
+  });
+});
+
+describe("the bot's replies to those", () => {
+  it("quotes straight from a natural sentence", async () => {
+    const { bot, deps, sent } = setup();
+    expect(await bot.tryHandle(user.phone, user, "invest 5 XLM")).toBe(true);
+    expect(deps.quote.borrow).toHaveBeenCalledWith({ collateral: "XLM", amount: 5, ltvBps: 4000, tenorDays: 91 });
+    expect(sent[0]).toContain("invest/REF123");
+  });
+
+  it("explains instead of quoting when there is no amount, and says how", async () => {
+    const { bot, deps, sent } = setup();
+    await bot.tryHandle(user.phone, user, "can I earn on my XLM");
+    expect(deps.quote.borrow).not.toHaveBeenCalled();
+    expect(sent[0]).toMatch(/without selling it/);
+    expect(sent[0]).toContain("borrow against 100 XLM to buy tbills");
+  });
+
+  it("tells someone who wants out that bills pay out by themselves", async () => {
+    const { bot, deps, sent } = setup();
+    await bot.tryHandle(user.phone, user, "sell my tbills");
+    expect(deps.positions).not.toHaveBeenCalled();
+    expect(sent[0]).toMatch(/pay out on their own/);
+    expect(sent[0]).toMatch(/no early exit/);
+  });
+
+  it("does not touch a stock request", async () => {
+    const { bot, sent } = setup();
+    expect(await bot.tryHandle(user.phone, user, "invest 200 usdc in tesla")).toBe(false);
+    expect(sent).toHaveLength(0);
   });
 });

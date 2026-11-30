@@ -143,6 +143,18 @@ describe("is this a follow-up to a stock conversation?", () => {
     }
   });
 
+  it("yes for the questions people ask about a stock they were just discussing, even with no 'it' in them", () => {
+    for (const t of ["What are the sentiments like", "what is the outlook", "what do people think", "what do analysts think", "any news", "is it overvalued", "what are the risks", "is this a good time", "what's the forecast", "are analysts bullish", "does it pay dividends"]) {
+      expect(looksLikeFollowUp(t), t).toBe(true);
+    }
+  });
+
+  it("but not when the same words are about another part of the app", () => {
+    for (const t of ["any news on my invoice", "what is the risk on my payment", "news about my bank transfer", "what are the risks of cashing out"]) {
+      expect(looksLikeFollowUp(t), t).toBe(false);
+    }
+  });
+
   it("no when it is about another part of the app, however it is phrased", () => {
     for (const t of ["is my invoice paid", "what is my balance", "can i cash out", "how do i top up", "can it send a payment", "verify my account", "my bank account", "reset my pin", "contact support"]) {
       expect(looksLikeFollowUp(t), t).toBe(false);

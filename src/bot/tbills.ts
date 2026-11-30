@@ -1,4 +1,5 @@
 import type { Quote, BorrowQuote, PositionView, Collateral } from "@/services/tbillVault";
+import { parseStockRequestSmart } from "@/nlp/stockIntents";
 import type { TbillRequestRow } from "@/services/tbillRequests";
 
 // ============================================
@@ -31,6 +32,8 @@ export type TbillIntent =
   | { action: "list" }
   | { action: "need_amount" }
   | { action: "unsupported_asset" }
+  | { action: "exit" }
+  | { action: "earn_hint" }
   | { action: "quote"; kind: "borrow"; collateral: Collateral; amount: number; tenorDays: number; ltvBps: number };
 
 const MENTIONS_TBILLS = /\bt[\s-]?bills?\b|\btreasury[\s-]+bills?\b|\bnigerian\s+t[\s-]?bills?\b/i;
@@ -76,11 +79,47 @@ export function parseWallet(text: string): WalletIntent | null {
   return null;
 }
 
+const EARN_WORDS = /\b(earn|interest|yield|returns?|profit|grow|make money|work for me|without selling|not sell|don'?t want to sell|keep my)\b|\bto work\b/i;
+const INVEST_VERBS = /\b(invest|lock|borrow|stake|put|use|deposit)\b/i;
+const ASKS_RETURN = /\bhow much (will|would|can|do) i (make|earn|get)\b/i;
+const ASSET_WORDS = /\b(xlm|lumens?|stellar|usdc|usd coin)\b/gi;
+
+/**
+ * A message that never says "T-bill" but is plainly about putting XLM or USDC to work ("invest 5 XLM", "can I earn on
+ * my USDC"). Only tried after the strict parse found nothing. It never takes a real stock request: "invest 200 USDC in
+ * Tesla" has a stock name in it, and goes to the stock bot.
+ */
+export function parseTbillsLoose(text: string): TbillIntent | null {
+  const t = text.trim();
+  const xlm = /\b(xlm|lumens?|stellar)\b/i.test(t);
+  const usdc = /\b(usdc|usd coin)\b/i.test(t);
+  if (!xlm && !usdc) return null;
+  if (!(INVEST_VERBS.test(t) || EARN_WORDS.test(t) || ASKS_RETURN.test(t))) return null;
+
+  // What the stock parser thinks is being bought, once the asset words are taken out. Something left means a stock name.
+  const stock = parseStockRequestSmart(t) as ({ intent: string; query?: string } | null);
+  if (stock && stock.intent !== "plan") {
+    // Take out the asset, and the filler and time words around it ("for a year", "in my"): what is left is a stock name.
+    const left = (stock.query ?? "")
+      .replace(ASSET_WORDS, " ")
+      .replace(/\b(usd|coin|for|a|an|the|my|in|into|of|to|on|with|one|three|six|twelve|\d+|days?|weeks?|months?|years?|tbills?|bills?)\b/gi, " ")
+      .trim();
+    if (left) return null;
+  }
+
+  const amount = amountIn(t);
+  if (amount === null) return { action: "earn_hint" };
+  const pct = /(\d{1,2})\s*%/.exec(t);
+  return { action: "quote", kind: "borrow", collateral: usdc && !xlm ? "USDC" : "XLM", amount, tenorDays: tenorIn(t), ltvBps: pct ? Number(pct[1]) * 100 : DEFAULT_LTV_BPS };
+}
+
 /** What a message about T-bills is asking for, or null when it is not about T-bills at all. */
 export function parseTbills(text: string): TbillIntent | null {
   const t = text.trim();
   if (!MENTIONS_TBILLS.test(t)) return null;
 
+  // "sell my tbills": there is no early exit, so say so instead of showing a list that looks like an answer.
+  if (/\b(sell|withdraw|cash ?out|redeem|exit|liquidate|cancel|close)\b/i.test(t) && !/\b(buy|invest|borrow|lock)\b/i.test(t)) return { action: "exit" };
   if (/\b(my|show|list|view|check)\b.*\b(t[\s-]?bills?|treasury)/i.test(t) && !/\b(buy|invest|borrow|lock)\b/i.test(t)) return { action: "list" };
   if (/\b(how|what|explain|help|about)\b/i.test(t) && !/\d/.test(t)) return { action: "help" };
 
@@ -90,7 +129,9 @@ export function parseTbills(text: string): TbillIntent | null {
   const usdc = /\b(usdc|usd coin)\b/i.test(t);
   const cngn = /\b(cngn|c-ngn|naira|ngn)\b/i.test(t);
 
-  if (!/\b(buy|invest|borrow|lock|get|put)\b/i.test(t)) return { action: "help" };
+  const hasAsset = xlm || usdc || cngn;
+  // An amount, an asset and "tbill" is a request even with no verb: "5 xlm tbill 182 days".
+  if (!/\b(buy|invest|borrow|lock|get|put)\b/i.test(t) && !(amount !== null && hasAsset)) return { action: "help" };
   if (amount === null) return { action: "need_amount" };
   const tenorDays = tenorIn(t);
 
@@ -250,7 +291,7 @@ export function createTbillBot(deps: TbillBotDeps) {
       await handleWallet(phone, user, walletIntent);
       return true;
     }
-    const intent = parseTbills(text);
+    const intent = parseTbills(text) ?? parseTbillsLoose(text);
     if (!intent) return false;
 
     switch (intent.action) {
@@ -258,7 +299,13 @@ export function createTbillBot(deps: TbillBotDeps) {
         await say(phone, TBILLS_HELP);
         return true;
       case "need_amount":
-        await say(phone, "How much? For example *borrow against 100 XLM to buy tbills*.");
+        await say(phone, "How much? You can borrow against XLM or USDC. For example *borrow against 100 XLM to buy tbills*, or *invest 200 USDC in tbills*.");
+        return true;
+      case "exit":
+        await say(phone, "T-bills pay out on their own when they mature (91, 182 or 364 days): your XLM or USDC comes back with the profit, and I'll message you. There's no early exit yet.\n\nSend *my tbills* to see yours and when they mature.");
+        return true;
+      case "earn_hint":
+        await say(phone, "You can put your XLM or USDC to work without selling it: lock it, we lend you naira against it, and that buys a T-bill.\n\nTry: *borrow against 100 XLM to buy tbills* or *invest 200 USDC in tbills*.");
         return true;
       case "unsupported_asset":
         await say(phone, "You can borrow against *XLM* or *USDC* to buy T-bills. The loan itself is paid in naira (cNGN), so cNGN isn't something to borrow against.\n\nTry: *borrow against 100 XLM to buy tbills* or *invest 200 USDC in tbills*.");
