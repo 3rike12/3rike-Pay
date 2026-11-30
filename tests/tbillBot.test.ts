@@ -1,5 +1,5 @@
 import { describe, it, expect, vi } from "vitest";
-import { parseTbills, parseTbillsLoose, parseWallet, createTbillBot, quoteMessage, resultMessage, positionsMessage, timeLeft, DEFAULT_LTV_BPS, TBILLS_HELP } from "@/bot/tbills";
+import { parseTbills, parseTbillsLoose, parseWallet, namesAStock, mightBeMine, createTbillBot, quoteMessage, resultMessage, positionsMessage, timeLeft, DEFAULT_LTV_BPS, TBILLS_HELP } from "@/bot/tbills";
 import type { BorrowQuote, PositionView } from "@/services/tbillVault";
 
 const borrowQuote: BorrowQuote = {
@@ -386,5 +386,124 @@ describe("the bot's replies to those", () => {
     const { bot, sent } = setup();
     expect(await bot.tryHandle(user.phone, user, "invest 200 usdc in tesla")).toBe(false);
     expect(sent).toHaveLength(0);
+  });
+});
+
+describe("the exact messages that failed in a real chat", () => {
+  it("a number glued to the asset is read: 5xlm, 200usdc, 5XLM", () => {
+    expect(read("Invest 5xlm in TBills")).toEqual({ action: "quote", kind: "borrow", collateral: "XLM", amount: 5, tenorDays: 91, ltvBps: DEFAULT_LTV_BPS });
+    expect(read("Borrow against 5xlm to buy TBills")).toEqual({ action: "quote", kind: "borrow", collateral: "XLM", amount: 5, tenorDays: 91, ltvBps: DEFAULT_LTV_BPS });
+    expect(read("Borrow against 5 xlm to buy TBills")).toMatchObject({ action: "quote", collateral: "XLM", amount: 5 });
+    expect(read("invest 200usdc in tbills")).toMatchObject({ action: "quote", collateral: "USDC", amount: 200 });
+    expect(read("5XLM tbills")).toMatchObject({ action: "quote", collateral: "XLM", amount: 5 });
+    expect(read("invest 5xlm")).toMatchObject({ action: "quote", collateral: "XLM", amount: 5 });
+    expect(read("lock 5xlm for 6 months")).toMatchObject({ amount: 5, tenorDays: 182 });
+    expect(read("borrow 50% against 100xlm to buy tbills")).toMatchObject({ amount: 100, ltvBps: 5000 });
+  });
+
+  it("a stock request is still a stock request, however the amount is glued", () => {
+    expect(read("invest 200usdc in tesla")).toBeNull();
+    expect(read("buy 5xlm of nvidia")).toBeNull();
+  });
+
+  it("a number that is not an amount of anything we know is not taken as one", () => {
+    expect(read("buy 5xyz tbills")).toEqual({ action: "need_amount" });
+  });
+});
+
+describe("the model as a reader of what the rules do not understand", () => {
+  const asks = (answer: any, over: Record<string, unknown> = {}) => setup({ interpret: vi.fn(async () => answer), ...over });
+  const MY_QUOTE = { kind: "tbill", intent: { action: "quote", kind: "borrow", collateral: "XLM", amount: 5, tenorDays: 91, ltvBps: 4000 } };
+
+  it("is asked when the rules found nothing but the message could be about this, and its answer is acted on", async () => {
+    const { bot, deps, sent } = asks(MY_QUOTE);
+    expect(await bot.tryHandle(user.phone, user, "what would happen if i did something with 5 xlm and a year")).toBe(true);
+    expect(deps.interpret).toHaveBeenCalledTimes(1);
+    expect(deps.quote.borrow).toHaveBeenCalledWith({ collateral: "XLM", amount: 5, ltvBps: 4000, tenorDays: 91 });
+    expect(sent[0]).toContain("invest/REF123");
+  });
+
+  it("is NOT asked when the rules already understood, so clear messages stay instant and free", async () => {
+    const { bot, deps } = asks(MY_QUOTE);
+    await bot.tryHandle(user.phone, user, "Invest 5xlm in TBills");
+    expect(deps.interpret).not.toHaveBeenCalled();
+    expect(deps.quote.borrow).toHaveBeenCalledTimes(1);
+  });
+
+  it("is not asked about things that cannot be about this: greetings, stocks, other flows", async () => {
+    const { bot, deps, sent } = asks(MY_QUOTE);
+    for (const m of ["hello there", "yes", "what is my balance", "send 2000 to mum", "invest 200 usdc in tesla", "buy 5000 of Nvidia"]) {
+      expect(await bot.tryHandle(user.phone, user, m), m).toBe(false);
+    }
+    expect(deps.interpret).not.toHaveBeenCalled();
+    expect(sent).toHaveLength(0);
+  });
+
+  it("when the model says it is not about this, or is off, the message carries on to the other handlers", async () => {
+    expect(await asks(null).bot.tryHandle(user.phone, user, "is there a way for my xlm to be useful without parting with it")).toBe(false);
+    const noModel = setup();
+    expect(await noModel.bot.tryHandle(user.phone, user, "is there a way for my xlm to be useful without parting with it")).toBe(false);
+  });
+
+  it("a model that throws never breaks the chat", async () => {
+    const { bot, sent } = setup({ interpret: vi.fn(async () => { throw new Error("model down"); }) });
+    expect(await bot.tryHandle(user.phone, user, "is there a way for my xlm to be useful without parting with it")).toBe(false);
+    expect(sent).toHaveLength(0);
+  });
+
+  it("is a safety net: the rules said 'how much?' but the message has a number, so the model gets a look", async () => {
+    const { bot, deps, sent } = asks(MY_QUOTE);
+    await bot.tryHandle(user.phone, user, "i want tbills, my budget is 5 hundred"); // the rules only manage "help" here
+    expect(deps.interpret).toHaveBeenCalledTimes(1);
+    expect(deps.quote.borrow).toHaveBeenCalled(); // the model's reading was used
+    expect(sent[0]).toContain("invest/REF123");
+  });
+
+  it("... and if the model has nothing, the rules' own answer still goes out", async () => {
+    const { bot, sent } = asks(null);
+    await bot.tryHandle(user.phone, user, "i want tbills, my budget is 5 hundred");
+    expect(sent[0]).toBe(TBILLS_HELP);
+  });
+
+  it("a wallet intent from the model is handled like a typed one", async () => {
+    const { bot, deps, sent } = asks({ kind: "wallet", intent: { action: "link", address: GADDR } });
+    // "remember this for me" has none of the words the rules look for (link, save, wallet...): the model reads it.
+    const q = asks({ kind: "wallet", intent: { action: "link", address: GADDR } });
+    await q.bot.tryHandle(user.phone, user, `${GADDR} remember this for me`);
+    expect(q.deps.interpret).toHaveBeenCalled();
+    expect(q.deps.wallet.link).toHaveBeenCalledWith("u1", GADDR);
+    expect(q.sent[0]).toMatch(/Linked/);
+    void sent; void deps;
+  });
+
+  it("remembers the last request, so 'make it 200 USDC' has something to refer to", async () => {
+    const calls: any[] = [];
+    const interpret = vi.fn(async (_t: string, _u: string, previous: any) => { calls.push(previous); return calls.length === 1 ? MY_QUOTE : null; });
+    const { bot } = setup({ interpret });
+    await bot.tryHandle(user.phone, user, "what would happen if i did something with 5 xlm and a year");
+    await bot.tryHandle(user.phone, user, "make it 200 usdc if that works");
+    expect(calls[0]).toBeNull();
+    // What it remembers is the quote that was actually produced (this test's fake quote service always returns 100 XLM, 91 days).
+    expect(calls[1]).toEqual({ collateral: "XLM", amount: 100, tenorDays: 91 });
+  });
+});
+
+describe("the guard that keeps stock requests with the stock bot", () => {
+  it("clear stock requests are never taken, glued amount or not", () => {
+    for (const m of ["invest 200 usdc in tesla", "invest 200usdc in tesla", "buy 200 usdc of nvidia", "invest 50 usdc in apple for a year", "should i buy tesla stock with my usdc", "buy shares with my xlm"]) {
+      expect(namesAStock(m), m).toBe(true);
+      expect(read(m), m).toBeNull();
+    }
+  });
+
+  it("ordinary words around an asset are not mistaken for a company", () => {
+    for (const m of ["i have some usdc and dont wanna sell it, help me", "I wanna invest 5xlm and not sell it", "i dont want to sell my usdc but want to earn", "invest 5 xlm without selling", "is there a way for my xlm to be useful without parting with it"]) {
+      expect(namesAStock(m), m).toBe(false);
+    }
+  });
+
+  it("whether a message could be about this at all", () => {
+    for (const m of ["is my xlm safe", "borrow against my coins", "can i earn interest on my savings", `link ${GADDR}`, "what are tbills"]) expect(mightBeMine(m), m).toBe(true);
+    for (const m of ["hello", "yes", "what is my balance", "send 2000 to mum", "buy 5000 of Tesla", "my invoice"]) expect(mightBeMine(m), m).toBe(false);
   });
 });

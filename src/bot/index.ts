@@ -39,6 +39,7 @@ import { createTbillBot, resultMessage as tbillResultMessage } from "@/bot/tbill
 import * as tbillVault from "@/services/tbillVault";
 import * as tbillRequests from "@/services/tbillRequests";
 import * as tbillWallet from "@/services/tbillWallet";
+import { interpretTbillMessage } from "@/services/tbillIntent";
 import { getStocks, type StockToken } from "@/services/stocks";
 import { positions } from "@/services/positions";
 import * as stockOrders from "@/services/stockOrders";
@@ -265,8 +266,16 @@ stockOrders.setOrderListener(async (order) => {
   if (message) await whatsapp.sendTextMessage(user.phone, message);
 });
 
+// The model that reads messages the rules did not understand ("can I put my xlm to work"). It only picks an intent; it cannot act.
+// Each person gets a daily allowance so one chatty person cannot run up the bill. Off without a model key.
+const tbillIntentLimiter = createDailyLimiter(Number(process.env.TBILL_INTENT_DAILY_LIMIT || 40), { name: "tbill-intent" });
+
 // T-bills: quote in chat, sign in the person's own wallet on a page we link to.
 const tbillBot = createTbillBot({
+  interpret: async (text, userId, previous) => {
+    if (!researchModel || !(await tbillIntentLimiter.allow(userId))) return null;
+    return interpretTbillMessage(researchModel, text, previous);
+  },
   send: (phone, text) => whatsapp.sendTextMessage(phone, text),
   linkFor: (reference) => `${(process.env.TBILL_PAGE_URL || config.app.baseUrl || "https://pay.3rike.com").replace(/\/$/, "")}/invest/${encodeURIComponent(reference)}`,
   quote: { borrow: (p) => tbillVault.quoteBorrow(p) },

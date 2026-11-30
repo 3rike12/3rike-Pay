@@ -1,5 +1,6 @@
 import type { Quote, BorrowQuote, PositionView, Collateral } from "@/services/tbillVault";
-import { parseStockRequestSmart } from "@/nlp/stockIntents";
+import { parseStockRequest } from "@/utils/stockNlu";
+import type { PreviousRequest, Understood } from "@/services/tbillIntent";
 import type { TbillRequestRow } from "@/services/tbillRequests";
 
 // ============================================
@@ -40,7 +41,7 @@ const MENTIONS_TBILLS = /\bt[\s-]?bills?\b|\btreasury[\s-]+bills?\b|\bnigerian\s
 
 /** "5k" -> 5000, "1,500.50" -> 1500.5. Null when there is no amount. */
 function amountIn(text: string): number | null {
-  const m = /(\d[\d,]*(?:\.\d+)?)\s*(k|m)?\b/i.exec(text.replace(/\b(91|182|364)\s*[- ]?days?\b/gi, " ").replace(/\d+\s*%/g, " ").replace(/\b\d+\s*(?:months?|years?)\b/gi, " "));
+  const m = /(\d[\d,]*(?:\.\d+)?)\s*(k|m)?(?=$|[^a-z]|xlm|usdc|usd|lumens?|ngn|cngn|naira)/i.exec(text.replace(/\b(91|182|364)\s*[- ]?days?\b/gi, " ").replace(/\d+\s*%/g, " ").replace(/\b\d+\s*(?:months?|years?)\b/gi, " "));
   if (!m) return null;
   const n = Number(m[1].replace(/,/g, ""));
   if (!Number.isFinite(n) || n <= 0) return null;
@@ -82,7 +83,43 @@ export function parseWallet(text: string): WalletIntent | null {
 const EARN_WORDS = /\b(earn|interest|yield|returns?|profit|grow|make money|work for me|without selling|not sell|don'?t want to sell|keep my)\b|\bto work\b/i;
 const INVEST_VERBS = /\b(invest|lock|borrow|stake|put|use|deposit)\b/i;
 const ASKS_RETURN = /\bhow much (will|would|can|do) i (make|earn|get)\b/i;
-const ASSET_WORDS = /\b(xlm|lumens?|stellar|usdc|usd coin)\b/gi;
+// Not "\b": there is no word boundary between a digit and a letter, so "5xlm" would not be seen as XLM.
+const ASSET_WORDS = /(?<![a-z])(xlm|lumens?|stellar|usdc|usd coin)(?![a-z])/gi;
+/** Words around an asset that are never part of a company's name. */
+const FILLER = /\b(usd|coin|for|a|an|the|my|in|into|of|to|on|with|one|three|six|twelve|\d+|days?|weeks?|months?|years?|tbills?|bills?|it|them|this|that|me|please|help|some|all|any|and|but|i|have|dont|don'?t|wanna|want|would|like|can|could|you|just|now|today|not|no|sell|selling|sold|keep|without|hold|own|still|but|earn|earning|interest|yield|profit|returns?|grow|make|money|invest|investing|borrow|lock|more)\b/gi;
+const XLM_RE = /(?<![a-z])(xlm|lumens?|stellar)(?![a-z])/i;
+const USDC_RE = /(?<![a-z])(usdc|usd coin)(?![a-z])/i;
+const CNGN_RE = /(?<![a-z])(cngn|c-ngn|naira|ngn)(?![a-z])/i;
+
+/**
+ * Does the message clearly name a stock? Only clear cases count: a plain "buy/invest N in <company>" request (the strict stock
+ * parser, not its guessing classifier, which reads almost anything as a stock), or an explicit word like "stock" or "shares".
+ * What is left over once the asset words and the filler and time words are taken out is a stock name. Anything less clear is
+ * left to the model, whose instructions say that buying a stock or company is not this.
+ */
+export function namesAStock(raw: string): boolean {
+  // "200usdc" and "5xlm" are read as "200 usdc" and "5 xlm", which is how the stock parser expects an amount.
+  const text = raw.replace(/(\d)(?=[a-z])/gi, "$1 ");
+  if (/\b(stocks?|shares?|equit(?:y|ies)|etfs?|nasdaq|nyse|s&p)\b/i.test(text)) return true;
+  const stock = parseStockRequest(text) as ({ intent: string; query?: string } | null);
+  if (!stock || stock.intent === "plan") return false;
+  const left = (stock.query ?? "")
+    .replace(ASSET_WORDS, " ")
+    .replace(FILLER, " ")
+    .trim();
+  return left.length > 0;
+}
+
+/**
+ * A cheap look at whether a message could be about this at all, so the model is only asked about those. Anything about XLM, USDC,
+ * T-bills, borrowing or collateral, a Stellar address, or earning on what you hold.
+ */
+export function mightBeMine(text: string): boolean {
+  const t = text || "";
+  if (/\bG[A-Z2-7]{20,}/.test(t)) return true;
+  if (/(?<![a-z])(xlm|lumens?|stellar|usdc|usd coin|t[\s-]?bills?|treasury|collateral|borrow\w*|without selling|crypto|coins?|tokens?)(?![a-z])/i.test(t)) return true;
+  return /\b(earn|interest|yield|returns?|grow|passive)\b/i.test(t) && /\b(money|savings?|funds?|holdings?|naira|assets?|what i (have|hold|own))\b/i.test(t);
+}
 
 /**
  * A message that never says "T-bill" but is plainly about putting XLM or USDC to work ("invest 5 XLM", "can I earn on
@@ -91,21 +128,12 @@ const ASSET_WORDS = /\b(xlm|lumens?|stellar|usdc|usd coin)\b/gi;
  */
 export function parseTbillsLoose(text: string): TbillIntent | null {
   const t = text.trim();
-  const xlm = /\b(xlm|lumens?|stellar)\b/i.test(t);
-  const usdc = /\b(usdc|usd coin)\b/i.test(t);
+  const xlm = XLM_RE.test(t);
+  const usdc = USDC_RE.test(t);
   if (!xlm && !usdc) return null;
   if (!(INVEST_VERBS.test(t) || EARN_WORDS.test(t) || ASKS_RETURN.test(t))) return null;
 
-  // What the stock parser thinks is being bought, once the asset words are taken out. Something left means a stock name.
-  const stock = parseStockRequestSmart(t) as ({ intent: string; query?: string } | null);
-  if (stock && stock.intent !== "plan") {
-    // Take out the asset, and the filler and time words around it ("for a year", "in my"): what is left is a stock name.
-    const left = (stock.query ?? "")
-      .replace(ASSET_WORDS, " ")
-      .replace(/\b(usd|coin|for|a|an|the|my|in|into|of|to|on|with|one|three|six|twelve|\d+|days?|weeks?|months?|years?|tbills?|bills?)\b/gi, " ")
-      .trim();
-    if (left) return null;
-  }
+  if (namesAStock(t)) return null;
 
   const amount = amountIn(t);
   if (amount === null) return { action: "earn_hint" };
@@ -125,9 +153,9 @@ export function parseTbills(text: string): TbillIntent | null {
 
   const amount = amountIn(t);
   const wantsLoan = /\b(borrow|against|without selling|keep my|lock|collateral)\b/i.test(t);
-  const xlm = /\b(xlm|lumens?|stellar)\b/i.test(t);
-  const usdc = /\b(usdc|usd coin)\b/i.test(t);
-  const cngn = /\b(cngn|c-ngn|naira|ngn)\b/i.test(t);
+  const xlm = XLM_RE.test(t);
+  const usdc = USDC_RE.test(t);
+  const cngn = CNGN_RE.test(t);
 
   const hasAsset = xlm || usdc || cngn;
   // An amount, an asset and "tbill" is a request even with no verb: "5 xlm tbill 182 days".
@@ -249,6 +277,11 @@ export interface TbillBotDeps {
   };
   /** The positions of every wallet this person has signed with. */
   positions(userId: string): Promise<PositionView[]>;
+  /**
+   * Optional: read a message the rules above did not understand, with the model. Returns what it means, or null. It can
+   * only pick an intent; it never acts. Without it the bot understands the clear phrasings only.
+   */
+  interpret?(text: string, userId: string, previous: PreviousRequest | null): Promise<Understood | null>;
   /** A message for a failure that should be shown as is (the error's own words), or null for an unexpected one. */
   userMessage(error: unknown): string | null;
 }
@@ -257,6 +290,23 @@ export function createTbillBot(deps: TbillBotDeps) {
   const say = (phone: string, text: string) => deps.send(phone, text);
 
   /** True when the message was about T-bills and has been answered; false to let the next handler have it. */
+  // The last quote per person for a while, so "make it 200 USDC" or "same for a year" has something to refer to.
+  const recent = new Map<string, PreviousRequest & { at: number }>();
+  const RECENT_MS = 15 * 60_000;
+  const recentFor = (userId: string): PreviousRequest | null => {
+    const r = recent.get(userId);
+    if (!r || Date.now() - r.at > RECENT_MS) return null;
+    return { collateral: r.collateral, amount: r.amount, tenorDays: r.tenorDays };
+  };
+  /** The model is a convenience: if it fails for any reason the message is simply not understood, as before. */
+  const safely = async <T,>(fn: () => Promise<T>): Promise<T | null> => {
+    try {
+      return await fn();
+    } catch {
+      return null;
+    }
+  };
+
   const shortOf = (a: string) => `${a.slice(0, 5)}…${a.slice(-4)}`;
 
   async function handleWallet(phone: string, user: any, intent: WalletIntent): Promise<void> {
@@ -291,7 +341,18 @@ export function createTbillBot(deps: TbillBotDeps) {
       await handleWallet(phone, user, walletIntent);
       return true;
     }
-    const intent = parseTbills(text) ?? parseTbillsLoose(text);
+    let intent = parseTbills(text) ?? parseTbillsLoose(text);
+    // Unsure: the rules found nothing, or only a "how much?" / help even though the message has a number in it (a sign they
+    // missed something). If it could be about this, let the model read it. It can only pick an intent; it cannot act.
+    const unsure = !intent || (["need_amount", "help", "earn_hint"].includes(intent.action) && /\d/.test(text));
+    if (unsure && deps.interpret && mightBeMine(text) && !namesAStock(text)) {
+      const read = await safely(() => deps.interpret!(text, user.id, recentFor(user.id)));
+      if (read?.kind === "wallet") {
+        await handleWallet(phone, user, read.intent);
+        return true;
+      }
+      if (read?.kind === "tbill") intent = read.intent;
+    }
     if (!intent) return false;
 
     switch (intent.action) {
@@ -321,6 +382,7 @@ export function createTbillBot(deps: TbillBotDeps) {
         try {
           const quote: Quote = await deps.quote.borrow({ collateral: intent.collateral, amount: intent.amount, ltvBps: intent.ltvBps, tenorDays: intent.tenorDays });
           const { reference } = await deps.createRequest({ userId: user.id, quote });
+          recent.set(user.id, { collateral: quote.collateral, amount: quote.amount, tenorDays: quote.tenorDays, at: Date.now() });
           const linked = await deps.wallet.get(user.id).catch(() => null);
           await say(phone, quoteMessage(quote, deps.linkFor(reference), linked ? shortOf(linked.address) : null));
         } catch (error) {
