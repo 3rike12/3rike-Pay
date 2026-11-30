@@ -72,10 +72,11 @@ describe("a T-bill request", () => {
     expect((await currentRequest(r.reference))!).toMatchObject({ state: "prepared", owner: ALICE });
   });
 
-  it("the link cannot be re-pointed at a different wallet", async () => {
+  it("a different wallet (such as the phone's) can take over before anything is signed", async () => {
     const r = await make();
     await prepareRequest(r.reference, ALICE);
-    await expect(prepareRequest(r.reference, BOB)).rejects.toThrow(/different wallet/);
+    await prepareRequest(r.reference, BOB);
+    expect((await currentRequest(r.reference))!).toMatchObject({ state: "prepared", owner: BOB });
   });
 
   it("a refusal at preparing (too much borrowed, no bills) leaves it ready to retry", async () => {
@@ -176,13 +177,12 @@ describe("submitting a signed transaction", () => {
 });
 
 describe("a person's linked wallet", () => {
-  it("a request is tied to it from the start: only that wallet can be used", async () => {
+  it("a request starts with it as the suggested wallet, but another can be used", async () => {
     links.set("u1", { userId: "u1", address: ALICE, verified: false });
     const r = await make();
     expect(r.owner).toBe(ALICE);
-    await expect(prepareRequest(r.reference, BOB)).rejects.toThrow(/different wallet/);
-    expect(v.prepare).not.toHaveBeenCalled();
-    await expect(prepareRequest(r.reference, ALICE)).resolves.toBeTruthy();
+    await expect(prepareRequest(r.reference, BOB)).resolves.toBeTruthy();
+    expect(v.prepare).toHaveBeenCalledWith(BOB, expect.anything());
   });
 
   it("with no linked wallet the request starts with none", async () => {

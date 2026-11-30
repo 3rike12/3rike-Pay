@@ -18,11 +18,21 @@ type SignClientLike = {
 
 const errorMessage = (e: unknown): string => (typeof e === "string" ? e : (e as { message?: string })?.message || "The wallet returned an error.");
 
+function withTimeout<T>(p: Promise<T>, ms: number, message: string): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const t = setTimeout(() => { wcPromise = null; reject(new Error(message)); }, ms);
+    p.then((v) => { clearTimeout(t); resolve(v); }, (e) => { clearTimeout(t); reject(e); });
+  });
+}
+
 // ----- Freighter -----
 
 /** Extensions inject late, so give the check a moment instead of reading `window` once. */
 export async function isFreighterAvailable(timeoutMs = 1500): Promise<boolean> {
   if (typeof window === "undefined") return false;
+  // A phone's browser has no extension. Only trust Freighter there when it really injected itself (its in-app browser),
+  // otherwise the extension check can hang and the person is stuck "waiting" instead of being shown their wallet apps.
+  if (window.matchMedia?.("(pointer: coarse)").matches && !(window as any).freighter) return false;
   try {
     const { isConnected } = await import("@stellar/freighter-api");
     const res = await Promise.race([isConnected(), new Promise<{ isConnected: boolean }>((r) => setTimeout(() => r({ isConnected: false }), timeoutMs))]);
@@ -106,12 +116,12 @@ export async function findStellarSession(projectId: string, passphrase: string):
 
 /** Start a pairing and wait for the wallet to approve. `onUri` gets the link as soon as it exists. Abort the signal to stop waiting. */
 export async function connectWalletConnect(opts: { projectId: string; passphrase: string; onUri: (uri: string) => void; signal?: AbortSignal }): Promise<{ address: string; topic: string }> {
-  const client = await getClient(opts.projectId);
+  const client = await withTimeout(getClient(opts.projectId), 15000, "Couldn't reach the wallet network. Check your connection and tap Connect again.");
   const chain: StellarWcChain = chainFor(opts.passphrase);
-  const { uri, approval } = await client.connect({
+  const { uri, approval } = await withTimeout(client.connect({
     requiredNamespaces: { stellar: { methods: [WC_STELLAR_METHODS.SIGN], chains: [chain], events: [] } },
     optionalNamespaces: { stellar: { methods: [WC_STELLAR_METHODS.SIGN_AND_SUBMIT, WC_STELLAR_METHODS.SIGN_AUTH_ENTRY, WC_STELLAR_METHODS.SIGN_MESSAGE], chains: [chain], events: [] } },
-  });
+  }), 15000, "Couldn't reach the wallet network. Check your connection and tap Connect again.");
   if (uri) opts.onUri(uri);
 
   const cancelled = new Promise<never>((_, reject) => {

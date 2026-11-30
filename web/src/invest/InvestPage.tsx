@@ -90,8 +90,7 @@ export default function InvestPage({ reference }: { reference: string }) {
   if (view.state === "submitted") return <Shell><State mark="⏳" title="Waiting for the network" body="Your transaction was sent. This takes a few seconds." /></Shell>;
 
   const q = view.quote;
-  // If a wallet was linked in WhatsApp, only that one can sign this.
-  const mismatch = view.wallet && address && short(address) !== view.wallet;
+  // A wallet linked in WhatsApp is only a hint: a phone's wallet app can have a different address, and that is fine.
 
   return (
     <Shell>
@@ -114,15 +113,14 @@ export default function InvestPage({ reference }: { reference: string }) {
         {address ? (
           <div className="inv-wallet"><span>Wallet <code>{short(address)}</code></span><button className="inv-btn ghost" style={{ width: "auto", margin: 0, padding: "6px 12px", fontSize: 14 }} onClick={async () => { await wallet.disconnect(); void wallet.connect(); }} disabled={!!busy || wallet.connecting}>Change</button></div>
         ) : view.wallet ? (
-          <p className="inv-note">Sign with your linked wallet <code>{view.wallet}</code>.</p>
+          <p className="inv-note">Linked wallet <code>{view.wallet}</code>. You can also connect a different wallet, such as the one on your phone.</p>
         ) : null}
 
-        {mismatch && <p className="inv-err">This request is for wallet {view.wallet}. Connect that one to continue.</p>}
         {(error || wallet.error) && <p className="inv-err">{error || wallet.error}</p>}
 
         {!address
-          ? <button className="inv-btn" onClick={() => void wallet.connect()} disabled={wallet.connecting}>{wallet.connecting ? "Waiting for your wallet…" : view.wallet ? "Connect your linked wallet" : "Connect your wallet"}</button>
-          : <button className="inv-btn" onClick={sign} disabled={!!busy || !!mismatch}>{busy === "sign" ? "Approve in your wallet…" : "Sign and buy"}</button>}
+          ? <button className="inv-btn" onClick={() => void wallet.connect()} >{wallet.connecting ? "Waiting for your wallet… tap to retry" : "Connect your wallet"}</button>
+          : <button className="inv-btn" onClick={sign} disabled={!!busy}>{busy === "sign" ? "Approve in your wallet…" : "Sign and buy"}</button>}
         {busy === "sign" && wallet.walletLink !== null && (
           <p className="inv-note inv-approve">
             {wallet.walletLink ? <a className="inv-btn ghost inv-link" href={wallet.walletLink}>Open your wallet to approve</a> : "Open your wallet app to approve."}

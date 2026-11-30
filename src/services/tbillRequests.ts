@@ -106,8 +106,8 @@ export async function prepareRequest(reference: string, owner: string, now = Dat
   if (!row) throw new vault.TbillError("This link isn't valid.");
   if (row.state === "expired") throw new vault.TbillError("This link has expired. Ask the bot for a new one.");
   if (row.state !== "created" && row.state !== "prepared") throw new vault.TbillError("This request is already done.");
-  // Once a wallet has been chosen it stays that wallet: the link cannot be re-pointed at another account.
-  if (row.owner && row.owner !== owner) throw new vault.TbillError("This request was started with a different wallet.");
+  // The wallet linked in WhatsApp is only a suggestion: a phone's wallet app usually has a different address from the
+  // desktop one. Whoever signs borrows against their own XLM, so the signing wallet simply becomes the owner below.
 
   const prepared = await vault.prepare(owner, row.quote);
   await advance(reference, ["created", "prepared"], "prepared", { owner });

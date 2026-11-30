@@ -104,17 +104,23 @@ export function useStellarWallet(cfg: WalletConfig | null) {
   }, [cfg, sync]);
 
   const connect = useCallback(async () => {
-    if (!cfg || connecting) return;
+    if (!cfg) return;
+    abort.current?.abort(); // tapping again while "waiting" starts over, in case the first attempt was lost
     setError("");
     setConnecting(true);
     if (await isFreighterAvailable()) {
       try {
-        adopt((await connectFreighter(cfg.passphrase)).address, "freighter");
+        const timeout = new Promise<never>((_, rej) => setTimeout(() => rej(new Error("TIMEOUT")), 20000));
+        adopt((await Promise.race([connectFreighter(cfg.passphrase), timeout])).address, "freighter");
+        return;
       } catch (e: any) {
-        setError(e?.message || "Couldn't connect to Freighter.");
-        setConnecting(false);
+        if (e?.message !== "TIMEOUT" || !cfg.projectId) {
+          setError(e?.message === "TIMEOUT" ? "Freighter didn't respond." : e?.message || "Couldn't connect to Freighter.");
+          setConnecting(false);
+          return;
+        }
+        // Freighter never answered: carry on to a wallet app instead of waiting forever.
       }
-      return;
     }
     if (!cfg.projectId) {
       setError("No wallet can connect on this page. Open this link in a browser with the Freighter extension.");
@@ -131,12 +137,14 @@ export function useStellarWallet(cfg: WalletConfig | null) {
       const m = String(e?.message ?? e);
       if (!/window was closed/i.test(m)) setError(m);
     } finally {
-      if (abort.current === controller) abort.current = null;
-      store.del(PENDING_KEY);
-      setConnecting(false);
-      setUri(null);
+      if (abort.current === controller) {
+        abort.current = null;
+        store.del(PENDING_KEY);
+        setConnecting(false);
+        setUri(null);
+      }
     }
-  }, [cfg, connecting, adopt]);
+  }, [cfg, adopt]);
 
   /** Close the connect panel without connecting. */
   const cancel = useCallback(() => { abort.current?.abort(); setUri(null); }, []);
