@@ -110,6 +110,18 @@ marks the merchant verified or tells them why not. Unset, KYC is skipped.
 - Tests: `tests/nearIntents`, `withdrawal`, `cashout`, `kyc`, `toden`, `privySigner`, `cryptoInvoice`, `cryptoQueue`, `cryptoSweep`, `payPage`, `configRecipient` and the bot flow tests
 - Bot: invoices issue a crypto pay link when `PUBLIC_BASE_URL` is set; mobile money and the legacy Nigerian banking features are off by default (`MOBILE_MONEY_ENABLED`, `LEGACY_BANKING_ENABLED`).
 
+**T-bills on Stellar testnet (deployed contracts).** A holder of XLM or USDC borrows naira against it and buys a T-bill without selling the collateral; signing happens in the person's own wallet at `/invest/<ref>`. The vault is a Soroban contract (`contracts/tbill_vault`); all addresses live in `contracts/testnet.json`, and the app uses them as its defaults (`src/services/tbillVault.ts`). Network: Stellar testnet (`Test SDF Network ; September 2015`).
+
+| Contract | Address |
+|---|---|
+| **T-bill vault** | [`CDLIR3Z3LNDO53FTR3GAB3IP5CLR2WNLBZY3HGLSF3J2FYNEUBFDZFQJ`](https://stellar.expert/explorer/testnet/contract/CDLIR3Z3LNDO53FTR3GAB3IP5CLR2WNLBZY3HGLSF3J2FYNEUBFDZFQJ) |
+| NGNTB (T-bill token) | [`CDHTUUXCCQTEGIMHHVAY4BZHAK44UZSRTUKGGKF6JMKUKDUFZ4BBLG3B`](https://stellar.expert/explorer/testnet/contract/CDHTUUXCCQTEGIMHHVAY4BZHAK44UZSRTUKGGKF6JMKUKDUFZ4BBLG3B) |
+| CNGN (naira token for loans and payouts; a test stand-in) | [`CBTSO5X2IM3AIIACFLKNLECY3CMKALZOAGKM4UTXH5I32ZX2XEE2RRWL`](https://stellar.expert/explorer/testnet/contract/CBTSO5X2IM3AIIACFLKNLECY3CMKALZOAGKM4UTXH5I32ZX2XEE2RRWL) |
+| XLM (native token contract) | [`CDLZFC3SYJYDZT7K67VZ75HPJVIEUVNIXF47ZG2FB2RMQQVU2HHGCYSC`](https://stellar.expert/explorer/testnet/contract/CDLZFC3SYJYDZT7K67VZ75HPJVIEUVNIXF47ZG2FB2RMQQVU2HHGCYSC) |
+| USDC (Circle's testnet USDC) | [`CBIELTK6YBZJU5UP2WWQEUCYKLPU6AUNZ2BQ4WWFEIE3USCIHMXQDAMA`](https://stellar.expert/explorer/testnet/contract/CBIELTK6YBZJU5UP2WWQEUCYKLPU6AUNZ2BQ4WWFEIE3USCIHMXQDAMA) |
+
+Accounts (public addresses): issuer and vault admin `GCUDQK4J3S4FCYEAA4XVWZLRTJQ3CVKS64ZZJG4UXM6IHWVV4QALBWD7`, treasury `GCAKBMOOIVA2PWEBAADKV5LJLLQRC6JOG7XW3JCO2WPLJCL7JOJMKDNQ`. Secret keys are never in the repo. Override any contract with `TBILL_VAULT_CONTRACT`, `TBILL_XLM_CONTRACT`, `TBILL_USDC_CONTRACT`, `TBILL_CNGN_CONTRACT`. Testnet only and unaudited; see `contracts/README.md` for the contract's rules and known limits.
+
 **Rails.** Every provider (1Click, AutoRamp) reports progress in its own words. `src/rails/` translates them into seven shared states (`created`, `awaiting_funds`, `processing`, `settled`, `refunded`, `failed`, `expired`) and one state machine decides which reports may move a payment, so a duplicate webhook is a no-op and a contradictory one (the bank says "failed" after it paid) is refused instead of paying the user twice. Each report is stored in `RailEvent` against a `PaymentIntent`. Each rail declares its own limits (`RAIL_1CLICK_MIN_USD`, `RAIL_AUTORAMP_MAX_USD`, see `.env.example`), and flows ask the rails whether an amount can be carried instead of hardcoding a minimum. A new provider is a new file in `src/rails/` plus a registry entry.
 
 **Direct USDC (off by default).** Set `DIRECT_USDC_ENABLED=true` and a `TREASURY_ADDRESS` you control. A customer who already holds USDC on Base then pays the treasury with no swap, so no 1Click fee or minimum. Each open invoice is identified by an exact tagged amount (a few micro-USDC added), and a scanner settles the invoice when that exact amount arrives. Details and limits: `docs/proposals/composable-rails.md`.
