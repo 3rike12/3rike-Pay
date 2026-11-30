@@ -154,7 +154,7 @@ export default function InvestPage({ reference }: { reference: string }) {
         {!busy && <button className="inv-btn ghost" onClick={() => void cancel()}>Cancel</button>}
         <p className="inv-note">Your wallet asks you to approve it. We never see your keys.</p>
       </div>
-      <ConnectSheet connecting={wallet.connecting} uri={wallet.uri} onClose={wallet.cancel} projectId={view.walletConnectProjectId} chain="stellar:pubnet" />
+      <ConnectSheet connecting={wallet.connecting} uri={wallet.uri} onClose={wallet.cancel} />
     </Shell>
   );
 }

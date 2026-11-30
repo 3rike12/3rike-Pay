@@ -1,22 +1,11 @@
 import { useEffect, useState } from "react";
 import QRCode from "qrcode";
-import { phoneWallets, type PhoneWallet, type RegistryWallet } from "./wcSession";
 
 // The panel shown while a wallet is being connected over WalletConnect. On a phone the useful thing is "Open wallet
 // app" (the plain WalletConnect link opens LOBSTR, Varial and others); on a computer it is the QR code to scan.
 const onPhone = () => typeof window !== "undefined" && window.matchMedia?.("(pointer: coarse)").matches;
 
-// The Stellar wallets WalletConnect knows about, so the phone list is not one hand-picked wallet. Fetched once.
-let registry: Promise<RegistryWallet[]> | null = null;
-const loadRegistry = (projectId: string, chain: string): Promise<RegistryWallet[]> => {
-  registry ??= fetch(`https://explorer-api.walletconnect.com/v3/wallets?projectId=${encodeURIComponent(projectId)}&chains=${encodeURIComponent(chain)}&entries=40&page=1`)
-    .then((r) => r.json()).then((d) => Object.values(d?.listings ?? {}) as RegistryWallet[]).catch(() => { registry = null; return []; });
-  return registry;
-};
-const platform = (): "android" | "ios" | "other" => /android/i.test(navigator.userAgent) ? "android" : /iphone|ipad|ipod/i.test(navigator.userAgent) ? "ios" : "other";
-
-export default function ConnectSheet({ uri, onClose, projectId, chain, connecting }: { uri: string | null; onClose: () => void; projectId?: string | null; chain?: string; connecting?: boolean }) {
-  const [wallets, setWallets] = useState<PhoneWallet[]>([]);
+export default function ConnectSheet({ uri, onClose, connecting }: { uri: string | null; onClose: () => void; connecting?: boolean }) {
   const [svg, setSvg] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
   const phone = onPhone();
@@ -29,13 +18,6 @@ export default function ConnectSheet({ uri, onClose, projectId, chain, connectin
       .catch(() => live && setSvg(null));
     return () => { live = false; };
   }, [uri]);
-
-  useEffect(() => {
-    if (!uri || !phone || !projectId || !chain) { setWallets([]); return; }
-    let live = true;
-    void loadRegistry(projectId, chain).then((list) => live && setWallets(phoneWallets(list, uri, platform())));
-    return () => { live = false; };
-  }, [uri, phone, projectId, chain]);
 
   // Before the pairing link exists, still show the sheet so the person sees something is happening.
   if (!uri) {
@@ -74,7 +56,6 @@ export default function ConnectSheet({ uri, onClose, projectId, chain, connectin
           <>
             <p className="inv-lead">Open your Stellar wallet (LOBSTR, Varial and others) to approve. You'll come straight back here.</p>
             {openApp}
-            {wallets.map((w) => <a key={w.name} href={w.link} className="inv-btn ghost inv-link">Open in {w.name}</a>)}
             <p className="inv-note">Wallet opened but shows nothing? Tap "Copy connection link" below, then paste it in your wallet's WalletConnect screen.</p>
             <details className="inv-more"><summary>On another device?</summary>{qr}</details>
           </>
