@@ -1,4 +1,17 @@
 {$API_DOMAIN} {
 	encode zstd gzip
-	reverse_proxy app:3000
+
+	# WalletConnect relay passthrough. Some phones and carriers cannot resolve relay.walletconnect.org, so the invest
+	# page sends its relay WebSocket here instead (see web/src/invest/stellarWallet.ts) and we forward it unchanged:
+	# the signed token inside it names relay.walletconnect.org, so the Host and the path/query must stay as they are.
+	handle /wcrelay* {
+		uri strip_prefix /wcrelay
+		reverse_proxy https://relay.walletconnect.org {
+			header_up Host relay.walletconnect.org
+		}
+	}
+
+	handle {
+		reverse_proxy app:3000
+	}
 }

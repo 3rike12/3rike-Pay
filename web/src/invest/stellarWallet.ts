@@ -6,7 +6,7 @@
 //
 // The WalletConnect client is loaded only when needed. As in autoramp-frontend: the plain WalletConnect link is what
 // opens a wallet app on a phone; per-wallet deep links from the registry did not.
-import { addressesFromSession, buildSignRequest, chainFor, pickStellarSession, signedXdrFrom, WC_STELLAR_METHODS, type StellarWcChain, type WcSessionLike } from "./wcSession";
+import { relayThroughApi, addressesFromSession, buildSignRequest, chainFor, pickStellarSession, signedXdrFrom, WC_STELLAR_METHODS, type StellarWcChain, type WcSessionLike } from "./wcSession";
 
 type SignClientLike = {
   connect: (p: unknown) => Promise<{ uri?: string; approval: () => Promise<WcSessionLike> }>;
@@ -78,6 +78,33 @@ export async function signWithFreighter(address: string, xdr: string, passphrase
 // relay.walletconnect.org left the page stuck), so use .com first, as the pay page does, and fall back to .org.
 const RELAYS = ["wss://relay.walletconnect.com", "wss://relay.walletconnect.org"];
 let relayIndex = 0;
+
+/**
+ * Some phones and carriers cannot resolve the relay's name at all (ERR_NAME_NOT_RESOLVED), so no wallet link is ever made.
+ * We check once; if it is unreachable and we know our API's address, the relay WebSocket is sent through the API server
+ * (Caddy forwards /wcrelay to the relay). The page still asks for the official relay URL, so the signed token stays valid.
+ */
+let viaApi = false;
+let patched = false;
+function useApiRelay(apiBase: string) {
+  viaApi = true;
+  if (patched) return;
+  patched = true;
+  const Native = window.WebSocket;
+  window.WebSocket = class extends Native {
+    constructor(url: string | URL, protocols?: string | string[]) {
+      super(viaApi ? relayThroughApi(String(url), apiBase) : url, protocols);
+    }
+  } as typeof WebSocket;
+}
+async function relayReachable(): Promise<boolean> {
+  try {
+    await fetch("https://relay.walletconnect.org/", { mode: "no-cors", signal: AbortSignal.timeout(4000) });
+    return true;
+  } catch {
+    return false;
+  }
+}
 let wcPromise: Promise<SignClientLike> | null = null;
 const deleteListeners = new Set<(topic: string) => void>();
 
@@ -90,11 +117,15 @@ export function onSessionDeleted(cb: (topic: string) => void): () => void {
 async function getClient(projectId: string): Promise<SignClientLike> {
   if (!wcPromise) {
     wcPromise = (async () => {
+      const apiBase: string | undefined = (window as any).PAY_CONFIG?.apiBase || undefined;
+      if (apiBase && !(await relayReachable())) useApiRelay(apiBase);
+      else viaApi = false;
       const { default: SignClient } = await import("@walletconnect/sign-client");
       const origin = window.location.origin;
       const client = (await SignClient.init({
         projectId,
-        relayUrl: RELAYS[relayIndex % RELAYS.length],
+        // Through our API the token must name the .org relay, which is where Caddy forwards to.
+        relayUrl: viaApi ? RELAYS[1] : RELAYS[relayIndex % RELAYS.length],
         metadata: {
           name: "3rike Pay",
           description: "Sign your T-bill",

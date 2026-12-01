@@ -64,3 +64,26 @@ export const WC_PENDING_WINDOW_MS = 15 * 60_000;
 export function isPending(startedAt: number | null | undefined, now: number): boolean {
   return !!startedAt && Number.isFinite(startedAt) && now - startedAt >= 0 && now - startedAt <= WC_PENDING_WINDOW_MS;
 }
+
+// ----- Reaching the relay when the phone cannot resolve its name -----
+
+const RELAY_HOSTS = ["relay.walletconnect.org", "relay.walletconnect.com"];
+
+/**
+ * Where to open a WebSocket that was meant for the WalletConnect relay, when the relay is reached through our API
+ * server instead (`apiBase` is its https origin). Any other address is returned unchanged. The path and query (which
+ * carry the signed token) are kept exactly; only the host moves, behind a `/wcrelay` prefix.
+ */
+export function relayThroughApi(url: string, apiBase: string): string {
+  try {
+    const u = new URL(url);
+    if (!RELAY_HOSTS.includes(u.host)) return url;
+    const api = new URL(apiBase);
+    u.protocol = api.protocol === "https:" ? "wss:" : "ws:";
+    u.host = api.host;
+    u.pathname = `/wcrelay${u.pathname === "/" ? "" : u.pathname}`;
+    return u.toString();
+  } catch {
+    return url;
+  }
+}
