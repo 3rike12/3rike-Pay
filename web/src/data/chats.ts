@@ -213,26 +213,3 @@ export const transferPhrasings = [
   "send ₦5,000 to 1234567890 zenith",
 ];
 
-/* ------------------------------------------------------------------------ *
- * T-bills on Stellar testnet. Wording from src/bot/tbills.ts quoteMessage();
- * the figures are the quote for 5 XLM over 91 days.
- * ------------------------------------------------------------------------ */
-export const tbillScript: ChatScript = {
-  lines: [
-    { from: "user", text: "borrow against 5 XLM to buy tbills", at: "10:02", gapMs: 300 },
-    {
-      from: "bot",
-      text: "*A T-bill without selling your XLM*\n\nYou lock: 5 XLM (about ₦3,100.00)\nLoan, spent on the bill: ₦1,240.00 (40%)\nThe 91-day T-bill pays: ₦1,295.65\nLoan interest: ₦30.92\n\n*You keep about ₦24.73 in 91 days*, and your XLM comes back. Nothing is sold.\n\nReview and sign in your own wallet.",
-      at: "10:02",
-      typingMs: 1300,
-      gapMs: 420,
-    },
-    {
-      from: "bot",
-      text: "Your XLM stays in your wallet until you sign. The link works for 15 minutes. Demo only, no real money.",
-      at: "10:02",
-      typingMs: 800,
-      gapMs: 500,
-    },
-  ],
-};

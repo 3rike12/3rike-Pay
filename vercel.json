@@ -8,7 +8,6 @@
     { "source": "/pay", "destination": "/pay-home.html" },
     { "source": "/pay/favicon.png", "destination": "/mark.png" },
     { "source": "/pay/:ref", "destination": "/pay.html" },
-    { "source": "/invest/:ref", "destination": "/invest.html" },
     { "source": "/((?!assets/|.*\\.[a-zA-Z0-9]+$).*)", "destination": "/index.html" }
   ],
   "headers": [

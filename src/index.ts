@@ -1,15 +1,13 @@
 import { payApiRouter } from "@/api/pay";
-import { tbillsApiRouter } from "@/api/tbills";
 import { startCryptoSweeper } from "@/services/cryptoSweep";
 import { startCryptoQueue, stopCryptoQueue } from "@/services/cryptoQueue";
 import { nearIntents } from "@/services/nearIntents";
 import { setTreasurySigner } from "@/services/withdrawal";
 import { createPrivySigner } from "@/services/privySigner";
 import { startStockScheduler } from "@/services/stockScheduler";
-import { startTbillKeeper } from "@/services/tbillKeeper";
 import { registerConfiguredVenue } from "@/services/stockVenueSetup";
 import { verifyConfiguredModel } from "@/services/llm";
-import { announceScheduledStockRun, sendStockAlert, sendTbillNotice, startAgentMemoryMaintenance } from "@/bot";
+import { announceScheduledStockRun, sendStockAlert, startAgentMemoryMaintenance } from "@/bot";
 import express from "express";
 import cors from "cors";
 import helmet from "helmet";
@@ -77,7 +75,6 @@ app.get("/health", (_req: express.Request, res: express.Response) => {
 // API Routes
 // ============================================
 app.use("/api/pay", payApiRouter);
-app.use("/api/tbills", tbillsApiRouter);
 app.use("/webhook", webhooksRouter);
 app.use("/webhook/notify", notifyRouter);
 app.use("/webhook/flow/kyc", flowRouter);
@@ -145,12 +142,10 @@ async function main() {
 
   // Recurring stock buys, and resolving any stock order left unfinished. Does nothing until a venue is configured.
   const stopStockScheduler = startStockScheduler({ notify: announceScheduledStockRun, notifyUser: sendStockAlert });
-  const stopTbillKeeper = startTbillKeeper({ notify: sendTbillNotice });
   const stopAgentMaintenance = startAgentMemoryMaintenance(); // deletes idle agent conversations hourly (LangGraph engine only)
 
   const shutdown = () => {
     stopStockScheduler();
-    stopTbillKeeper();
     stopAgentMaintenance();
     stopCryptoQueue().finally(() => process.exit(0));
   };
