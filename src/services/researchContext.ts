@@ -1,9 +1,8 @@
 import { prisma } from "@/db/prisma";
 import type { StockToken } from "@/services/stocks";
 import type { StockVenue } from "@/services/stockVenue";
-import type { Fill, RecurringFacts } from "@/services/portfolioContext";
+import type { Fill } from "@/services/portfolioContext";
 import type { Plan } from "@/services/planBuilder";
-import { listSchedules } from "@/services/stockSchedules";
 import { createLogger } from "@/utils/logger";
 
 const logger = createLogger("research-context");
@@ -26,12 +25,6 @@ export async function loadFills(userId: string): Promise<Fill[]> {
   return rows
     .filter((r) => (r.side === "buy" || r.side === "sell") && r.tokenUnits > 0n && r.usdcUnits > 0n)
     .map((r) => ({ side: r.side as "buy" | "sell", tokenAddress: r.tokenAddress, tokenUnits: BigInt(r.tokenUnits), usdcUnits: BigInt(r.usdcUnits), at: r.updatedAt }));
-}
-
-/** The person's active recurring buys, so a plan does not duplicate one. */
-export async function loadRecurring(userId: string): Promise<RecurringFacts[]> {
-  const rows = await listSchedules(userId);
-  return rows.filter((r) => r.state === "active").map((r) => ({ ticker: r.ticker, amount: r.cashAmount, currency: r.currency, frequency: r.frequency }));
 }
 
 /** What one token costs in USD, from the venue's own quote for selling one. Null when it cannot be had. */

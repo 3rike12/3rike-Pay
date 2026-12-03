@@ -27,16 +27,6 @@ describe("loadFills", () => {
   });
 });
 
-describe("loadRecurring", () => {
-  it("lists active schedules only, in the shape the assistant uses", async () => {
-    db.schedules = [
-      { state: "active", ticker: "TSLA", cashAmount: 2000, currency: "KES", frequency: "weekly", tokenAddress: A },
-      { state: "paused", ticker: "NVDA", cashAmount: 10, currency: "KES", frequency: "daily" },
-    ];
-    expect(await loadRecurring("u1")).toEqual([{ ticker: "TSLA", amount: 2000, currency: "KES", frequency: "weekly" }]);
-  });
-});
-
 describe("venuePriceUsd", () => {
   it("prices ONE token from the venue's own sell quote", async () => {
     let asked: bigint | null = null;

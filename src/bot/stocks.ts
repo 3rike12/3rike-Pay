@@ -4,10 +4,6 @@ import { findStock, type StockToken } from "@/services/stocks";
 import { checkStockEligibility, eligibilityMessage } from "@/services/stockEligibility";
 import type { BuyPreview, SellPreview, StockOrderRow } from "@/services/stockOrders";
 import { OrderRefused } from "@/services/orderErrors";
-import type { ScheduleRule, RunEvent } from "@/services/stockSchedules";
-import type { RebalancePlan } from "@/services/rebalancePlan";
-import { validTargets } from "@/services/rebalance";
-import { MAX_SWEEP_PERCENT } from "@/services/stockSweep";
 
 // ============================================
 // Stocks in WhatsApp
@@ -33,29 +29,21 @@ export const STOCKS_HELP = [
   "*Stocks*",
   "Buy tokenized stocks from your balance, in your own words:",
   "",
-  "• *buy 5000 of Nvidia*: a one-off buy",
-  "• *buy 2000 of Apple every Friday*: a recurring buy",
-  "• *my stocks*: what you hold",
-  "• *price of Tesla*: check a price",
+  "• *buy 5000 of Nvidia*: buy with ₦5,000",
+  "• *price of Tesla*: price, chart and the month's move",
+  "• *my stocks*: what you hold, and what it's worth",
+  "• *sell half my Tesla*",
   "• *why is Nvidia up?*: ask the research assistant",
-  "• *I have 5000 a week, what should I buy?*: get a plan",
-  "• *keep me 40% Nvidia, 60% Apple*, then *rebalance*",
-  "• *invest 10% of my sales in Nvidia*",
+  "• *I have 5000, what should I buy?*: get a plan",
   "",
   "You always see the details and confirm before anything is bought.",
 ].join("\n");
 
 export const CONFIRM_TTL_MS = 5 * 60_000;
-/** How many failed runs in a row pause a recurring buy (kept in step with stockSchedules). */
-const MAX_SKIPS = 3;
 
 export interface PendingStockOrder {
   id: string;
-  kind: "buy" | "sell" | "recurring" | "rebalance";
-  /** rebalance: the trades to place, sells first. `token` is the first of them. */
-  trades?: Array<{ side: "buy" | "sell"; token: StockToken; cashAmount?: number; units?: string }>;
-  /** recurring: when it repeats. */
-  rule?: ScheduleRule;
+  kind: "buy" | "sell";
   token: StockToken;
   currency: string;
   /** buy: what the person pays, in their currency. */
@@ -95,6 +83,10 @@ export interface StockBotDeps {
   market: {
     quote(ticker: string): Promise<{ price: number; changePercent: number; asOf: string } | null>;
   };
+  /** A price chart as a picture with its numbers underneath. False when there is none, so the caller can say it in words. */
+  chart: {
+    send(phone: string, ticker: string, label: string): Promise<boolean>;
+  };
   research: {
     /**
      * Put a question to the research assistant. It is given the stocks (never anything about the person), and
@@ -109,28 +101,6 @@ export interface StockBotDeps {
       currency: string;
     }): Promise<{ kind: "text"; text: string } | { kind: "off" } | { kind: "limit" }>;
   };
-  rebalance: {
-    getTargets(userId: string): Promise<Array<{ tokenAddress: string; percent: number }>>;
-    setTargets(userId: string, rows: Array<{ tokenAddress: string; percent: number }>): Promise<unknown>;
-    clearTargets(userId: string): Promise<unknown>;
-    plan(userId: string, currency: string): Promise<RebalancePlan>;
-  };
-  sweep: {
-    set(userId: string, percent: number, tokenAddress: string | null): Promise<unknown>;
-    clear(userId: string): Promise<boolean>;
-  };
-  alerts: {
-    optOut(userId: string): Promise<unknown>;
-    optIn(userId: string): Promise<unknown>;
-  };
-  schedules: {
-    /** Throws OrderRefused if the amount is not allowed. */
-    checkCash(cashAmount: number, currency: string): void;
-    create(p: { reference: string; userId: string; token: StockToken; cashAmount: number; currency: string; rule: ScheduleRule }): Promise<unknown>;
-    cancel(userId: string, tokenAddress?: string): Promise<number>;
-    label(rule: ScheduleRule, createdOn: Date): string;
-    firstRun(from: Date, rule: ScheduleRule): Date;
-  };
   newId(): string;
   now(): number;
 }
@@ -141,7 +111,6 @@ const GENERIC_PLACE_ERROR =
 const GENERIC_PRICE_ERROR = "I couldn't price that right now. Please try again.";
 
 const userSafe = (error: unknown, fallback: string) => (error instanceof OrderRefused ? error.message : fallback);
-const dateText = (d: Date) => d.toLocaleDateString("en-GB", { weekday: "short", day: "numeric", month: "short", timeZone: "UTC" });
 
 const YES = /^(y|yes|yep|yeah|confirm|ok|okay|sure|do it|go ahead|proceed)[.!]*$/i;
 const NO = /^(n|no|nope|cancel|stop|abort|never ?mind|dont|don't)[.!]*$/i;
@@ -194,25 +163,49 @@ export function createStockBot(deps: StockBotDeps) {
   async function holdings(phone: string, user: any, stocks: StockToken[]) {
     const held = await deps.positions.list(user.id);
     if (held.length === 0) return say(phone, "You don't hold any stocks yet. Try: *buy 5000 of Tesla*.");
-    const lines = held.map((h) => {
+    const currency = deps.currencyFor(user);
+    let total = 0;
+    let priced = true;
+    const lines: string[] = [];
+    for (const h of held) {
       const s = stocks.find((x) => x.address === h.tokenAddress);
-      return s ? `• ${sharesText(h.units, s)} shares of ${label(s)}` : `• ${h.units} units of ${h.tokenAddress.slice(0, 8)}…`;
-    });
-    return say(phone, `*Your stocks*\n\n${lines.join("\n")}`);
+      if (!s) {
+        lines.push(`• ${h.units} units of ${h.tokenAddress.slice(0, 8)}…`);
+        priced = false;
+        continue;
+      }
+      const price = await deps.orders.indicativePrice(s).catch(() => null);
+      const shares = (Number(h.units) / 10 ** s.decimals) * s.multiplier;
+      if (price) {
+        const worth = deps.convert(shares * price.usdPerShare, "USD", currency);
+        total += worth;
+        lines.push(`• *${s.ticker}*: ${sharesText(h.units, s)} shares, about ${deps.money(Math.round(worth), currency)}`);
+      } else {
+        priced = false;
+        lines.push(`• *${s.ticker}*: ${sharesText(h.units, s)} shares`);
+      }
+    }
+    const foot = priced ? `\n\n*Total: about ${deps.money(Math.round(total), currency)}*` : "";
+    return say(phone, `*Your stocks*\n\n${lines.join("\n")}${foot}\n\nSell any time: *sell half my ${stocks.find((x) => x.address === held[0].tokenAddress)?.ticker ?? "stock"}*.`);
   }
 
   async function quote(phone: string, token: StockToken) {
-    // The market price first (what the share trades at), then what buying it here would cost, if a venue is set up.
-    const [market, venue] = await Promise.all([deps.market.quote(token.ticker).catch(() => null), deps.orders.indicativePrice(token).catch(() => null)]);
-    const multiplier = token.multiplier !== 1 ? `\n1 token = ${token.multiplier.toFixed(4)} shares (this changes with dividends).` : "";
+    const venue = await deps.orders.indicativePrice(token).catch(() => null);
+    // The picture and its numbers first. If there is none, the market price in words.
+    const sent = await deps.chart.send(phone, token.ticker, label(token)).catch(() => false);
     const lines: string[] = [];
-    if (market) {
-      const move = market.changePercent === 0 ? "unchanged" : `${market.changePercent > 0 ? "up" : "down"} ${Math.abs(market.changePercent)}%`;
-      lines.push(`Price: $${market.price.toFixed(2)} per share, ${move} since the previous close (as of ${market.asOf}).`);
+    if (!sent) {
+      const market = await deps.market.quote(token.ticker).catch(() => null);
+      if (market) {
+        const move = market.changePercent === 0 ? "unchanged" : `${market.changePercent > 0 ? "up" : "down"} ${Math.abs(market.changePercent)}%`;
+        lines.push(`*${label(token)}*`, `$${market.price.toFixed(2)} per share, ${move} since the previous close (as of ${market.asOf}).`);
+      } else if (!venue) lines.push(`*${label(token)}*`, "Price: not available right now.");
+      else lines.push(`*${label(token)}*`);
     }
-    if (venue) lines.push(market ? `You'd pay about $${venue.usdPerShare.toFixed(2)} per share to buy here right now.` : `Price: about $${venue.usdPerShare.toFixed(2)} per share (what you'd actually pay right now).`);
-    if (lines.length === 0) lines.push("Price: not available right now.");
-    return say(phone, `*${label(token)}*\n\n${lines.join("\n")}${multiplier}\n\nTo buy: *buy 5000 of ${token.ticker}*\nTo see why it moved: *why is ${token.ticker} up?*`);
+    if (venue) lines.push(`You'd pay about $${venue.usdPerShare.toFixed(2)} per share to buy here right now.`);
+    if (token.multiplier !== 1) lines.push(`1 token = ${token.multiplier.toFixed(4)} shares (this changes with dividends).`);
+    lines.push("", `To buy: *buy 5000 of ${token.ticker}*`, `To see why it moved: *why is ${token.ticker} up?*`);
+    return say(phone, lines.join("\n"));
   }
 
   // ----- buying and selling -----
@@ -228,13 +221,21 @@ export function createStockBot(deps: StockBotDeps) {
     }
     const balance = await deps.balanceOf(user.id, currency);
     if (balance < cashAmount) {
-      return say(phone, `You have ${deps.money(balance, currency)} and this needs ${deps.money(cashAmount, currency)}. Add money with */topup*, then try again.`);
+      const short = cashAmount - balance;
+      return say(phone, `You have ${deps.money(balance, currency)} and this needs ${deps.money(cashAmount, currency)}, so you're ${deps.money(Math.ceil(short), currency)} short.\n\nAdd money with */topup*, then send the same request again.`);
     }
-    const worst = sharesText(preview.minTokenUnits, token);
+    const perShare = Number(preview.estimatedTokenUnits) > 0 ? preview.usd / ((Number(preview.estimatedTokenUnits) / 10 ** token.decimals) * token.multiplier) : null;
     return propose(
       phone, user,
       { id: deps.newId(), kind: "buy", token, currency, cashAmount, expiresAt: deps.now() + CONFIRM_TTL_MS },
-      `*Buy ${label(token)}*\n\nYou pay: ${deps.money(cashAmount, currency)} (about $${preview.usd.toFixed(2)})\nYou get: about ${sharesText(preview.estimatedTokenUnits, token)} shares\nAt worst: ${worst} shares (if the price moves)`
+      [
+        `*Buy ${label(token)}*`,
+        "",
+        `You pay: *${deps.money(cashAmount, currency)}* (about $${preview.usd.toFixed(2)})`,
+        `You get: about *${sharesText(preview.estimatedTokenUnits, token)} shares*${perShare ? ` at $${perShare.toFixed(2)} each` : ""}`,
+        `At worst: ${sharesText(preview.minTokenUnits, token)} shares if the price moves`,
+        `Balance after: ${deps.money(Math.max(0, balance - cashAmount), currency)}`,
+      ].join("\n")
     );
   }
 
@@ -288,144 +289,7 @@ export function createStockBot(deps: StockBotDeps) {
     }
   }
 
-  // ----- target mix and rebalancing -----
-
-  const pct = (n: number) => (Number.isInteger(n) ? n : n.toFixed(1)) + "%";
-
-  async function setTarget(phone: string, user: any, stocks: StockToken[], entries: Array<{ percent: number; query: string }>) {
-    if (entries.length > 6) return say(phone, "That's a lot of stocks to keep in balance. Please use six or fewer.");
-    const rows: Array<{ tokenAddress: string; percent: number; token: StockToken }> = [];
-    for (const e of entries) {
-      const token = await resolve(phone, stocks, e.query, user.id);
-      if (!token) return;
-      if (rows.some((r) => r.tokenAddress === token.address)) return say(phone, "You named " + token.ticker + " twice. Please list each stock once.");
-      rows.push({ tokenAddress: token.address, percent: e.percent, token });
-    }
-    if (!validTargets(rows.map((r) => ({ address: r.tokenAddress, percent: r.percent })))) {
-      const total = rows.reduce((n, r) => n + r.percent, 0);
-      return say(phone, "Those add up to " + pct(total) + ", not 100%. For example: *keep me 40% Nvidia, 35% Microsoft, 25% Apple*.");
-    }
-    await deps.rebalance.setTargets(user.id, rows.map((r) => ({ tokenAddress: r.tokenAddress, percent: r.percent })));
-    const list = rows.map((r) => "• " + pct(r.percent) + " " + label(r.token)).join("\n");
-    return say(phone, "*Target mix saved*\n\n" + list + "\n\nI'll let you know when your stocks drift away from it. Send *rebalance* to check now.");
-  }
-
-  const mixLines = (rows: Array<{ token: StockToken; targetPercent: number; actualPercent: number }>) =>
-    rows.map((r) => "• " + r.token.ticker + ": " + pct(r.actualPercent) + " now, target " + pct(r.targetPercent)).join("\n");
-
-  async function showTarget(phone: string, user: any) {
-    const plan = await deps.rebalance.plan(user.id, deps.currencyFor(user)).catch(() => null);
-    if (!plan || plan.status === "no_target") return say(phone, "You haven't set a target mix. For example: *keep me 40% Nvidia, 35% Microsoft, 25% Apple*.");
-    if (plan.status === "unpriced") return say(phone, "I can't price " + plan.missing.join(", ") + " right now, so I can't show your mix. Please try again shortly.");
-    return say(phone, "*Your target mix*\n\n" + mixLines(plan.rows) + "\n\nSend *rebalance* to see what it would take to get back on target.");
-  }
-
-  async function rebalance(phone: string, user: any) {
-    const currency = deps.currencyFor(user);
-    let plan: RebalancePlan;
-    try {
-      plan = await deps.rebalance.plan(user.id, currency);
-    } catch {
-      return say(phone, GENERIC_PRICE_ERROR);
-    }
-    switch (plan.status) {
-      case "no_target":
-        return say(phone, "You haven't set a target mix yet. For example: *keep me 40% Nvidia, 35% Microsoft, 25% Apple*.");
-      case "unpriced":
-        return say(phone, "I can't price " + plan.missing.join(", ") + " right now, so I can't check your mix. Please try again shortly.");
-      case "nothing_held":
-        return say(phone, "You don't hold any of the stocks in your target yet. Buy some, for example *buy 5000 of Nvidia*, and I'll keep them in balance.");
-      case "balanced":
-        return say(phone, "*You're on target*\n\n" + mixLines(plan.rows) + "\n\nNothing to do. I'll tell you if that changes.");
-    }
-    const lines = plan.trades.map((t) => (t.side === "sell" ? "• Sell about $" + t.usd.toFixed(2) + " of " + t.token.ticker : "• Buy " + deps.money(t.cashAmount!, currency) + " of " + t.token.ticker));
-    const pending: PendingStockOrder = {
-      id: deps.newId(),
-      kind: "rebalance",
-      token: plan.trades[0].token,
-      currency,
-      trades: plan.trades.map((t) => ({ side: t.side, token: t.token, ...(t.cashAmount !== undefined ? { cashAmount: t.cashAmount } : {}), ...(t.units !== undefined ? { units: t.units.toString() } : {}) })),
-      expiresAt: deps.now() + CONFIRM_TTL_MS,
-    };
-    const body = "*Rebalance*\n\nYour mix:\n" + mixLines(plan.rows) + "\n\nTo get back on target I'd:\n" + lines.join("\n") + "\n\nSells go first, then the buys use the proceeds. Prices move, so the final amounts can differ slightly.";
-    return propose(phone, user, pending, body);
-  }
-
-  /** Place the trades of a confirmed rebalance: sells first, then buys. Each has its own fixed reference. */
-  async function runRebalance(phone: string, user: any, pending: PendingStockOrder) {
-    const ordered = [...(pending.trades ?? [])].sort((a, b) => (a.side === b.side ? 0 : a.side === "sell" ? -1 : 1));
-    const out: string[] = [];
-    for (let i = 0; i < ordered.length; i++) {
-      const t = ordered[i];
-      const reference = "stk:" + pending.id + ":" + i;
-      try {
-        const order =
-          t.side === "buy"
-            ? await deps.orders.placeBuy({ reference, userId: user.id, token: t.token, cashAmount: t.cashAmount!, currency: pending.currency })
-            : await deps.orders.placeSell({ reference, userId: user.id, token: t.token, units: BigInt(t.units!), currency: pending.currency });
-        const verb = t.side === "buy" ? "Bought" : "Sold";
-        if (order.state === "filled") out.push("✓ " + verb + " " + t.token.ticker);
-        else if (order.state === "refunded" || order.state === "failed") out.push("✗ " + t.token.ticker + ": didn't go through, nothing was charged");
-        else out.push("… " + t.token.ticker + ": in progress, I'll confirm when it settles");
-      } catch (error) {
-        out.push("✗ " + t.token.ticker + ": " + userSafe(error, "something went wrong"));
-      }
-    }
-    return say(phone, "*Rebalance*\n\n" + out.join("\n") + "\n\nSend *my stocks* to see where you are.");
-  }
-
-  // ----- investing a share of sales -----
-
-  async function setSweep(phone: string, user: any, stocks: StockToken[], percent: number, query?: string) {
-    if (!(percent > 0) || percent > MAX_SWEEP_PERCENT) return say(phone, "Pick a share between 1% and " + MAX_SWEEP_PERCENT + "% of each sale.");
-    let tokenAddress: string | null = null;
-    let where: string;
-    if (query) {
-      const token = await resolve(phone, stocks, query, user.id);
-      if (!token) return;
-      tokenAddress = token.address;
-      where = label(token);
-    } else {
-      const targets = await deps.rebalance.getTargets(user.id);
-      if (targets.length === 0) return say(phone, "Which stock? For example: *invest 10% of my sales in Nvidia*. Or set a target mix first and I'll spread it across that.");
-      where = "your target mix";
-    }
-    await deps.sweep.set(user.id, percent, tokenAddress);
-    return say(phone, "Done. From now on I'll put " + pct(percent) + " of every paid invoice into " + where + ".\n\nI'll tell you each time. Stop any time with *stop investing my sales*.");
-  }
-
-  // ----- recurring buys -----
-
-  async function recurring(phone: string, user: any, token: StockToken, amount: number, named: NamedCurrency | undefined, rule: ScheduleRule) {
-    const currency = deps.currencyFor(user);
-    const cashAmount = inUserCurrency(amount, named, currency);
-    try {
-      deps.schedules.checkCash(cashAmount, currency);
-    } catch (error) {
-      return say(phone, userSafe(error, GENERIC_PRICE_ERROR));
-    }
-    const now = new Date(deps.now());
-    const when = deps.schedules.label(rule, now);
-    const first = deps.schedules.firstRun(now, rule);
-    const balance = await deps.balanceOf(user.id, currency);
-    const low = balance < cashAmount ? `\n\nYou have ${deps.money(balance, currency)} now. Make sure you have enough on the day.` : "";
-    return propose(
-      phone, user,
-      { id: deps.newId(), kind: "recurring", token, currency, cashAmount, rule, expiresAt: deps.now() + CONFIRM_TTL_MS },
-      `*Recurring buy*\n\nI'll buy ${deps.money(cashAmount, currency)} of ${label(token)} ${when}.\nFirst buy: ${dateText(first)}, around 08:00 UTC.\n\nEach buy uses your balance at that moment. If it's too low I'll skip it and tell you; after 3 skips in a row I pause it. Stop any time with *stop my ${token.ticker} buys*.${low}`
-    );
-  }
-
-  async function cancel(phone: string, user: any, stocks: StockToken[], query?: string) {
-    let token: StockToken | null = null;
-    if (query) {
-      token = await resolve(phone, stocks, query, user.id);
-      if (!token) return;
-    }
-    const stopped = await deps.schedules.cancel(user.id, token?.address);
-    if (stopped === 0) return say(phone, token ? `You don't have a recurring buy for ${token.ticker}.` : "You don't have any recurring buys.");
-    return say(phone, token ? `Stopped your recurring ${token.ticker} buy.` : `Stopped ${stopped === 1 ? "your recurring buy" : `all ${stopped} of your recurring buys`}.`);
-  }
+  const NO_RECURRING = "Repeat buys aren't available yet. To buy once, send *buy 5000 of Tesla*.";
 
   // ----- the entry points -----
 
@@ -518,6 +382,8 @@ export function createStockBot(deps: StockBotDeps) {
           await say(phone, "Which stock do you mean? For example: *why is Tesla down?* or *should I buy Nvidia?*");
           return true;
         }
+        // Show the chart for the first stock they asked about, then the answer.
+        await deps.chart.send(phone, tokens[0].ticker, label(tokens[0])).catch(() => false);
         await ask(phone, user, req.question, tokens);
         return true;
       }
@@ -547,40 +413,8 @@ export function createStockBot(deps: StockBotDeps) {
         await say(phone, t ? `How much ${t.ticker} would you like to sell? For example: *sell half my ${t.ticker}* or *sell all my ${t.ticker}*.` : "Which stock, and how much? For example: *sell half my Tesla*. Send *my stocks* to see what you hold.");
         return true;
       }
-      case "set_target":
-        await setTarget(phone, user, stocks, req.entries);
-        return true;
-      case "show_target":
-        await showTarget(phone, user);
-        return true;
-      case "clear_target":
-        await deps.rebalance.clearTargets(user.id);
-        await say(phone, "Target mix cleared. I won't check your stocks against it any more.");
-        return true;
-      case "rebalance":
-        await rebalance(phone, user);
-        return true;
-      case "set_sweep":
-        await setSweep(phone, user, stocks, req.percent, req.query);
-        return true;
-      case "stop_sweep":
-        await say(phone, (await deps.sweep.clear(user.id)) ? "Done. I've stopped investing your sales." : "You weren't investing your sales.");
-        return true;
-      case "alerts_off":
-        await deps.alerts.optOut(user.id);
-        await say(phone, "Okay, I won't send you stock alerts. Say *turn on stock alerts* any time to get them again.");
-        return true;
-      case "alerts_on":
-        await deps.alerts.optIn(user.id);
-        await say(phone, "Stock alerts are on. I'll tell you when a stock you hold has a change to its share count, or a big price move. Say *stop stock alerts* to turn them off.");
-        return true;
-      case "recurring_buy": {
-        const token = await resolve(phone, stocks, req.query, user.id);
-        if (token) await recurring(phone, user, token, req.amount, req.currency, req.schedule);
-        return true;
-      }
-      case "cancel_recurring":
-        await cancel(phone, user, stocks, req.query);
+      case "recurring_buy":
+        await say(phone, NO_RECURRING);
         return true;
     }
   }
@@ -618,40 +452,30 @@ export function createStockBot(deps: StockBotDeps) {
     const reference = `stk:${pending.id}`;
     await deps.resetSession(user.id);
 
-    if (pending.kind === "rebalance") return runRebalance(phone, user, pending);
-
-    if (pending.kind === "recurring") {
-      try {
-        const now = new Date(deps.now());
-        await deps.schedules.create({ reference: `stk-sch:${pending.id}`, userId: user.id, token: pending.token, cashAmount: pending.cashAmount!, currency: pending.currency, rule: pending.rule! });
-        const first = deps.schedules.firstRun(now, pending.rule!);
-        return say(phone, `Done. I'll buy ${deps.money(pending.cashAmount!, pending.currency)} of ${label(pending.token)} ${deps.schedules.label(pending.rule!, now)}. First buy: ${dateText(first)}.\n\nStop any time with *stop my ${pending.token.ticker} buys*.`);
-      } catch (error) {
-        return say(phone, userSafe(error, "I couldn't set that up. Please try again."));
-      }
-    }
-
     try {
       const order =
         pending.kind === "buy"
           ? await deps.orders.placeBuy({ reference, userId: user.id, token: pending.token, cashAmount: pending.cashAmount!, currency: pending.currency })
           : await deps.orders.placeSell({ reference, userId: user.id, token: pending.token, units: BigInt(pending.units!), currency: pending.currency });
-      return say(phone, outcomeMessage(order, pending));
+      return say(phone, await outcomeMessage(order, pending, user.id));
     } catch (error) {
       return say(phone, userSafe(error, GENERIC_PLACE_ERROR));
     }
   }
 
-  function outcomeMessage(order: StockOrderRow, pending: PendingStockOrder): string {
+  async function outcomeMessage(order: StockOrderRow, pending: PendingStockOrder, userId: string): Promise<string> {
     const t = pending.token;
     switch (order.state) {
-      case "filled":
+      case "filled": {
+        const balance = await deps.balanceOf(userId, order.currency).catch(() => null);
+        const left = balance === null ? "" : `\nBalance: ${deps.money(balance, order.currency)}`;
         return order.side === "buy"
-          ? `Done. You bought about ${sharesText(order.tokenUnits, t)} shares of ${label(t)} for ${deps.money(order.cashAmount, order.currency)}.`
-          : `Done. You sold about ${sharesText(order.tokenUnits, t)} shares of ${label(t)} and received ${deps.money(order.cashAmount, order.currency)}.`;
+          ? `*Bought* ✓\n\n${sharesText(order.tokenUnits, t)} shares of ${label(t)}\nPaid: ${deps.money(order.cashAmount, order.currency)}${left}\n\nSee everything you hold: *my stocks*`
+          : `*Sold* ✓\n\n${sharesText(order.tokenUnits, t)} shares of ${label(t)}\nReceived: ${deps.money(order.cashAmount, order.currency)}${left}`;
+      }
       case "refunded":
         return order.side === "buy"
-          ? `The trade couldn't be completed at an acceptable price, so ${deps.money(order.cashAmount, order.currency)} was returned to your balance.`
+          ? `The trade couldn't be completed at an acceptable price, so ${deps.money(order.cashAmount, order.currency)} was returned to your balance. Nothing was lost.`
           : `The trade couldn't be completed at an acceptable price, so your shares were returned.`;
       case "failed":
         return `That order didn't go through, and nothing was charged. ${order.failure ?? ""}`.trim();
@@ -678,23 +502,6 @@ export function createStockBot(deps: StockBotDeps) {
       : `Your ${name} sale couldn't be completed at an acceptable price, so your shares were returned.`;
   }
 
-  /** What to tell someone about a recurring buy that just ran (or did not). `token` gives the multiplier; without it shares assume 1. */
-  function scheduleEventMessage(event: RunEvent, token?: StockToken): string {
-    const s = event.schedule;
-    const name = `${s.name} (${s.ticker})`;
-    const amount = deps.money(s.cashAmount, s.currency);
-    if (event.kind === "bought") {
-      const shares = sharesText(event.order.tokenUnits, { decimals: s.tokenDecimals, multiplier: token?.multiplier ?? 1 });
-      return `Your recurring buy went through: bought about ${shares} shares of ${name} for ${amount}.`;
-    }
-    if (event.kind === "processing") return `Your recurring buy of ${amount} of ${name} is being processed. I'll message you when it's done.`;
-    const topUp = /balance was too low/.test(event.reason) ? " Add money with */topup*." : "";
-    if (event.paused) {
-      return `I've paused your recurring buy of ${name} because ${MAX_SKIPS} in a row didn't go through (the latest: ${event.reason}).${topUp}\n\nWhen you're ready, send something like *buy ${Math.round(s.cashAmount)} of ${s.ticker} every Friday* to start it again.`;
-    }
-    return `Your recurring buy of ${amount} of ${name} didn't go through: ${event.reason}.${topUp} I'll try again on ${dateText(event.nextRunAt)}.`;
-  }
-
   /** `/stocks`, `/stock TSLA` and `/portfolio`. */
   async function handleCommand(phone: string, user: any, command: string, args: string): Promise<boolean> {
     const a = args.trim();
@@ -706,5 +513,5 @@ export function createStockBot(deps: StockBotDeps) {
     return tryHandle(phone, user, text);
   }
 
-  return { tryHandle, handleConfirm, handleCommand, settledMessage, scheduleEventMessage };
+  return { tryHandle, handleConfirm, handleCommand, settledMessage };
 }

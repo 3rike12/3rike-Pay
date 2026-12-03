@@ -69,9 +69,6 @@ export function parseStockRequestSmart(input: string, extraWords: string[] = kno
   if (exact) return exact;
   if (!mentionsStocks(text, extraWords)) return null;
 
-  // A misspelled "rebalance" is still "rebalance"; the words around it ("my stocks") would otherwise win.
-  if (normalise(text).split(" ").some((w) => w.length >= 6 && closeWords(w, ["rebalance", "rebalancing"]).length > 0)) return { intent: "rebalance" };
-
   const p = classifier().classify(text);
   if (!p || p.label === "other" || p.confidence < MIN_CONFIDENCE || p.margin < MIN_MARGIN) return null;
 
@@ -85,10 +82,6 @@ export function parseStockRequestSmart(input: string, extraWords: string[] = kno
       return { intent: "list" };
     case "holdings":
       return { intent: "holdings" };
-    case "show_target":
-      return { intent: "show_target" };
-    case "rebalance":
-      return { intent: "rebalance" };
     case "stocks_help":
       return { intent: "stocks_help" };
     case "quote":

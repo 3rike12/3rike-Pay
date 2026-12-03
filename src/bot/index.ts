@@ -35,18 +35,16 @@ import { requestWithdrawal, scheduleWithdrawalVerification } from "@/services/wi
 import { checkLimits } from "@/rails/limits";
 import { randomUUID } from "crypto";
 import { createStockBot } from "@/bot/stocks";
+import { fetchStockInfo, renderChartPng, chartCaption } from "@/services/stockChart";
 import { getStocks, type StockToken } from "@/services/stocks";
 import { positions } from "@/services/positions";
 import * as stockOrders from "@/services/stockOrders";
-import * as stockSchedules from "@/services/stockSchedules";
-import { prismaAlertStore } from "@/services/stockAlertStore";
-import { Undeliverable } from "@/services/stockAlerts";
 import { createConfiguredLlm } from "@/services/llm";
 import { renderResearch } from "@/services/stockResearch";
 import { statsFor } from "@/services/priceHistory";
 import { buildPortfolioFacts } from "@/services/portfolioContext";
 import { buildPlans } from "@/services/planBuilder";
-import { annotateImpact, loadFills, loadRecurring, venuePriceUsd } from "@/services/researchContext";
+import { annotateImpact, loadFills, venuePriceUsd } from "@/services/researchContext";
 import { getStockVenue } from "@/services/stockVenue";
 import { askAgent } from "@/services/agent/stockAgent";
 import { askAgentLangGraph } from "@/services/agent/lgAgent";
@@ -56,10 +54,7 @@ import { resolveAgentEngine } from "@/services/agent/engine";
 import type { ToolDeps } from "@/services/agent/stockTools";
 import { createFinnhubSource } from "@/services/researchSources";
 import { incomingMessageFields } from "@/utils/requestLog";
-import { planRebalance, type PlanDeps } from "@/services/rebalancePlan";
-import { clearSweep, clearTargets, getTargets, setSweep, setTargets } from "@/services/stockTargets";
 import { createDailyLimiter } from "@/services/dailyLimit";
-import type { RunEvent } from "@/services/stockSchedules";
 import { paymentQrPng } from "@/utils/qr";
 import { createLogger } from "@/utils/logger";
 import { config } from "@/config";
@@ -128,22 +123,13 @@ const recentStocks = (() => {
   };
 })();
 
-// What the rebalance planner needs: the person's target and holdings, venue prices, and FX.
-const planDeps: PlanDeps = {
-  targets: getTargets,
-  holdings: (userId) => positions.list(userId),
-  stocks: () => getStocks(),
-  tokenPriceUsd: (token) => venuePriceUsd(getStockVenue())(token),
-  fromUsd: (usd, currency) => fromUsd(usd, currency),
-};
-
 // The agent's tools, built for one person: who they are is fixed here and the model never supplies it.
 function toolDepsFor(userId: string, currency: string): ToolDeps {
   const portfolio = async () => {
     const allStocks = await getStocks();
-    const [fills, recurring, held] = await Promise.all([loadFills(userId).catch(() => []), loadRecurring(userId).catch(() => []), positions.list(userId)]);
+    const [fills, held] = await Promise.all([loadFills(userId).catch(() => []), positions.list(userId)]);
     const holdings = held.map((h) => ({ token: allStocks.find((t) => t.address === h.tokenAddress), units: h.units })).filter((h): h is { token: StockToken; units: bigint } => !!h.token);
-    return buildPortfolioFacts({ holdings, fills, recurring, tokenPriceUsd: venuePriceUsd(getStockVenue()) });
+    return buildPortfolioFacts({ holdings, fills, recurring: [], tokenPriceUsd: venuePriceUsd(getStockVenue()) });
   };
   return {
     currency,
@@ -151,7 +137,6 @@ function toolDepsFor(userId: string, currency: string): ToolDeps {
     source: newsSource,
     priceStats: (address) => statsFor(address).catch(() => null),
     portfolio,
-    rebalance: () => planRebalance(userId, currency, planDeps),
     plans: async ({ budget, candidates }) => {
       const held = await portfolio().catch(() => null);
       const stats = await Promise.all(candidates.map((t) => statsFor(t.address).catch(() => null)));
@@ -191,6 +176,24 @@ const stockBot = createStockBot({
       return q ? { price: q.price, changePercent: q.changePercent, asOf: q.asOf } : null;
     },
   },
+  chart: {
+    // A one-month price picture with the headline numbers. Falls back to the caption alone, or to nothing.
+    async send(phone, ticker, name) {
+      const info = await fetchStockInfo(ticker);
+      if (!info) return false;
+      const caption = chartCaption(info, name);
+      const png = await renderChartPng(info);
+      if (png) {
+        try {
+          const mediaId = await whatsapp.uploadMedia(png, "image/png", `${ticker}.png`);
+          if (await whatsapp.sendImageMessage(phone, mediaId, caption)) return true;
+        } catch {
+          // fall through to words
+        }
+      }
+      return !!(await whatsapp.sendTextMessage(phone, caption));
+    },
+  },
   research: {
     async ask({ userId, question, stocks, budget, currency }) {
       if (!researchModel) return { kind: "off" };
@@ -207,43 +210,9 @@ const stockBot = createStockBot({
       return { kind: "off" };
     },
   },
-  rebalance: {
-    getTargets,
-    setTargets,
-    clearTargets,
-    plan: (userId, currency) => planRebalance(userId, currency, planDeps),
-  },
-  sweep: { set: setSweep, clear: clearSweep },
-  alerts: { optOut: (userId) => prismaAlertStore.optOut(userId), optIn: (userId) => prismaAlertStore.optIn(userId) },
-  schedules: {
-    checkCash: (cashAmount, currency) => void stockOrders.checkOrderCash(cashAmount, currency),
-    create: (p) =>
-      stockSchedules.createSchedule({ reference: p.reference, userId: p.userId, token: p.token, cashAmount: p.cashAmount, currency: p.currency, rule: p.rule }),
-    cancel: (userId, tokenAddress) => stockSchedules.cancelSchedules(userId, tokenAddress),
-    label: (rule, createdOn) => stockSchedules.scheduleLabel(rule, createdOn),
-    firstRun: (from, rule) => stockSchedules.nextRunAfter(from, rule),
-  },
   newId: () => randomUUID(),
   now: () => Date.now(),
 });
-
-/** Send a stock alert to a person by user id. Called by the background alert job. */
-export async function sendStockAlert(userId: string, text: string): Promise<void> {
-  const user = await prisma.user.findUnique({ where: { id: userId } });
-  if (!user?.phone) throw new Undeliverable("No phone number for that user");
-  await whatsapp.sendTextMessage(user.phone, text);
-}
-
-/** Tell someone how a recurring buy went. Called by the background scheduler. */
-export async function announceScheduledStockRun(event: RunEvent): Promise<void> {
-  const [user, stocks] = await Promise.all([
-    prisma.user.findUnique({ where: { id: event.schedule.userId } }),
-    getStocks().catch(() => []),
-  ]);
-  if (!user?.phone) return;
-  const token = stocks.find((s) => s.address === event.schedule.tokenAddress);
-  await whatsapp.sendTextMessage(user.phone, stockBot.scheduleEventMessage(event, token));
-}
 
 // An order that finishes after the person's own confirmation (a slow venue) is announced to them here,
 // once, by whoever resolved it.

@@ -163,12 +163,6 @@ describe("extractJson", () => {
 describe("suggestionPhrases: phrases the person sends, never actions", () => {
   const withBudget = req({ budget: { amount: 5000, currency: "KES", frequency: "weekly" }, stocks: [facts(), facts({ ticker: "NVDA", name: "NVIDIA" })], candidates: [{ ticker: "AAPL", name: "Apple Inc." }] });
 
-  it("turns a recurring suggestion into a sentence the parser understands", () => {
-    expect(suggestionPhrases([{ action: "recurring_buy", ticker: "tsla", amount: 2500, frequency: "weekly", weekday: 5 }], withBudget)).toEqual(["buy 2500 of TSLA every friday"]);
-    expect(suggestionPhrases([{ action: "recurring_buy", ticker: "AAPL", amount: 1000, frequency: "daily" }], withBudget)).toEqual(["buy 1000 of AAPL every day"]);
-    expect(suggestionPhrases([{ action: "recurring_buy", ticker: "AAPL", amount: 1000, frequency: "monthly" }], withBudget)).toEqual(["buy 1000 of AAPL every month"]);
-    expect(suggestionPhrases([{ action: "recurring_buy", ticker: "AAPL", amount: 1000 }], withBudget)).toEqual(["buy 1000 of AAPL every week"]);
-  });
   it("a one-off buy", () => {
     expect(suggestionPhrases([{ action: "buy", ticker: "NVDA", amount: 2000 }], withBudget)).toEqual(["buy 2000 of NVDA"]);
   });
@@ -312,7 +306,7 @@ describe("richer facts and plans", () => {
   it("the model picks a plan by id and the amounts are OURS", async () => {
     const r: any = await answerResearch(llmReturning({ answer: "An even split spreads the risk.", planId: "even" }) as any, req());
     expect(r.kind).toBe("ok");
-    expect(r.suggestions).toEqual(["buy 2500 of AAPL every week", "buy 2500 of MSFT every week"]);
+    expect(r.suggestions).toEqual(["buy 2500 of AAPL", "buy 2500 of MSFT"]);
   });
 
   it("an amount the model writes itself is ignored when plans exist", async () => {

@@ -47,15 +47,6 @@ const L: Record<string, string[]> = {
     "give me a plan to invest", "how should i split my money across stocks", "what should i invest in", "pick stocks for me", "plan my investments", "give me stock picks", "i need stock ideas", "what should i invest in", "which stocks should i pick",
     "i want to start investing where do i begin", "what stocks should i start with", "make me an investment plan", "wat should i buy", "diversify my money",
   ],
-  show_target: [
-    "show my target mix", "what is my target", "my target allocation", "what did i set as my target", "my target mix", "show my allocation target",
-    "what is my target split", "view my target", "my target portfolio", "whats my target mix",
-  ],
-  rebalance: [
-    "rebalance", "rebalance my portfolio", "am i balanced", "is my mix off", "fix my portfolio mix", "check my allocation", "has my portfolio drifted",
-    "is my portfolio on target", "rebalence", "rebalnce", "rebalance my stocks now", "is my portfolio lopsided", "has my mix moved from my target", "is my mix off target", "get me back to my target", "balance my stocks", "are my stocks in balance", "adjust my portfolio to my target",
-    "check my mix", "is my allocation still right",
-  ],
   stocks_help: [
     "how do stocks work here", "how do i buy stocks", "what can i do with stocks", "how does investing work", "teach me stocks", "explain tokenized stocks",
     "what are tokenized stocks", "stock commands", "help with stocks", "how do i start investing", "what is a tokenized stock", "how do i invest here",

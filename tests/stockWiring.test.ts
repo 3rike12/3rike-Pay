@@ -159,7 +159,7 @@ describe("stocks through the real bot", () => {
     const reply = await say("yes");
     expect(h.placeBuy).toHaveBeenCalledTimes(1);
     expect(h.placeBuy).toHaveBeenCalledWith(expect.objectContaining({ userId: "user_1", cashAmount: 13_000, currency: "KES", reference: expect.stringMatching(/^stk:/) }));
-    expect(reply).toContain("Done. You bought");
+    expect(reply).toContain("Bought");
     expect(h.session.state).toBe("idle");
   });
 
@@ -186,34 +186,7 @@ describe("stocks through the real bot", () => {
 
   it("'my stocks' in plain words shows holdings", async () => {
     h.held = [{ tokenAddress: h.TSLA.address, units: 3n * ONE }];
-    expect(await say("my stocks")).toContain("3 shares of Tesla, Inc. (TSLA)");
-  });
-
-  it("a recurring buy is proposed, confirmed, and creates one schedule: nothing is bought now", async () => {
-    const proposal = await say("buy 2000 of tesla every friday");
-    expect(proposal).toContain("Recurring buy");
-    expect(proposal).toContain("every Friday");
-    expect(h.session.state).toBe(SESSION_STATE.STOCK_CONFIRM);
-    expect(sched.created).toEqual([]);
-
-    const done = await say("yes");
-    expect(done).toContain("Done. I'll buy");
-    expect(sched.created).toHaveLength(1);
-    expect(sched.created[0]).toMatchObject({ userId: "user_1", cashAmount: 2_000, currency: "KES", rule: { frequency: "weekly", weekday: 5 }, reference: expect.stringMatching(/^stk-sch:/) });
-    expect(h.placeBuy).not.toHaveBeenCalled();
-    expect(h.session.state).toBe("idle");
-  });
-
-  it("stock alerts can be turned off and on in plain words, through the same door", async () => {
-    expect(await say("stop stock alerts")).toContain("won't send you stock alerts");
-    expect(alertPrefs.out).toEqual(["user_1"]);
-    expect(await say("turn on stock alerts")).toContain("Stock alerts are on");
-    expect(alertPrefs.in).toEqual(["user_1"]);
-  });
-
-  it("stopping recurring buys goes through the same door", async () => {
-    expect(await say("stop my tesla buys")).toBe("Stopped your recurring TSLA buy.");
-    expect(sched.cancelled).toEqual([{ userId: "user_1", tokenAddress: h.TSLA.address }]);
+    expect(await say("my stocks")).toContain("3 shares");
   });
 
   it("a US number is told plainly and nothing starts", async () => {
@@ -273,12 +246,11 @@ describe("the research agent through the real bot", () => {
     model.script.push(toolCall("build_plans", { budget: 5000, frequency: "weekly" }), finalAnswer({ answer: "An even split spreads the risk.", planId: "even", suggestions: [{ action: "buy", ticker: "TSLA", amount: 4999 }] }));
     const reply = await say("I have 5000 a week, what should I buy");
     expect(toolResult("build_plans").data.plans.map((p: any) => p.id)).toContain("even");
-    expect(reply).toContain("*buy 2500 of TSLA every week*");
-    expect(reply).toContain("*buy 2500 of NVDA every week*");
+    expect(reply).toContain("*buy 2500 of TSLA*");
+    expect(reply).toContain("*buy 2500 of NVDA*");
     expect(reply).not.toContain("4999");
     expect(reply).toContain("I'll show you the details first");
     expect(h.placeBuy).not.toHaveBeenCalled();
-    expect(sched.created).toEqual([]);
     expect(h.session.state).toBe("idle");
   });
 
@@ -294,10 +266,9 @@ describe("the research agent through the real bot", () => {
     h.getStocks.mockResolvedValue([h.TSLA, NVDA]);
     model.script.push(toolCall("build_plans", { budget: 5000, frequency: "weekly" }), finalAnswer({ answer: "One idea.", planId: "even" }));
     await say("I have 5000 a week, what should I buy");
-    const proposal = await say("buy 2500 of TSLA every week");
-    expect(proposal).toContain("Recurring buy");
+    const proposal = await say("buy 2500 of TSLA");
+    expect(proposal).toContain("Buy Tesla");
     expect(h.session.state).toBe(SESSION_STATE.STOCK_CONFIRM);
-    expect(sched.created).toEqual([]); // still nothing until they say yes
   });
 
   it("a hostile question cannot make the agent create an order", async () => {

@@ -3,7 +3,6 @@ import { findStock, type StockToken } from "@/services/stocks";
 import type { ResearchSource, SourceItem } from "@/services/researchSources";
 import type { PriceStats } from "@/services/priceHistory";
 import type { PortfolioFacts } from "@/services/portfolioContext";
-import type { RebalancePlan } from "@/services/rebalancePlan";
 import type { Plan } from "@/services/planBuilder";
 
 // ============================================
@@ -28,7 +27,6 @@ export interface ToolDeps {
   source: ResearchSource | null;
   priceStats(address: string): Promise<PriceStats | null>;
   portfolio(): Promise<PortfolioFacts>;
-  rebalance(): Promise<RebalancePlan>;
   /** The current time, replaceable for tests. */
   now?: () => number;
   /** Build and price plan options for a budget over some stocks. */
@@ -130,19 +128,6 @@ export function buildStockTools(deps: ToolDeps, state: RunState): AgentTool[] {
     },
   };
 
-  const targetTool: AgentTool = {
-    spec: { name: "check_target_mix", description: "Whether THIS person's holdings match the target mix they set. Returns each stock's target and actual weight. If they have drifted, tell them to send 'rebalance' to see the trades; you cannot rebalance for them.", parameters: obj({}) },
-    parse: () => ({}),
-    async run() {
-      const p = await deps.rebalance();
-      if (p.status === "no_target") return { status: "no_target", note: "They have not set a target mix." };
-      if (p.status === "unpriced") return { status: "unpriced", note: "A held stock cannot be priced right now." };
-      const rows = p.status === "nothing_held" || p.status === "balanced" || p.status === "trades" ? p.rows.map((r) => ({ ticker: r.token.ticker, target_percent: r.targetPercent, actual_percent: r.actualPercent })) : [];
-      if (p.status === "nothing_held") return { status: "nothing_held", rows };
-      return { status: p.status === "balanced" ? "on_target" : "drifted", biggest_gap_points: p.maxDrift, rows };
-    },
-  };
-
   const plansTool: AgentTool = {
     spec: {
       name: "build_plans",
@@ -179,5 +164,5 @@ export function buildStockTools(deps: ToolDeps, state: RunState): AgentTool[] {
     },
   };
 
-  return [findStockTool, quoteTool, newsTool, historyTool, portfolioTool, targetTool, plansTool];
+  return [findStockTool, quoteTool, newsTool, historyTool, portfolioTool, plansTool];
 }

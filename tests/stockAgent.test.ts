@@ -47,9 +47,9 @@ const run = async (name: string, args: unknown, d = deps()) => {
 };
 
 describe("the toolbox", () => {
-  it("has these seven tools, and none can place an order or move money", () => {
+  it("has these six tools, and none can place an order or move money", () => {
     const names = buildStockTools(deps(), newRunState()).map((t) => t.spec.name);
-    expect(names.sort()).toEqual(["build_plans", "check_target_mix", "find_stock", "get_my_portfolio", "get_news", "get_price_history", "get_quote"]);
+    expect(names.sort()).toEqual(["build_plans", "find_stock", "get_my_portfolio", "get_news", "get_price_history", "get_quote"]);
     expect(names.join(" ")).not.toMatch(/buy|sell|order|transfer|withdraw|pay/);
   });
 
@@ -111,12 +111,6 @@ describe("the toolbox", () => {
     expect((out as any).recurring_buys).toHaveLength(1);
   });
 
-  it("check_target_mix reports drift without any ability to rebalance", async () => {
-    expect((await run("check_target_mix", {})).out).toMatchObject({ status: "no_target" });
-    const drifted = deps({ rebalance: async () => ({ status: "trades" as const, maxDrift: 15, total: 1000, trades: [], rows: [{ token: NVDA, targetPercent: 40, actualPercent: 55, driftPercent: 15 }] }) });
-    expect((await run("check_target_mix", {}, drifted)).out).toMatchObject({ status: "drifted", biggest_gap_points: 15, rows: [{ ticker: "NVDA", target_percent: 40, actual_percent: 55 }] });
-  });
-
   it("build_plans returns options with ids, records them, and only the latest budget's plans count", async () => {
     const state = newRunState();
     const tool = buildStockTools(deps(), state).find((t) => t.spec.name === "build_plans")!;
@@ -175,7 +169,7 @@ describe("askAgent: the agent picks the tools", () => {
     const hints = { budget: { amount: 5000, currency: "KES", frequency: "weekly" as const } };
     const good = play(asks(call("build_plans", { budget: 5000, frequency: "weekly", tickers: ["NVDA", "TSLA"] })), final({ answer: "An even split spreads it.", planId: "even", suggestions: [{ action: "buy", ticker: "NVDA", amount: 4999 }] }));
     const r: any = await ask(good.model, "I have 5000 a week, what should I buy", deps(), hints);
-    expect(r.suggestions).toEqual(["buy 2500 of NVDA every week", "buy 2500 of TSLA every week"]);
+    expect(r.suggestions).toEqual(["buy 2500 of NVDA", "buy 2500 of TSLA"]);
 
     const invented: any = await ask(play(final({ answer: "Try this.", planId: "even" })).model, "I have 5000 a week", deps(), hints); // never called build_plans
     expect(invented.suggestions).toEqual([]);

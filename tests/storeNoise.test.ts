@@ -35,7 +35,6 @@ const db = vi.hoisted(() => {
 vi.mock("@/db/prisma", () => ({ prisma: db.prisma }));
 
 import { prismaPriceStore, forgetSeenPrices } from "@/services/priceHistory";
-import { prismaAlertStore } from "@/services/stockAlertStore";
 
 const A = "0x" + "1".repeat(40);
 const point = (price = 100, at = "2026-11-24T10:00:00Z") => ({ tokenAddress: A, price, observedAt: new Date(at) });
@@ -88,19 +87,5 @@ describe("recording prices without database errors", () => {
     db.prisma.stockPricePoint.create = async () => { throw new Error("connection lost"); };
     await expect(prismaPriceStore.record(point(1, "2026-11-25T10:00:00Z"))).rejects.toThrow("connection lost");
     db.prisma.stockPricePoint.create = real;
-  });
-});
-
-describe("claiming an alert", () => {
-  it("the first claim wins, and repeats (the usual case) cause no failing insert", async () => {
-    expect(await prismaAlertStore.claim("rebalance:u1:2026-w47", "u1", "rebalance")).toBe(true);
-    for (let i = 0; i < 5; i++) expect(await prismaAlertStore.claim("rebalance:u1:2026-w47", "u1", "rebalance")).toBe(false);
-    expect(db.state.failedCreates).toBe(0);
-    expect(db.state.creates).toBe(1);
-  });
-
-  it("a different key is a different claim", async () => {
-    await prismaAlertStore.claim("k1", "u1", "x");
-    expect(await prismaAlertStore.claim("k2", "u1", "x")).toBe(true);
   });
 });

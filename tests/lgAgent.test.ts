@@ -85,7 +85,7 @@ describe("the agent runs on LangGraph and picks its own tools", () => {
     expect(r.text).toContain("$384.68");
     // the model was offered our seven tools, with the rules in its instructions
     const tools = server.requests[0].tools.map((t: any) => t.function.name).sort();
-    expect(tools).toEqual(["build_plans", "check_target_mix", "find_stock", "get_my_portfolio", "get_news", "get_price_history", "get_quote"]);
+    expect(tools).toEqual(["build_plans", "find_stock", "get_my_portfolio", "get_news", "get_price_history", "get_quote"]);
     expect(JSON.stringify(server.requests[0].messages)).toContain("You cannot place orders");
   });
 
@@ -98,7 +98,7 @@ describe("the agent runs on LangGraph and picks its own tools", () => {
     const hints = { budget: { amount: 5000, currency: "KES", frequency: "weekly" as const } };
     server.queue.push(call("build_plans", { budget: 5000, frequency: "weekly", tickers: ["NVDA", "TSLA"] }), say("An even split spreads it.", { planId: "even" }));
     const r: any = await ask(A, "I have 5000 a week, what should I buy", {}, hints);
-    expect(r.suggestions).toEqual(["buy 2500 of NVDA every week", "buy 2500 of TSLA every week"]);
+    expect(r.suggestions).toEqual(["buy 2500 of NVDA", "buy 2500 of TSLA"]);
     server.queue.push(say("Try this.", { planId: "even" })); // never called build_plans this time
     expect(((await ask(B, "I have 5000 a week", {}, hints)) as any).suggestions).toEqual([]);
   });
