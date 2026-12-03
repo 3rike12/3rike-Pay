@@ -84,7 +84,7 @@ export function oneClickEvent(status: NearIntentsStatusResponse, dedupeKey?: str
   };
 }
 
-const ORIGIN_CHAINS = ["eth", "base", "arb", "op", "pol", "avax", "gnosis", "stellar"];
+const ORIGIN_CHAINS = ["eth", "base", "arb", "op", "pol", "avax", "gnosis"];
 
 function asSwap(req: RailRequest): SwapRequest {
   if (req.kind !== "swap") throw new Error("1Click swaps crypto; it cannot make a bank payout.");

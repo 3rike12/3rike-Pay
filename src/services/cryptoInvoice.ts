@@ -1,7 +1,7 @@
 import { Prisma } from "@prisma/client";
 import { config } from "@/config";
 import { prisma } from "@/db/prisma";
-import { nearIntents, evmChainIdFor, prettyOrigin, depositModeFor, isStellarAddress, STELLAR_CHAIN, type PayableToken } from "@/services/nearIntents";
+import { nearIntents, evmChainIdFor, prettyOrigin, type PayableToken } from "@/services/nearIntents";
 import { oneClickEvent, summariseQuoteStatuses } from "@/rails/oneClick";
 import { initiateOn, pickRail } from "@/rails/router";
 import { checkLimits } from "@/rails/limits";
@@ -167,13 +167,7 @@ export async function createCryptoPayment(params: {
   if (!limits.ok && limits.reason === "above_max") {
     throw new Error(`Crypto payments are limited to ${inLocal(limits.maxUsd)} each. This one is ${formatCurrency(invoice.amount, invoice.currency)}.`);
   }
-  // A failed Stellar payment is refunded on Stellar, so the payer must give their own Stellar address. (The treasury's 0x
-  // address is not valid there, and there is no platform Stellar account to fall back on.)
-  const onStellar = params.originMeta?.chain === STELLAR_CHAIN;
   const refundTo = params.refundTo;
-  if (onStellar && (!refundTo || !isStellarAddress(refundTo))) {
-    throw new Error("Add your Stellar address so a failed payment can be refunded to you.");
-  }
 
   // The rail mints the deposit address; this flow does not know which provider it is.
   const instruction = await initiateOn(pickRail("in", { kind: "swap" }), {
@@ -182,7 +176,6 @@ export async function createCryptoPayment(params: {
     amount: amountOut,
     originAsset: params.originAsset,
     refundTo,
-    depositMode: depositModeFor(params.originMeta?.chain as string | undefined),
     deadline,
   });
 
