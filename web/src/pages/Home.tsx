@@ -3,6 +3,7 @@ import { Hero } from "@/components/sections/Hero";
 import { BankBand } from "@/components/sections/BankBand";
 import { HowItWorks } from "@/components/sections/HowItWorks";
 import { Language } from "@/components/sections/Language";
+import { Stocks } from "@/components/sections/Stocks";
 import { Capabilities } from "@/components/sections/Capabilities";
 import { Security } from "@/components/sections/Security";
 import { Testimonials } from "@/components/sections/Testimonials";
@@ -29,6 +30,7 @@ export default function Home() {
       <HowItWorks />
       <Language />
       <Capabilities />
+      <Stocks />
       <Security />
       <Testimonials />
       <Faq items={FAQS} />

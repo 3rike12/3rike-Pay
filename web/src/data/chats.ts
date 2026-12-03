@@ -200,6 +200,36 @@ export const businessScript: ChatScript = {
   lines: [...invoiceScript.lines, ...settledScript.lines],
 };
 
+/* ------------------------------------------------------------------------ *
+ * Stocks. Wording from src/bot/stocks.ts: the price caption, the confirm
+ * step and the result. The figures are an example.
+ * ------------------------------------------------------------------------ */
+export const stocksScript: ChatScript = {
+  lines: [
+    { from: "user", text: "price of tesla", at: "10:02", gapMs: 300 },
+    {
+      from: "bot",
+      text: "*Tesla, Inc. (TSLA)*\n$424.59 per share\nToday ▲ 0.03%  ·  Past month ▲ 6.55%\n52-week range: $297.38 – $498.83\n\n(a one-month price chart comes with it)",
+      at: "10:02",
+      typingMs: 900,
+    },
+    { from: "user", text: "buy 6000 of tesla", at: "10:03", gapMs: 800 },
+    {
+      from: "bot",
+      text: "*Buy Tesla, Inc. (TSLA)*\n\nYou pay: *₦6,000* (about $4.00)\nYou get: about *0.0094 shares* at $424.59 each\nAt worst: 0.0093 shares if the price moves\nBalance after: ₦94,000\n\nReply *YES* to confirm or *NO* to cancel. This quote is good for 5 minutes.",
+      at: "10:03",
+      typingMs: 1100,
+    },
+    { from: "user", text: "yes", at: "10:03", gapMs: 900 },
+    {
+      from: "bot",
+      text: "*Bought* ✓\n\n0.0094 shares of Tesla, Inc. (TSLA)\nPaid: ₦6,000\nBalance: ₦94,000\n\nSee everything you hold: *my stocks*",
+      at: "10:03",
+      typingMs: 1000,
+    },
+  ],
+};
+
 /** Which line the thread has reached at each step of the business flow. */
 export const BUSINESS_CUES = [2, 4, 5, 6];
 
