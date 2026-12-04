@@ -287,7 +287,7 @@ export const config = {
       zeroExBaseUrl: process.env.STOCKS_0X_BASE_URL || "https://api.0x.org",
     },
     /** Smallest and largest single order, in USD. */
-    minOrderUsd: Number(process.env.STOCKS_MIN_ORDER_USD || 5),
+    minOrderUsd: Number(process.env.STOCKS_MIN_ORDER_USD || 1),
     maxOrderUsd: Number(process.env.STOCKS_MAX_ORDER_USD || 500),
     /** The price a buy may fill below its quote before the venue must refuse it, in basis points (100 = 1%). */
     maxSlippageBps: Number(process.env.STOCKS_MAX_SLIPPAGE_BPS || 100),
