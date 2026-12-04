@@ -162,6 +162,13 @@ interface RelayCurrency {
   decimals: number;
 }
 
+/** Stablecoins Relay quotes but its default token list omits (checked with a live quote). */
+const SUPPLEMENTAL: RelayCurrency[] = [
+  { chainId: 8453, address: "0xfde4C96c8593536E31F229EA8f37b2ADa2699bb2", symbol: "USDT", decimals: 6 },
+  { chainId: 43114, address: "0xB97EF9Ef8734C71904D8002F8b6Bc66Dd9c48a6E", symbol: "USDC", decimals: 6 },
+  { chainId: 137, address: "0xc2132D05D31c914a87C6611C10748AEb04B58e8F", symbol: "USDT", decimals: 6 },
+];
+
 let tokenCache: { at: number; tokens: PayableToken[] } | null = null;
 
 export async function listPayableTokens(): Promise<PayableToken[]> {
@@ -186,10 +193,17 @@ export async function listPayableTokens(): Promise<PayableToken[]> {
     const native = t.address.toLowerCase() === ZERO;
     if (native && symbol !== "ETH") continue;
     const id = assetId(t.chainId, t.address);
-    // Relay will not "swap" a token into itself. Do not offer the token that is also the destination.
-    if (id === config.relay.destinationAsset.toLowerCase() || seen.has(id)) continue;
+    // USDC on Base is offered too: Relay quotes it like any other token (a payer on Base just pays a little over the invoice).
+    if (seen.has(id)) continue;
     seen.add(id);
     tokens.push({ assetId: id, symbol, blockchain, decimals: t.decimals, contractAddress: native ? null : t.address });
+  }
+  // Stablecoins people hold that Relay's default list leaves out.
+  for (const x of SUPPLEMENTAL) {
+    const id = assetId(x.chainId, x.address);
+    if (seen.has(id)) continue;
+    seen.add(id);
+    tokens.push({ assetId: id, symbol: x.symbol, blockchain: CHAIN_BY_ID[x.chainId], decimals: x.decimals, contractAddress: x.address });
   }
   tokenCache = { at: Date.now(), tokens };
   return tokens;
@@ -204,11 +218,10 @@ export async function resolveOriginAsset(symbol: string, chain?: string): Promis
   return matches.find((t) => t.blockchain === "base") ?? matches[0] ?? null;
 }
 
-/**
- * What a payment is pre-prepared in when the payer has not chosen yet, best first. USDC on Base is the treasury's own
- * asset, so it is not on offer; ETH on Base is the first thing a Base payer can use, then stablecoins on other chains.
- */
+/** What a payment is pre-prepared in when the payer has not chosen yet, best first: a stablecoin on Base, then ETH on Base, then stablecoins elsewhere. */
 export const DEFAULT_ORIGIN_PREFERENCE: ReadonlyArray<readonly [symbol: string, chain: string]> = [
+  ["USDC", "base"],
+  ["USDT", "base"],
   ["ETH", "base"],
   ["USDC", "arb"],
   ["USDC", "op"],

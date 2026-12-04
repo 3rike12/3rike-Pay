@@ -1652,6 +1652,17 @@ async function handleIdle(phone: string, user: any, action?: string, text?: stri
     return sendMenuForUser(phone, user);
   }
 
+  // "I need to top up", "topup my funds", "add money 5000": putting money in the balance. Words that name airtime or data
+  // ("top up airtime", "recharge 500 data") are still the airtime answer.
+  if (TRIGGERS.TOPUP.some((kw) => t.includes(kw)) && !/\b(airtime|recharge|data|mtn|glo|airtel|9mobile|bundle|bundles)\b/.test(t)) {
+    const m = t.match(/(\d[\d,]*(?:\.\d+)?)\s*(k|m)?\b/);
+    if (m) {
+      const n = Number(m[1].replace(/,/g, "")) * (m[2] === "k" ? 1_000 : m[2] === "m" ? 1_000_000 : 1);
+      if (Number.isFinite(n) && n > 0) return handleTopUpCommand(phone, user, String(n));
+    }
+    return askTopUpAmount(phone, user);
+  }
+
   // Invoice / product come before SEND_MONEY: "payment request" contains
   // "pay", which SEND_MONEY matches on.
   if (TRIGGERS.INVOICE.some((kw) => t.includes(kw))) {

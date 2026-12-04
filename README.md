@@ -102,7 +102,7 @@ marks the merchant verified or tells them why not. Unset, KYC is skipped.
 
 **How a payment is detected.** Relay has no webhooks, so we poll its status endpoint. With `REDIS_URL` set, a BullMQ queue (`src/services/cryptoQueue.ts`) owns this: one self-rescheduling job per invoice, retries with back-off, a rate limiter, and a repeating sweep that re-adds any invoice that lost its job. Without Redis an in-process timer chain and sweeper do the same job.
 
-**Known limits.** Prices use a static FX table (`FX_RATES`) unless AutoRamp supplies a live NGN rate; origin chains are EVM only (the refund address must be valid on the customer's chain); every top-up gets its own deposit address; a payer who already holds USDC on Base is not offered a swap (it is the treasury's own asset), so they pay with another token or chain.
+**Known limits.** Prices use a static FX table (`FX_RATES`) unless AutoRamp supplies a live NGN rate; origin chains are EVM only (the refund address must be valid on the customer's chain); every top-up gets its own deposit address; a payer who holds USDC on Base pays a little over the invoice (Relay's fee, about 1.5% on a $2 payment).
 
 ---
 

@@ -907,6 +907,23 @@ describe("add money (top-up)", () => {
     }
   });
 
+  it.each(["i need to top up", "topup my funds", "top up my balance", "add money", "abeg i wan add funds", "fund my wallet"])("understands %j as adding money, not airtime", async (text) => {
+    const reply = await say(text);
+    expect(reply).toContain("How much do you want to add?");
+    expect(h.session.state).toBe("topup_amount");
+  });
+
+  it("takes the amount from the sentence: 'top up 5k'", async () => {
+    await say("top up 5k");
+    expect(h.createDraftInvoice).toHaveBeenCalledWith(expect.objectContaining({ items: [{ name: "Wallet top-up", qty: 1, unitPrice: 5000 }] }));
+  });
+
+  it.each(["top up airtime", "buy data", "top up my mtn data"])("still answers %j as airtime", async (text) => {
+    const reply = await say(text);
+    expect(reply).toContain("Airtime and data top-ups aren't live yet");
+    expect(h.session.state).not.toBe("topup_amount");
+  });
+
   it("turns an amount into a pay link, tracks it, and credits no fee path of its own", async () => {
     await say("/topup");
     await say("13000");

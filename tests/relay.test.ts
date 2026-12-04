@@ -144,10 +144,10 @@ describe("the token list", () => {
     { chainId: 42161, address: "0x2f2a2543b76a4166549f7aab2e75bef0aefc5b0f", symbol: "WBTC", decimals: 8 },
   ];
 
-  it("offers USDC, USDT and ETH on our chains, and never the token we receive", async () => {
+  it("offers USDC, USDT and ETH on our chains, USDC on Base included, and adds the stablecoins the default list leaves out", async () => {
     reply([currencies]);
     const tokens = await listPayableTokens();
-    expect(tokens.map((t) => `${t.symbol}/${t.blockchain}`).sort()).toEqual(["ETH/arb", "ETH/base", "USDC/arb"]);
+    expect(tokens.map((t) => `${t.symbol}/${t.blockchain}`).sort()).toEqual(["ETH/arb", "ETH/base", "USDC/arb", "USDC/avax", "USDC/base", "USDT/base", "USDT/pol"]);
     const eth = tokens.find((t) => t.symbol === "ETH" && t.blockchain === "base")!;
     expect(eth).toMatchObject({ assetId: `8453:${ZERO}`, contractAddress: null, decimals: 18 });
   });
@@ -155,11 +155,12 @@ describe("the token list", () => {
   it("finds a token by symbol and chain, preferring Base", async () => {
     expect(await resolveOriginAsset("usdc", "arb")).toMatchObject({ blockchain: "arb", symbol: "USDC" });
     expect(await resolveOriginAsset("eth")).toMatchObject({ blockchain: "base" });
-    expect(await resolveOriginAsset("usdc", "base")).toBeNull();
+    expect(await resolveOriginAsset("usdc", "base")).toMatchObject({ blockchain: "base", symbol: "USDC" });
+    expect(await resolveOriginAsset("usdt", "base")).toMatchObject({ blockchain: "base", symbol: "USDT" });
   });
 
-  it("pre-prepares a payment in the first thing on offer: ETH on Base", async () => {
-    expect(await resolveDefaultOrigin()).toMatchObject({ symbol: "ETH", blockchain: "base" });
+  it("pre-prepares a payment in the first thing on offer: USDC on Base", async () => {
+    expect(await resolveDefaultOrigin()).toMatchObject({ symbol: "USDC", blockchain: "base" });
   });
 });
 

@@ -55,9 +55,9 @@ export default function PayPage({ initial }: { initial: PayData }) {
   const selected = selection || (() => {
     const origin = invoice.quote?.origin;
     if (origin && valid(origin.chain, origin.symbol)) return { chain: origin.chain, symbol: origin.symbol };
-    // USDC on Base is what we receive, so it is not offered; ETH on Base is the first thing a Base wallet can pay with.
-    const chain = valid("base", "ETH") ? "base" : valid("arb", "USDC") ? "arb" : chains[0] || "";
-    const symbol = valid(chain, "ETH") ? "ETH" : valid(chain, "USDC") ? "USDC" : symbols[0] || "";
+    // A stablecoin on Base first: it is what most people there hold.
+    const chain = valid("base", "USDC") || valid("base", "USDT") || valid("base", "ETH") ? "base" : valid("arb", "USDC") ? "arb" : chains[0] || "";
+    const symbol = valid(chain, "USDC") ? "USDC" : valid(chain, "USDT") ? "USDT" : valid(chain, "ETH") ? "ETH" : symbols[0] || "";
     return { chain, symbol };
   })();
   // A phone has no browser extension. Only offer "browser wallet" when something is really injected (an in-app browser).

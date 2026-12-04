@@ -68,6 +68,8 @@ export const TRIGGERS = {
   INVOICE: ["invoice", "charge", "payment request", "request payment", "payment", "request", "bill"],
   PRODUCT: ["product", "catalogue", "catalog"],
   SEND_MONEY: ["send", "transfer", "pay", "send money"],
+  // Putting money into the 3rike balance. "top up" alone means this, not airtime: airtime says so ("top up airtime").
+  TOPUP: ["top up", "topup", "top-up", "add money", "add funds", "add fund", "fund my", "fund wallet", "fund account", "deposit", "load my wallet", "load wallet", "put money"],
   AIRTIME: ["airtime", "recharge", "top up", "data"],
   KYC: ["kyc", "verify", "verification", "identity"],
 } as const;
