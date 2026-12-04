@@ -1,6 +1,8 @@
 # 3rike Pay: crypto invoicing on NEAR Intents
 
 > **NEAR Hackathon submission, track: Real-World Money (`realworld`).**
+>
+> **Base Builder Quest (Stocks Maxxing Season), track: Agentic Stock Finance.** See [docs/BASE_STOCKSMAXXING.md](docs/BASE_STOCKSMAXXING.md).
 
 **What it is.** A WhatsApp wallet for people and small merchants in Africa. Anyone can **add money from any chain and token**, **request a payment** with a link or QR code, hold **one balance in their own currency (KES, TZS or NGN)**, and **cash out to a Nigerian bank account**. Every incoming payment lands as **USDC** in a treasury, routed by **NEAR Intents**, so nobody has to run a wallet, bridge or reconciliation per chain. (A merchant can also issue invoices; a top-up is just an invoice you pay yourself.)
 
