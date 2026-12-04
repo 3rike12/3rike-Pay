@@ -1,6 +1,9 @@
 import { parseStockRequest, type StockRequest, type NamedCurrency } from "@/utils/stockNlu";
-import { parseStockRequestSmart, looksLikeFollowUp } from "@/nlp/stockIntents";
-import { findStock, type StockToken } from "@/services/stocks";
+import { parseStockRequestSmart, looksLikeFollowUp, refersBack, isInterjection, mentionsStocks } from "@/nlp/stockIntents";
+import { findStock, knownStockWords, type StockToken } from "@/services/stocks";
+import { createLogger } from "@/utils/logger";
+
+const logger = createLogger("stocks-bot");
 import { checkStockEligibility, eligibilityMessage } from "@/services/stockEligibility";
 import type { BuyPreview, SellPreview, StockOrderRow } from "@/services/stockOrders";
 import { OrderRefused } from "@/services/orderErrors";
@@ -395,7 +398,11 @@ export function createStockBot(deps: StockBotDeps) {
    * cut up or claimed.
    */
   async function tryHandle(phone: string, user: any, text: string): Promise<boolean> {
-    const lines = text.split(/\n+/).map((l) => l.trim()).filter(Boolean);
+    // Reactions on their own line ("Hmmmm") say nothing about a stock: set them aside.
+    const said = text.split(/\n+/).map((l) => l.trim()).filter(Boolean);
+    const lines = said.filter((l) => !isInterjection(l));
+    if (lines.length === 0) return false;
+    if (lines.length === 1 && said.length > 1) return handleOne(phone, user, lines[0]);
     if (lines.length > 1 && lines.length <= 4) {
       const talking = !!deps.recent.get(user.id);
       const allAboutStocks = lines.every((l, i) => parseStockRequestSmart(l) !== null || ((i > 0 || talking) && looksLikeFollowUp(l)));
@@ -411,7 +418,11 @@ export function createStockBot(deps: StockBotDeps) {
     let req = parseStockRequestSmart(text);
     // "Can it go up?" means nothing alone, but right after talking about a stock it is a question about that stock.
     if (!req && deps.recent.get(user.id) && looksLikeFollowUp(text)) req = { intent: "research", question: text, queries: [] };
-    if (!req) return false;
+    if (!req) {
+      // A message about stocks that we could not read. Logged (the words only) so the phrasings people really use can be added.
+      if (mentionsStocks(text, knownStockWords())) logger.info("Stock message not understood", { text: text.slice(0, 120) });
+      return false;
+    }
 
     const eligibility = checkStockEligibility({ phone, country: user?.business?.country });
     if (!eligibility.ok) {
@@ -451,16 +462,21 @@ export function createStockBot(deps: StockBotDeps) {
       }
       case "research": {
         const tokens: StockToken[] = [];
+        const lastAddress = deps.recent.get(user.id);
+        const lastStock = lastAddress ? stocks.find((x) => x.address === lastAddress) : undefined;
         for (const q of req.queries) {
+          // "why is it this high": the words left over are not a stock, they point at the one just discussed.
+          if (lastStock && refersBack(req.question) && findStock(stocks, q).kind === "none") {
+            if (!tokens.includes(lastStock)) tokens.push(lastStock);
+            continue;
+          }
           const token = await resolve(phone, stocks, q, user.id);
           if (!token) return true; // resolve() has already said what is wrong
           tokens.push(token);
         }
         if (tokens.length === 0) {
           // No stock named ("why is it up?"): the one they were just talking about.
-          const last = deps.recent.get(user.id);
-          const t = last ? stocks.find((x) => x.address === last) : undefined;
-          if (t) tokens.push(t);
+          if (lastStock) tokens.push(lastStock);
         }
         if (tokens.length === 0) {
           // Otherwise what they hold, so "should I sell?" has something to be about.
@@ -474,6 +490,8 @@ export function createStockBot(deps: StockBotDeps) {
           return true;
         }
         // A chart for each stock they asked about (up to three, so a comparison can be seen), then the answer.
+        // Talking about it keeps it in mind for the next half hour.
+        deps.recent.set(user.id, tokens[0].address);
         for (const t of tokens.slice(0, 3)) await deps.chart.send(phone, t.ticker, label(t)).catch(() => false);
         await ask(phone, user, req.question, tokens);
         return true;
@@ -501,7 +519,13 @@ export function createStockBot(deps: StockBotDeps) {
       case "sell_hint": {
         const hit = req.query ? findStock(stocks, req.query) : null;
         const t = hit?.kind === "found" ? hit.stock : null;
-        await say(phone, t ? `How much ${t.ticker} would you like to sell? For example: *sell half my ${t.ticker}* or *sell all my ${t.ticker}*.` : "Which stock, and how much? For example: *sell half my Tesla*. Send *my stocks* to see what you hold.");
+        if (t) {
+          await say(phone, `How much ${t.ticker} would you like to sell? For example: *sell half my ${t.ticker}* or *sell all my ${t.ticker}*.`);
+          return true;
+        }
+        // No stock named: say which ones they hold, so the next message can be exact.
+        const held = (await deps.positions.list(user.id).catch(() => [])).map((h: any) => stocks.find((x) => x.address === h.tokenAddress)?.ticker).filter(Boolean) as string[];
+        await say(phone, held.length ? `Which one? You hold ${held.join(", ")}.\n\nFor example: *sell all my ${held[0]}* or *sell half my ${held[0]}*.` : "You don't hold any stocks yet. Try *buy 5000 of Tesla*.");
         return true;
       }
       case "watch": {

@@ -47,6 +47,9 @@ export function stockWords(text: string): string {
 /** Words that put a message in the stock domain. Without one of these, or a company name, the classifier stays silent. */
 const ANCHOR = /\bwhat (?:should|to) (?:i )?buy\b|\bwhere (?:should|can) i (?:put|invest)\b|\b(stocks?|stoks?|stcks?|shares?|portfolios?|porfolio|invest\w*|holdings?|rebalanc\w*|rebalenc\w*|tokeni[sz]ed|target|allocation|equit(?:y|ies)|hisa|diversif\w*|securities|mix)\b/;
 
+/** Company names that are also ordinary words: alone, they are not taken for a stock. */
+const AMBIGUOUS_NAMES = new Set(["visa", "meta", "bloom", "oracle", "target", "mix", "nike", "uber", "intel", "disney"]);
+
 /** Well-known companies, so "nvdia price" is recognised before the catalogue is even loaded. */
 const COMPANIES = [
   "tesla", "nvidia", "apple", "microsoft", "meta", "facebook", "google", "alphabet", "amazon", "netflix", "coinbase", "palantir", "applovin", "amd",
@@ -67,6 +70,10 @@ export function parseStockRequestSmart(input: string, extraWords: string[] = kno
   if (!text || text.startsWith("/") || text.length > 300) return null;
   const exact = parseStockRequest(text);
   if (exact) return exact;
+  // Just a stock's name or ticker ("tesla", "TSLA") is a request for its price. Words that are also ordinary words
+  // ("visa", "meta") need a verb, so a stray one is never taken for a stock.
+  const bare = normalise(text);
+  if (/^[a-z.]{2,12}$/.test(bare) && !AMBIGUOUS_NAMES.has(bare) && new Set([...COMPANIES, ...extraWords]).has(bare)) return { intent: "quote", query: bare };
   if (!mentionsStocks(text, extraWords)) return null;
 
   const p = classifier().classify(text);
@@ -116,6 +123,12 @@ const CONTINUES = /^(and|but|so|then|also|what about|how about|what if|why|how c
 /** Things people ask about a stock they were just discussing, without saying "it": "what are the sentiments like". */
 const RESEARCH_TOPIC = /\b(sentiments?|outlook|forecast|predictions?|analysts?|bullish|bearish|risks?|risky|volatil\w*|valuation|overvalued|undervalued|opinions?|news|dividends?|trend(?:ing|s)?|good (?:time|buy|investment)|worth (?:it|buying))\b|\bwhat do (?:people|analysts|investors) think\b/i;
 const OTHER_TOPIC = /\b(invoice|invoices|balance|top(?:ping)? ?up|cash(?:ing)? ?out|withdraw\w*|payment|payments|paid|product|products|shop|business|currency|verify|verification|kyc|bank|airtime|pin|password|transfer|receipt|support)\b/i;
+
+/** Does the message point back at something ("why is it up", "this high")? Then it is about the stock just discussed. */
+export const refersBack = (text: string) => REFERS_BACK.test(text || "");
+
+/** A line that is only a reaction ("hmm", "wow", "lol"): it says nothing about any stock. */
+export const isInterjection = (line: string) => /^(?:h+m+|u+h+m+|ok(?:ay)?|lol|lmao|wow|omg|e+h+|o+h+|a+h+|huh|damn|wtf|ha+(?:ha)*|really|k)[\s.!?…,]*$/i.test((line || "").trim());
 
 export function looksLikeFollowUp(text: string): boolean {
   const t = (text || "").trim();

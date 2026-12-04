@@ -32,6 +32,7 @@ let placed: any[];
 let asked: any[];
 let researchReply: any;
 let briefs: Array<[string, boolean]>;
+let remembered: Map<string, string>;
 let costsUsd: Record<string, number>;
 let watches: any[];
 let watchPrice: number | null;
@@ -69,7 +70,7 @@ function makeBot(over: Partial<StockBotDeps> = {}) {
       list: async () => [...held.entries()].filter(([, u]) => u > 0n).map(([tokenAddress, units]) => ({ tokenAddress, units })),
       get: async (_u, t) => held.get(t) ?? 0n,
     },
-    recent: { get: () => null, set: () => undefined },
+    recent: { get: (u) => remembered.get(u) ?? null, set: (u, a) => void remembered.set(u, a) },
     brief: { set: async (u, on) => void briefs.push([u, on]) },
     costs: async () => costsUsd,
     watch: {
@@ -112,6 +113,7 @@ beforeEach(() => {
   venuePrice = { usdPerShare: 412.3456 };
   costsUsd = {};
   briefs = [];
+  remembered = new Map();
   watches = [];
   watchPrice = 250;
   marketReply = { price: 188.5, changePercent: 4.7, asOf: "2026-11-25" };
@@ -405,6 +407,49 @@ describe("the morning brief", () => {
     await bot.tryHandle(PHONE, NG, "stop my morning brief");
     expect(briefs[1]).toEqual(["u1", false]);
     expect(last()).toContain("Morning brief off");
+  });
+});
+
+describe("keeping the thread of a conversation", () => {
+  it("'Hmmmm / Why is it this highb' after a Tesla price is a question about Tesla", async () => {
+    await bot.tryHandle(PHONE, NG, "How is Tesla doing");
+    asked.length = 0;
+    sent.length = 0;
+    await bot.tryHandle(PHONE, NG, "Hmmmm\n\nWhy is it this highb");
+    expect(sent.join("\n")).not.toContain("couldn't find a stock");
+    expect(asked).toHaveLength(1);
+    expect(asked[0].stocks.map((x: StockToken) => x.ticker)).toEqual(["TSLA"]);
+  });
+
+  it("a reaction on its own is left alone, not taken for a stock", async () => {
+    await bot.tryHandle(PHONE, NG, "How is Tesla doing");
+    sent.length = 0;
+    expect(await bot.tryHandle(PHONE, NG, "Hmmmm")).toBe(false);
+    expect(sent).toEqual([]);
+  });
+
+  it("with nothing discussed yet, an unknown name is still reported, not guessed", async () => {
+    await bot.tryHandle(PHONE, NG, "why is zorblax up");
+    expect(last()).toContain("couldn't find a stock");
+  });
+
+  it("a real stock name in the question wins over the one before", async () => {
+    await bot.tryHandle(PHONE, NG, "How is Tesla doing");
+    asked.length = 0;
+    await bot.tryHandle(PHONE, NG, "why is nvidia up");
+    expect(asked[0].stocks.map((x: StockToken) => x.ticker)).toEqual(["NVDA"]);
+  });
+
+  it("'sell everything' asks which stock, and says what they hold", async () => {
+    held.set(NVDA.address, 100000000n);
+    await bot.tryHandle(PHONE, NG, "sell everything");
+    expect(last()).toContain("Which one? You hold NVDA");
+    expect(session).toBeNull();
+  });
+
+  it("a bare stock name or ticker is a price request", async () => {
+    await bot.tryHandle(PHONE, NG, "tesla");
+    expect(charts).toEqual(["TSLA"]);
   });
 });
 

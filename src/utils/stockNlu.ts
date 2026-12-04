@@ -70,6 +70,9 @@ export const FILLER = new Set([
   "current", "currently", "latest", "price", "prices", "quote", "about", "how",
   // Chat and Pidgin: they are never part of a stock's name.
   "abeg", "wan", "wetin", "dey", "oya", "plz", "biko", "wey", "na", "sef", "chart", "charts", "graph", "be", "o",
+  "make", "fit", "help", "comot", "una", "dem",
+  // Reactions and pointers: never part of a stock's name.
+  "hm", "hmm", "hmmm", "hmmmm", "ok", "okay", "lol", "wow", "omg", "eh", "ehh", "oh", "ah", "damn", "huh", "wtf", "haha", "this", "that", "these", "those",
 ]);
 
 const NUMBER_WORDS = new Set([
@@ -159,6 +162,7 @@ export function cleanQuery(text: string): string {
   return text
     .toLowerCase()
     .replace(/[^a-z0-9.\s]/g, " ")
+    .replace(/\bh+m+\b/g, " ") // "hmm", however stretched
     .split(/\s+/)
     .filter((w) => w && !FILLER.has(w) && !NUMBER_WORDS.has(w))
     .join(" ")
@@ -230,7 +234,7 @@ export function parseStockRequest(input: string): StockRequest | null {
   }
 
   // "tell me when tesla drops", "alert me if nvidia moves 3%": an alert, not a question.
-  const alertMe = lower.match(/^(?:please |pls |abeg )?(?:tell|alert|notify|warn|ping|message|let)\s+me\b.*?\b(?:when|if)\b\s+(.*)$/);
+  const alertMe = lower.match(/^(?:(?:please|pls|abeg|oya|help me|can you|make you|you fit) )*(?:tell|alert|notify|warn|ping|message|let)\s+me\b.*?\b(?:when|if)\b\s+(.*)$/);
   if (alertMe) {
     const pct = alertMe[1].match(/(\d+(?:\.\d+)?)\s*(?:%|percent)/);
     const q = cleanQuery(alertMe[1].replace(/(\d+(?:\.\d+)?)\s*(?:%|percent)/g, " ").replace(/\b(drops?|falls?|rises?|jumps?|moves?|moving|changes?|goes|go|up|down|dips?|crash(?:es)?|by|over|than|more|price|know|its|it|is|gets?)\b/g, " "));
@@ -253,6 +257,13 @@ export function parseStockRequest(input: string): StockRequest | null {
     return { intent: "holdings" };
   }
 
+  // "how tesla dey": a price.
+  const dey = lower.match(/^(?:abeg )?how\s+(.+?)\s+dey\b/);
+  if (dey) {
+    const q = cleanQuery(dey[1]);
+    if (q && !notAStock(q)) return { intent: "quote", query: q };
+  }
+
   const { text: noCurrency, currency } = takeCurrency(text);
   const { text: noSchedule, schedule } = takeSchedule(noCurrency);
 
@@ -267,6 +278,8 @@ export function parseStockRequest(input: string): StockRequest | null {
           : undefined;
     const { text: rest, amount } = fraction ? { text: noSchedule, amount: undefined } : takeAmount(noSchedule);
     const query = cleanQuery(rest.replace(/\b(sell|selling|dump|exit|offload|cash|cashout|out|all|everything|entire|whole|half|quarter)\b/gi, " "));
+    // "sell everything" with no stock named: ask which one, never guess. Only for words that clearly mean selling.
+    if (!query && /\b(sell|offload)\b/i.test(lower) && lower.length < 40) return { intent: "sell_hint" };
     if (!query || notAStock(query)) return null;
     if (fraction === undefined && amount === undefined) return { intent: "sell", query }; // asks how much
     return { intent: "sell", query, ...(amount !== undefined ? { amount, ...(currency ? { currency } : {}) } : {}), ...(fraction !== undefined ? { fraction } : {}) };
