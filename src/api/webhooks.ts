@@ -1,3 +1,5 @@
+import { transcribe, isConfirmation, isCancellation } from "@/services/transcribe";
+import { createDailyLimiter } from "@/services/dailyLimit";
 import { Router, Request, Response } from "express";
 import { config } from "@/config";
 import { createLogger } from "@/utils/logger";
@@ -100,6 +102,17 @@ router.post("/whatsapp", async (req: Request, res: Response) => {
                 logger.info("Skipping duplicate WhatsApp delivery", { messageId: msg.id });
                 continue;
               }
+            }
+
+            // A voice note becomes text and is then handled like anything typed. It can never confirm an order.
+            // After the duplicate check, so a retried delivery is not transcribed (or answered) twice.
+            if (msg.type === "audio" && msg.audio?.id) {
+              const heard = await transcribeVoiceNote(phone, msg.audio.id);
+              if (heard === null) {
+                await logWebhookEvent("whatsapp", "message", { messageId: msg.id, from: phone, type: "audio" }, msg.id);
+                continue;
+              }
+              text = heard;
             }
 
             // Log webhook event for idempotency. The body is scrubbed first -
@@ -694,3 +707,40 @@ async function handleFlutterwaveTransferFailed(data: any) {
 }
 
 export default router;
+
+// Voice notes: at most this many per person per day, so one chatty person cannot run up the transcription bill.
+const voiceLimiter = createDailyLimiter(config.voice?.dailyLimit ?? 30, { name: "voice" });
+
+/**
+ * The words in a voice note, or null when the message has been fully dealt with here (no key, too many today, could
+ * not be understood, or it was only a "yes", which has to be typed).
+ */
+async function transcribeVoiceNote(phone: string, mediaId: string): Promise<string | null> {
+  if (!config.voice?.enabled) {
+    await whatsapp.sendTextMessage(phone, "I can't listen to voice notes yet. Please type it, and I'll help.");
+    return null;
+  }
+  if (!(await voiceLimiter.allow(phone))) {
+    await whatsapp.sendTextMessage(phone, "That's a lot of voice notes for today. Please type it, or try again tomorrow.");
+    return null;
+  }
+  try {
+    const media = await whatsapp.downloadMedia(mediaId);
+    const heard = await transcribe(media.buffer, media.mimeType);
+    if (!heard) {
+      await whatsapp.sendTextMessage(phone, "I couldn't make that out. Could you say it again, or type it?");
+      return null;
+    }
+    if (isConfirmation(heard) || isCancellation(heard)) {
+      await whatsapp.sendTextMessage(phone, `I heard "${heard}". For your safety, please *type* YES or NO to confirm or cancel.`);
+      return null;
+    }
+    // Say what was heard, so a misheard word is seen before anything happens. Nothing is charged without a typed YES.
+    await whatsapp.sendTextMessage(phone, `🎙 I heard: “${heard}”`);
+    return heard;
+  } catch (error: any) {
+    logger.warn("Voice note failed", { error: error?.message });
+    await whatsapp.sendTextMessage(phone, "I couldn't open that voice note. Please type it instead.");
+    return null;
+  }
+}

@@ -218,7 +218,7 @@ const stockBot = createStockBot({
         deps: toolDepsFor(userId, currency),
       };
       const answer = agentEngine === "langgraph" ? await askAgentLangGraph(await getLangGraph(), request) : await askAgent(researchModel, request);
-      if (answer.kind === "ok") return { kind: "text", text: renderResearch(answer, answer.news) };
+      if (answer.kind === "ok") return { kind: "text", text: renderResearch(answer, answer.news), suggestions: answer.suggestions };
       if (answer.kind === "fallback") return { kind: "text", text: answer.text };
       return { kind: "off" };
     },

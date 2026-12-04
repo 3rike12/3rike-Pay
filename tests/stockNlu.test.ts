@@ -236,3 +236,15 @@ describe("what the parser never does", () => {
     for (let i = 0; i < 5; i++) expect(parseStockRequest("buy 2000 of apple every friday")).toEqual(parseStockRequest("buy 2000 of apple every friday"));
   });
 });
+
+describe("comparisons read as research on each stock named", () => {
+  it.each([
+    ["tesla vs nvidia, which is better?", ["tesla", "nvidia"]],
+    ["compare apple and microsoft", ["apple", "microsoft"]],
+    ["nvidia or amd which one is better", ["nvidia", "amd"]],
+  ])("%s", (text, queries) => {
+    const r = parseStockRequest(text) as any;
+    expect(r?.intent).toBe("research");
+    expect(r.queries).toEqual(queries);
+  });
+});

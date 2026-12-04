@@ -124,6 +124,22 @@ class WhatsAppService {
     return String(data.id);
   }
 
+  /** Download a media file (a voice note, say) that someone sent, by the id in the webhook. */
+  async downloadMedia(mediaId: string): Promise<{ buffer: Buffer; mimeType: string }> {
+    const { data: meta } = await axios.get(`https://graph.facebook.com/${config.whatsapp.apiVersion}/${encodeURIComponent(mediaId)}`, {
+      headers: { Authorization: `Bearer ${config.whatsapp.accessToken}` },
+      timeout: 15000,
+    });
+    if (!meta?.url) throw new Error("WhatsApp returned no download link for that media");
+    const res = await axios.get(String(meta.url), {
+      responseType: "arraybuffer",
+      headers: { Authorization: `Bearer ${config.whatsapp.accessToken}` },
+      timeout: 30000,
+      maxContentLength: 16 * 1024 * 1024,
+    });
+    return { buffer: Buffer.from(res.data), mimeType: String(meta.mime_type || res.headers["content-type"] || "audio/ogg") };
+  }
+
   async sendImageMessage(to: string, mediaId: string, caption?: string): Promise<boolean> {
     try {
       const payload = {

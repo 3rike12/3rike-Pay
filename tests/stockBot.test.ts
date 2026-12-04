@@ -394,6 +394,34 @@ describe("following stocks", () => {
   });
 });
 
+describe("comparing stocks", () => {
+  it("shows a chart for each stock named, then one answer about both", async () => {
+    await bot.tryHandle(PHONE, NG, "compare tesla and nvidia");
+    expect(charts).toEqual(["TSLA", "NVDA"]);
+    expect(asked[0].stocks.map((x: StockToken) => x.ticker)).toEqual(["TSLA", "NVDA"]);
+    expect(sent.filter((m) => m.startsWith("[chart]"))).toHaveLength(2);
+  });
+});
+
+describe("the assistant prepares an order, the person decides", () => {
+  it("one clear suggestion is turned into the real confirm message, and nothing is charged", async () => {
+    researchReply = { kind: "text", text: "A small start in Nvidia fits.", suggestions: ["buy 2500 of NVDA"] };
+    await bot.tryHandle(PHONE, NG, "I have 5000, what should I buy?");
+    expect(last()).toContain("*Buy NVIDIA Corporation (NVDA)*");
+    expect(last()).toContain("Total cost: *NGN 2,500*");
+    expect(last()).toContain("Reply *YES*");
+    expect(session?.kind).toBe("buy");
+    expect(placed).toEqual([]);
+  });
+
+  it("several suggestions are left as text: the person picks", async () => {
+    researchReply = { kind: "text", text: "Two ideas.", suggestions: ["buy 2500 of NVDA", "buy 2500 of TSLA"] };
+    await bot.tryHandle(PHONE, NG, "I have 5000, what should I buy?");
+    expect(session).toBeNull();
+    expect(last()).toBe("Two ideas.");
+  });
+});
+
 describe("commands and eligibility", () => {
   it("/stocks explains, /stock X quotes, /portfolio shows holdings", async () => {
     await bot.handleCommand(PHONE, NG, "stocks", "");

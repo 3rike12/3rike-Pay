@@ -112,7 +112,7 @@ export interface StockBotDeps {
       budget?: { amount: number; currency: string; frequency?: "daily" | "weekly" | "monthly" };
       /** The person's balance currency, which plan amounts are in. */
       currency: string;
-    }): Promise<{ kind: "text"; text: string } | { kind: "off" } | { kind: "limit" }>;
+    }): Promise<{ kind: "text"; text: string; /** Orders the assistant suggests, as messages the person could send (each goes through the normal confirm step). */ suggestions?: string[] } | { kind: "off" } | { kind: "limit" }>;
   };
   newId(): string;
   now(): number;
@@ -329,7 +329,14 @@ export function createStockBot(deps: StockBotDeps) {
       const r = await deps.research.ask({ userId: user.id, question, stocks: tokens, budget, currency: deps.currencyFor(user) });
       if (r.kind === "off") return say(phone, "The research assistant isn't available yet.");
       if (r.kind === "limit") return say(phone, "You've asked a lot of questions today, so I'll pause there. Please try again tomorrow.");
-      return say(phone, r.text);
+      await say(phone, r.text);
+      // One clear suggestion is prepared for them: the real confirm message appears (cost, fees, worst case) and
+      // nothing is charged until they type YES. The assistant proposes, the person decides.
+      if (r.suggestions?.length === 1) {
+        await say(phone, "I've set that up for you. Check the details:");
+        await handleOne(phone, user, r.suggestions[0]);
+      }
+      return;
     } catch {
       // Never show an internal error. The assistant only explains, so nothing was charged or changed.
       return say(phone, "I couldn't answer that just now. Please try again in a moment.");
@@ -463,8 +470,8 @@ export function createStockBot(deps: StockBotDeps) {
           await say(phone, "Which stock do you mean? For example: *why is Tesla down?* or *should I buy Nvidia?*");
           return true;
         }
-        // Show the chart for the first stock they asked about, then the answer.
-        await deps.chart.send(phone, tokens[0].ticker, label(tokens[0])).catch(() => false);
+        // A chart for each stock they asked about (up to three, so a comparison can be seen), then the answer.
+        for (const t of tokens.slice(0, 3)) await deps.chart.send(phone, t.ticker, label(t)).catch(() => false);
         await ask(phone, user, req.question, tokens);
         return true;
       }

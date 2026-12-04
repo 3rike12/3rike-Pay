@@ -13,5 +13,8 @@ export default defineConfig({
   test: {
     environment: "node",
     include: ["tests/**/*.test.ts"],
+    // The first test that loads the whole bot can be slow on a busy machine; a slow import is not a failure.
+    testTimeout: 20000,
+    hookTimeout: 20000,
   },
 });

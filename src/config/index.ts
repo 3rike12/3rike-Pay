@@ -218,6 +218,24 @@ export const config = {
    *                               feeds run 24/5 and hold their last value off-hours)
    */
   /**
+   * Voice notes: transcribed to text, then handled exactly like a typed message. Off unless there is a key.
+   *   VOICE_API_KEY (or GROQ_API_KEY)   keep it on the server only
+   *   VOICE_BASE_URL   default https://api.groq.com/openai/v1 (any OpenAI-compatible transcription endpoint)
+   *   VOICE_MODEL      default whisper-large-v3-turbo
+   *   VOICE_DAILY_LIMIT   voice notes per person per day (default 30)
+   */
+  voice: ((): { enabled: boolean; apiKey: string; baseUrl: string; model: string; dailyLimit: number } => {
+    const apiKey = process.env.VOICE_API_KEY || process.env.GROQ_API_KEY || "";
+    return {
+      enabled: !!apiKey,
+      apiKey,
+      baseUrl: (process.env.VOICE_BASE_URL || "https://api.groq.com/openai/v1").replace(/\/$/, ""),
+      model: process.env.VOICE_MODEL || "whisper-large-v3-turbo",
+      dailyLimit: Number(process.env.VOICE_DAILY_LIMIT || 30),
+    };
+  })(),
+
+  /**
    * The research assistant for stocks (an AI model that explains and suggests, never trades).
    * Off unless an API key is set. Any OpenAI-compatible Chat Completions API works; the default
    * is Meta's Model API. NEVER use a model SKU that trains on your inputs (Meta's "-contributor"
