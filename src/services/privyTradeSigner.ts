@@ -1,3 +1,4 @@
+import { withBuilderCode } from "@/services/builderCode";
 import { PrivyClient } from "@privy-io/node";
 import { config } from "@/config";
 import { createLogger } from "@/utils/logger";
@@ -44,7 +45,7 @@ export function createPrivyTradeSigner(opts: { allowedTargets: string[]; client?
 
       const result = await privy.wallets().ethereum().sendTransaction(walletId, {
         caip2: BASE_CAIP2,
-        params: { transaction: { to, data, value: "0x0" } },
+        params: { transaction: { to, data: withBuilderCode(data), value: "0x0" } },
         ...(sponsorGas ? { sponsor: true } : {}),
         idempotency_key: idempotencyKey.slice(0, 64),
         authorization_context: { authorization_private_keys: [key] },

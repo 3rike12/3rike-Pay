@@ -310,6 +310,22 @@ export const config = {
    * PRIVY_AUTHORIZATION_KEY and PRIVY_TREASURY_WALLET_ID turn it on; without
    * them payouts stay manual (`npm run cashout:pending`).
    */
+  /**
+   * Base Builder Code (ERC-8021): marks the treasury's transactions on Base as ours. Register the project at
+   * https://dashboard.base.org and copy Settings -> Project Settings -> Builder Code (it looks like bc_b7k3p9da).
+   * Empty means no suffix is added. Attribution only: it changes nothing about what a transaction does.
+   */
+  builderCode: process.env.BASE_BUILDER_CODE || "",
+
+  /**
+   * Bankr (docs.bankr.bot), a Base Quest partner. Gives the research assistant a second source on a stock. Create the key at
+   * https://bankr.bot/api-keys with readOnly ON. Empty means the assistant works without it.
+   */
+  bankr: {
+    apiKey: process.env.BANKR_API_KEY || "",
+    baseUrl: process.env.BANKR_BASE_URL || "https://api.bankr.bot",
+  },
+
   privy: {
     appId: process.env.PRIVY_APP_ID || "",
     appSecret: process.env.PRIVY_APP_SECRET || "",

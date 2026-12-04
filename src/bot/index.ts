@@ -28,6 +28,7 @@ import {
 } from "@/services/invoice";
 import { formatUsdThreshold, fromUsd, toUsd } from "@/services/treasury";
 import { createCryptoPayment, createDefaultCryptoPayment, scheduleCryptoVerification } from "@/services/cryptoInvoice";
+import * as bankr from "@/services/bankr";
 import { relay } from "@/services/relay";
 import { quoteCashout, requestCashout } from "@/services/cashout";
 import { getOrCreateVerificationSession, markKycPending } from "@/services/kyc";
@@ -138,6 +139,7 @@ function toolDepsFor(userId: string, currency: string): ToolDeps {
     stocks: () => getStocks(),
     source: newsSource,
     priceStats: (address) => statsFor(address).catch(() => null),
+    ...(bankr.isBankrEnabled() ? { marketContext: (ticker: string, name: string) => bankr.marketContext(ticker, name) } : {}),
     portfolio,
     plans: async ({ budget, candidates }) => {
       const held = await portfolio().catch(() => null);

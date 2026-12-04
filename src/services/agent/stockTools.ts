@@ -29,6 +29,8 @@ export interface ToolDeps {
   portfolio(): Promise<PortfolioFacts>;
   /** The current time, replaceable for tests. */
   now?: () => number;
+  /** A second source on a stock (Bankr). Returns text, or null when it has nothing. Absent when not configured. */
+  marketContext?(ticker: string, name: string): Promise<string | null>;
   /** Build and price plan options for a budget over some stocks. */
   plans(input: { budget: number; candidates: StockToken[] }): Promise<Plan[]>;
 }
@@ -164,5 +166,17 @@ export function buildStockTools(deps: ToolDeps, state: RunState): AgentTool[] {
     },
   };
 
-  return [findStockTool, quoteTool, newsTool, historyTool, portfolioTool, plansTool];
+  const contextTool: AgentTool = {
+    spec: { name: "get_market_context", description: "A second source on a stock: a short read on recent market sentiment and notable news from Bankr's market agent. Use it alongside get_news when asked why a stock moved or what people are saying. It is a summary from another service, so say where it came from and treat it as 'may be related', never as proof.", parameters: obj({ ticker: TICKER }, ["ticker"]) },
+    parse: tickerArgs,
+    maxCalls: 2,
+    async run({ ticker }) {
+      const t = await token(ticker);
+      const text = await deps.marketContext!(t.ticker, t.name);
+      if (!text) return { available: false, reason: "The second source had nothing for this stock right now." };
+      return { available: true, source: "Bankr", summary: text };
+    },
+  };
+
+  return [findStockTool, quoteTool, newsTool, historyTool, portfolioTool, plansTool, ...(deps.marketContext ? [contextTool] : [])];
 }
