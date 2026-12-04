@@ -82,7 +82,7 @@ describe.skipIf(!up)("crypto queue (real Redis)", () => {
   });
 
   it("retries after an error with back-off instead of losing the payment", async () => {
-    getState.mockRejectedValueOnce(new Error("1Click down")).mockResolvedValue({ state: "paid" });
+    getState.mockRejectedValueOnce(new Error("Relay down")).mockResolvedValue({ state: "paid" });
     await enqueueCheck("ERR-1");
     await until(() => getState.mock.calls.filter((c) => c[0] === "ERR-1").length >= 2);
   });

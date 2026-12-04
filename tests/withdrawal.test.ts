@@ -5,10 +5,8 @@ vi.mock("@/config", () => ({
     logLevel: "debug",
     redis: {},
     treasury: { address: "0xtreasury", tokenContract: "0xusdc", tokenDecimals: 6, minWithdrawUsd: 5, maxWithdrawUsd: 2000 },
-    nearIntents: {
-      originAsset: "nep141:usdc-base",
-      fxRates: { USD: 1, RWF: 1450 },
-    },
+    relay: { destinationAsset: "8453:0xusdc" },
+    fx: { rates: { USD: 1, RWF: 1450 } },
   },
 }));
 
@@ -19,8 +17,8 @@ vi.mock("@/services/ledger", () => ({ SYSTEM_ACCOUNTS: { external: "external", o
 const requestQuote = vi.fn();
 const resolveOriginAsset = vi.fn();
 const getStatus = vi.fn();
-vi.mock("@/services/nearIntents", () => ({
-  nearIntents: {
+vi.mock("@/services/relay", () => ({
+  relay: {
     requestQuote: (...a: any[]) => requestQuote(...a),
     resolveOriginAsset: (...a: any[]) => resolveOriginAsset(...a),
     getStatus: (...a: any[]) => getStatus(...a),
@@ -124,7 +122,7 @@ describe("requestWithdrawal", () => {
 });
 
 describe("verifyWithdrawal", () => {
-  const tx = { userId: "u1", type: "withdrawal", status: "processing", amount: 14500, currency: "RWF", metadata: { nearIntents: { depositAddress: "0xdep" } } };
+  const tx = { userId: "u1", type: "withdrawal", status: "processing", amount: 14500, currency: "RWF", metadata: { bridge: { depositAddress: "0xdep", requestId: "0xreq" } } };
 
   it("completes on SUCCESS", async () => {
     txFind.mockResolvedValue(tx);
@@ -145,7 +143,7 @@ describe("verifyWithdrawal", () => {
     getStatus.mockResolvedValue({ status: "REFUNDED" });
     await verifyWithdrawal("r1");
     const [intent] = [...tables.intents.values()];
-    expect(intent).toMatchObject({ reference: "r1", kind: "withdrawal", rail: "1click-payout", state: "refunded" });
+    expect(intent).toMatchObject({ reference: "r1", kind: "withdrawal", rail: "relay-payout", state: "refunded" });
     expect(tables.events).toEqual([expect.objectContaining({ type: "refunded", providerStatus: "REFUNDED", applied: true })]);
   });
 

@@ -7,7 +7,7 @@ const logger = createLogger("fx");
 // FX rates, and the record of which one a payment used
 //
 // Today every rate except USD/NGN comes from a static table
-// (NEAR_INTENTS_FX_RATES). That is fine as long as it is never silent: each
+// (FX_RATES). That is fine as long as it is never silent: each
 // payment records the rate it was priced at and where it came from, so a
 // disputed amount can be explained after the table has changed. When a live
 // source is added it returns an `asOf` time and `isStale` starts to matter.
@@ -28,7 +28,7 @@ export type FxRecord = {
 /** The configured static rate for a currency, as a record. Throws when there is none. */
 export function staticFx(currency: string): FxRecord {
   const cur = currency.toUpperCase();
-  const perUsd = config.nearIntents?.fxRates?.[cur];
+  const perUsd = config.fx?.rates?.[cur];
   if (!Number.isFinite(perUsd) || !perUsd || perUsd <= 0) throw new Error(`No FX rate for ${currency}`);
   return { currency: cur, perUsd, source: "static", asOf: null };
 }

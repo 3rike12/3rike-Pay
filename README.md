@@ -1,37 +1,35 @@
-# 3rike Pay: crypto invoicing on NEAR Intents
+# 3rike Pay: a WhatsApp wallet for Africa, with tokenized stocks on Base
 
-> **NEAR Hackathon submission, track: Real-World Money (`realworld`).**
->
 > **Base Builder Quest (Stocks Maxxing Season), track: Agentic Stock Finance.** See [docs/BASE_STOCKSMAXXING.md](docs/BASE_STOCKSMAXXING.md).
 
-**What it is.** A WhatsApp wallet for people and small merchants in Africa. Anyone can **add money from any chain and token**, **request a payment** with a link or QR code, hold **one balance in their own currency (KES, TZS or NGN)**, and **cash out to a Nigerian bank account**. Every incoming payment lands as **USDC** in a treasury, routed by **NEAR Intents**, so nobody has to run a wallet, bridge or reconciliation per chain. (A merchant can also issue invoices; a top-up is just an invoice you pay yourself.)
+**What it is.** A WhatsApp wallet for people and small merchants in Africa. Anyone can **add money from any chain and token**, **request a payment** with a link or QR code, hold **one balance in their own currency (KES, TZS or NGN)**, **cash out to a Nigerian bank account**, and **buy tokenized US stocks on Base** after an AI assistant has researched them. Every incoming payment lands as **USDC on Base** in a treasury, so nobody has to run a wallet or bridge anything.
 
-**Problem.** Small merchants in Africa get paid by people who hold money on different chains and in different tokens. Supporting each chain means a wallet, a bridge and a reconciliation process per chain.
+**How money moves in.** Every payment, invoice or top-up, goes through [Relay](https://relay.link):
+- A quote with `useDepositAddress` turns "customer holds token X on chain Y" into "treasury receives USDC on Base", with one strict deposit address per invoice. (`src/services/relay.ts`)
+- The quote is `EXACT_OUTPUT`: the merchant receives exactly the invoice value, and the customer's input absorbs the fee. A $1 bridge costs about 2 cents, so there is no large minimum.
+- Settlement is by polling Relay's status endpoint; `SUCCESS` credits the merchant ledger, a refund or failure is shown to the customer. (`src/services/cryptoInvoice.ts`)
+- No API key is needed. `RELAY_API_KEY` only raises the rate limit.
 
-**How NEAR is used.** Every payment, invoice or top-up, goes through NEAR Intents:
-- **1Click API (NEAR Intents)** turns "customer holds token X on chain Y" into "merchant receives USDC", with one quote and one deposit address per invoice. (`src/services/nearIntents.ts`)
-- The quote is `EXACT_OUTPUT`: the merchant receives exactly the invoice value, and the customer's input absorbs slippage.
-- Settlement is by polling 1Click `/v0/status`; `SUCCESS` credits the merchant ledger, `REFUNDED` and `FAILED` are shown to the customer. (`src/services/cryptoInvoice.ts`)
-- The treasury can be a **NEAR Intents account** (`NEAR_INTENTS_RECIPIENT=treasury.near`, `NEAR_INTENTS_RECIPIENT_TYPE=INTENTS`), which is cheaper than delivering to an EVM address.
+**Stocks and the assistant.** `price of tesla` sends a chart, `buy 5000 of tesla` shows every cost and waits for a typed YES, `my stocks` shows profit and loss, `watch tesla 3%` sends a price alert, and a research assistant (read-only tools, every number checked against its sources) answers questions and prepares orders. Orders go through the 0x Swap API on Base from the Privy treasury wallet. Details: [docs/BASE_STOCKSMAXXING.md](docs/BASE_STOCKSMAXXING.md).
 
 ## Try it (no WhatsApp, no API keys, no funds)
 
-Requires Node 18+. Steps 1 to 5 only call the public 1Click API (quotes mint a deposit address; nothing moves until someone sends funds).
+Requires Node 18+. Steps 1 to 5 only call the public Relay API (quotes mint a deposit address; nothing moves until someone sends funds).
 
 1. `npm install`
 2. `cp .env.example .env` then set two values in `.env`:
    - `DATABASE_URL=file:./prisma/dev.db`
-   - `NEAR_INTENTS_RECIPIENT=<an address you control>` (an `0x...` EVM address, or a NEAR account for an Intents treasury)
+   - `RELAY_RECIPIENT=<an address you control>` (an `0x...` address on Base)
 3. `npm run db:generate:sqlite && npm run db:push:sqlite`
 4. In one terminal run `npm run dev` (API); in another run `npm run dev:web` (Vite site).
-5. `npm run demo:invoice` prints a reference. Open `http://localhost:5173/pay/<reference>`, choose **USDC on arb**, then press **Get payment details**. The page shows the amount, network, deposit address, QR code, and payment status.
+5. `npm run demo:invoice` prints a reference. Open `http://localhost:5173/pay/<reference>`, choose **USDC on arb** (or ETH on base), then press **Get payment details**. The page shows the amount, network, deposit address, QR code, and payment status.
 6. *(Optional, real money, about $3.50)* Send exactly the amount shown, on the network shown, to the address. See: the tracker moves to "Payment received, converting" and then **Paid**; the merchant's ledger balance increases. Check with `npm run treasury:report`.
 
 ### Or with Docker (API + Redis + Postgres, one command)
 
 1. `cp .env.example .env`, then set in `.env`:
    - `DATABASE_URL=postgresql://threerike:threerike@postgres:5432/threerike_pay`
-   - `NEAR_INTENTS_RECIPIENT=<an address you control>`
+   - `RELAY_RECIPIENT=<an address you control>`
    - `COMPOSE_FILE=docker-compose.yml:docker-compose.local.yml` (publishes ports on your machine)
 2. `docker compose --profile local-db up --build` (wait until `docker compose ps` shows the app as healthy)
 3. `docker compose exec app node dist/cli/demoInvoice.js` prints a reference. With the Vite site running locally, open `http://localhost:5173/pay/<reference>` to view the payment page.
@@ -60,15 +58,14 @@ The API already permits browser cross-origin requests. WhatsApp invoice links us
 
 Other checks:
 - `npm test` : the unit tests (the 6 that need a local Redis skip themselves when none is running).
-- `npm run demo:probe` : prints the live token list and a live quote from the 1Click API, no server needed.
 - Other currencies: `npm run demo:invoice -- NGN 20000`.
-- There is **no testnet** for NEAR Intents, so step 6 uses mainnet with a small amount.
+- Relay's quotes are for mainnet, so step 6 uses a small amount of real money.
 
 ### Add money (top-up)
 
 `/topup 13000` (or the "Add money" menu row) creates a pay link for the merchant
-themselves. They pay from any wallet on any chain, NEAR Intents settles it to
-USDC in the treasury, and their balance is credited when it lands. A top-up is
+themselves. They pay from any wallet on any chain, Relay settles it to
+USDC on Base in the treasury, and their balance is credited when it lands. A top-up is
 an invoice paid by its own merchant, so it reuses the pay page, the payment
 tracking and the settle path, minus the platform fee.
 
@@ -94,35 +91,18 @@ Set `TODEN_SECRET_KEY` (the workflow id is in `src/config/toden.json`) and payou
 (`POST /webhook/toden`, `X-Myaza-Signature-V2`, secret `TODEN_WEBHOOK_SECRET`)
 marks the merchant verified or tells them why not. Unset, KYC is skipped.
 
-## What was built during the hackathon (and what was already here)
+## How the code is laid out
 
-**Baseline (before the hackathon, commit `28cf5b5`, 16 Oct 2026):** a WhatsApp payment bot with Flutterwave mobile-money collections, AutoRamp bank transfers, a multi-currency ledger, merchant profiles, products and invoices.
+- `src/services/relay.ts`, `src/rails/relay.ts`: money in and crypto payouts (quotes, status, token list)
+- `src/services/cryptoInvoice.ts`, `src/api/pay.ts`, `web/src/pay`: the invoice, the pay page and its API
+- `src/rails/`: every provider (Relay, AutoRamp) reports progress in its own words; one state machine maps them onto seven shared states (`created`, `awaiting_funds`, `processing`, `settled`, `refunded`, `failed`, `expired`), so a duplicate webhook is a no-op
+- `src/services/treasury.ts`, `withdrawal.ts`, `privySigner.ts`, `cashout.ts`: treasury accounting, crypto withdrawals, bank cash-out
+- `src/bot/stocks.ts`, `src/services/stock*.ts`, `src/services/agent/`: tokenized stocks and the research assistant
+- `evals/`, `scripts/eval-agent.ts`: accuracy cases for the assistant
 
-**Built for the hackathon (NEAR work only):**
-- `src/services/nearIntents.ts` : 1Click client (quotes, status, token list, fiat pricing, token resolution)
-- `src/services/cryptoInvoice.ts` : create a crypto payment for an invoice, poll and settle it
-- `src/api/pay.ts` + `web/src/pay` : the React/Wagmi customer payment page and its API
-- `src/services/treasury.ts`, `src/services/withdrawal.ts` : treasury accounting and crypto withdrawals
-- `src/services/privySigner.ts` : Privy server wallet that signs treasury payouts (USDC on Base)
-- `src/services/cashout.ts` : cash out the balance to a Nigerian bank through AutoRamp, ledger-first and reversible
-- `src/services/kyc.ts`, `src/services/toden.ts` : basic identity check (Toden hosted link), idempotent webhook handling
-- `/topup` (add money from any chain), one balance currency per person, a consumer path that needs no shop
-- `src/cli/demoInvoice.ts`, `scripts/probe-near-intents.js`, `scripts/treasury-report.ts`, `scripts/pending-cashouts.ts`
-- `vercel.json`, `scripts/vercel-build.js` : the pay page hosted on its own domain
-- Tests: `tests/nearIntents`, `withdrawal`, `cashout`, `kyc`, `toden`, `privySigner`, `cryptoInvoice`, `cryptoQueue`, `cryptoSweep`, `payPage`, `configRecipient` and the bot flow tests
-- Bot: invoices issue a crypto pay link when `PUBLIC_BASE_URL` is set; mobile money and the legacy Nigerian banking features are off by default (`MOBILE_MONEY_ENABLED`, `LEGACY_BANKING_ENABLED`).
+**How a payment is detected.** Relay has no webhooks, so we poll its status endpoint. With `REDIS_URL` set, a BullMQ queue (`src/services/cryptoQueue.ts`) owns this: one self-rescheduling job per invoice, retries with back-off, a rate limiter, and a repeating sweep that re-adds any invoice that lost its job. Without Redis an in-process timer chain and sweeper do the same job.
 
-**Rails.** Every provider (1Click, AutoRamp) reports progress in its own words. `src/rails/` translates them into seven shared states (`created`, `awaiting_funds`, `processing`, `settled`, `refunded`, `failed`, `expired`) and one state machine decides which reports may move a payment, so a duplicate webhook is a no-op and a contradictory one (the bank says "failed" after it paid) is refused instead of paying the user twice. Each report is stored in `RailEvent` against a `PaymentIntent`. Each rail declares its own limits (`RAIL_1CLICK_MIN_USD`, `RAIL_AUTORAMP_MAX_USD`, see `.env.example`), and flows ask the rails whether an amount can be carried instead of hardcoding a minimum. A new provider is a new file in `src/rails/` plus a registry entry.
-
-**Direct USDC (off by default).** Set `DIRECT_USDC_ENABLED=true` and a `TREASURY_ADDRESS` you control. A customer who already holds USDC on Base then pays the treasury with no swap, so no 1Click fee or minimum. Each open invoice is identified by an exact tagged amount (a few micro-USDC added), and a scanner settles the invoice when that exact amount arrives. Details and limits: `docs/proposals/composable-rails.md`.
-
-**Integer money migration.** Balances are also stored in whole minor units. `npm run money:minor` checks the two agree; `npm run money:minor -- --backfill` fills rows written before this. Once the report shows no drift, set `MONEY_READS=minor` to read and check balances in whole minor units (a wallet that still disagrees falls back to the float and is logged). Live FX: `FX_LIVE_SOURCES=autoramp` (default) gives USD/NGN a live rate for cash-outs, cached and age-limited; other currencies use the static table. Design and status: `docs/proposals/composable-rails.md`.
-
-**How a payment is detected.** NEAR Intents has no webhooks, so we poll its status endpoint. With `REDIS_URL` set, a BullMQ queue (`src/services/cryptoQueue.ts`) owns this: one self-rescheduling job per invoice, retries with back-off, a rate limiter, and a repeating sweep that re-adds any invoice that lost its job. Without Redis the same tracking runs in-process (`src/services/cryptoSweep.ts`), so no Redis is needed to try the project. Late payments on an already-expired invoice are still detected and settled.
-
-**Known limits.** Prices use a static FX table (`NEAR_INTENTS_FX_RATES`); origin chains are EVM only (the refund address must be valid on the customer's chain); every top-up gets its own deposit address (a permanent per-user address needs a 1Click partner key or Privy per-user wallets, which are not built); the payout flow has been tested with mocks, not yet with real money end to end.
-
-**Libraries, templates and AI assistance.** Third-party: Express, Prisma, BullMQ, ioredis, axios, `@privy-io/node`, WalletConnect's Ethereum provider (loaded by the pay page), the 1Click API, AutoRamp, Toden and the WhatsApp Cloud API. The pre-hackathon code (commit `28cf5b5`, tag `pre-hackathon`) is baseline. Much of the hackathon code was written with Claude Code (AI assistance) and reviewed by the team.
+**Known limits.** Prices use a static FX table (`FX_RATES`) unless AutoRamp supplies a live NGN rate; origin chains are EVM only (the refund address must be valid on the customer's chain); every top-up gets its own deposit address; a payer who already holds USDC on Base is not offered a swap (it is the treasury's own asset), so they pay with another token or chain.
 
 ---
 

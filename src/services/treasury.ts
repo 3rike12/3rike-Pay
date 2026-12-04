@@ -18,14 +18,14 @@ const logger = createLogger("treasury");
 // ============================================
 
 export function toUsd(amount: number, currency: string): number {
-  const rate = config.nearIntents.fxRates?.[currency.toUpperCase()];
+  const rate = config.fx.rates?.[currency.toUpperCase()];
   if (!rate || rate <= 0) throw new Error(`No FX rate for ${currency}`);
   return amount / rate;
 }
 
 /** USD -> amount in `currency` (inverse of toUsd). */
 export function fromUsd(usd: number, currency: string): number {
-  const rate = config.nearIntents.fxRates?.[currency.toUpperCase()];
+  const rate = config.fx.rates?.[currency.toUpperCase()];
   if (!rate || rate <= 0) throw new Error(`No FX rate for ${currency}`);
   return usd * rate;
 }
@@ -33,7 +33,7 @@ export function fromUsd(usd: number, currency: string): number {
 /** Show a USD-denominated limit in the user's balance currency at our configured FX rate. */
 export function formatUsdThreshold(usd: number, currency: string): string {
   const cur = currency.toUpperCase();
-  const rate = config.nearIntents.fxRates?.[cur];
+  const rate = config.fx.rates?.[cur];
   const localAmount = Math.ceil(fromUsd(usd, cur));
   const usdLabel = Number.isInteger(usd) ? String(usd) : usd.toFixed(2);
   const rateLabel = new Intl.NumberFormat("en-US", { maximumFractionDigits: 4 }).format(rate);

@@ -3,7 +3,7 @@ import request from "supertest";
 import express from "express";
 
 vi.mock("@/config", () => ({
-  config: { logLevel: "debug", redis: {}, app: { baseUrl: "https://pay.example.com" }, walletConnect: { projectId: "" }, nearIntents: {} },
+  config: { logLevel: "debug", redis: {}, app: { baseUrl: "https://pay.example.com" }, walletConnect: { projectId: "" }, relay: {} },
 }));
 const invoiceFind = vi.fn();
 const txFind = vi.fn();
@@ -11,15 +11,13 @@ vi.mock("@/db/prisma", () => ({
   prisma: { invoice: { findUnique: (...a: any[]) => invoiceFind(...a) }, transaction: { findUnique: (...a: any[]) => txFind(...a) } },
 }));
 const resolveOriginAsset = vi.fn();
-const submitDepositTx = vi.fn();
-vi.mock("@/services/nearIntents", () => ({
+vi.mock("@/services/relay", () => ({
   EVM_ADDRESS_RE: /^0x[a-fA-F0-9]{40}$/,
   walletChainIds: () => [8453],
-  nearIntents: {
-    isNearIntentsEnabled: () => true,
+  relay: {
+    isRelayEnabled: () => true,
     listPayableTokens: async () => [{ symbol: "USDT", blockchain: "base" }, { symbol: "USDC", blockchain: "arb" }],
     resolveOriginAsset: (...a: any[]) => resolveOriginAsset(...a),
-    submitDepositTx: (...a: any[]) => submitDepositTx(...a),
   },
 }));
 const createCryptoPayment = vi.fn();
@@ -126,12 +124,12 @@ describe("pay API: payment options", () => {
     delete (config as any).treasury;
   });
 
-  it("offers exactly the tokens 1Click can swap: no special USDC-on-Base entry", async () => {
+  it("offers exactly the tokens Relay can bridge: no special USDC-on-Base entry", async () => {
     const res = await request(app()).get("/api/pay/3RIKE-TEST-1");
     expect(res.body.tokens.map((t: any) => `${t.symbol}/${t.chain}`)).toEqual(["USDT/base", "USDC/arb"]);
   });
 
-  it("every token, USDC on Base included, is handed to 1Click as a swap (1Click decides what it supports)", async () => {
+  it("every token, USDC on Base included, is handed to Relay as a swap (Relay decides what it supports)", async () => {
     for (const [symbol, chain] of [["USDT", "base"], ["USDC", "arb"], ["USDC", "base"]]) {
       resolveOriginAsset.mockClear();
       await request(app()).post("/api/pay/3RIKE-TEST-1/quote").send({ symbol, chain });
@@ -140,11 +138,11 @@ describe("pay API: payment options", () => {
     expect(createCryptoPayment).toHaveBeenCalledWith(expect.not.objectContaining({ direct: true }));
   });
 
-  it("still tells 1Click about a swap payment's transaction", async () => {
-    txFind.mockResolvedValue({ metadata: { nearIntents: { depositAddress: "0xdep" } } });
-    submitDepositTx.mockResolvedValue({});
-    await request(app()).post("/api/pay/3RIKE-TEST-1/submit").send({ txHash: "0x" + "a".repeat(64) });
-    expect(submitDepositTx).toHaveBeenCalled();
+  it("accepts a deposit hash from an older page and says ok: Relay sees the deposit itself", async () => {
+    const res = await request(app()).post("/api/pay/3RIKE-TEST-1/submit").send({ txHash: "0x" + "a".repeat(64) });
+    expect(res.body).toEqual({ ok: true });
+    const bad = await request(app()).post("/api/pay/3RIKE-TEST-1/submit").send({ txHash: "nope" });
+    expect(bad.status).toBe(400);
   });
 
 });

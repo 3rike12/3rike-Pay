@@ -18,7 +18,7 @@ const logger = createLogger("crypto-queue");
 //   - The job re-schedules ITSELF (moveToDelayed) until the payment is paid,
 //     refunded or failed, so there is no chain of jobs to lose.
 //   - Errors are retried with exponential back-off; a rate limiter keeps us
-//     polite to the 1Click API.
+//     polite to the Relay API.
 //   - A repeating "sweep" job re-adds checks for any open invoice that has none
 //     (e.g. after a Redis flush), so nothing falls through.
 //   - It survives restarts and deploys, and several instances share the work.
@@ -151,7 +151,7 @@ export async function startCryptoQueue(options: QueueOptions = {}): Promise<bool
     connection,
     prefix,
     concurrency: options.concurrency ?? 5,
-    limiter: { max: 20, duration: 1_000 }, // stay polite to the 1Click API
+    limiter: { max: 20, duration: 1_000 }, // stay polite to the Relay API
   });
   worker.on("error", (e) => logger.error("Worker error", { error: e.message }));
   worker.on("failed", (job, e) => logger.warn("Check job failed", { job: job?.id, error: e.message }));

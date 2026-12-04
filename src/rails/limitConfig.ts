@@ -19,14 +19,13 @@ export function configuredLimits(railId: string): Limits {
   const own = c.rails?.[railId] ?? {};
   const treasury = c.treasury ?? {};
   switch (railId) {
-    case "1click":
+    case "relay":
       return {
-        // 1Click does not make small swaps worth quoting. This was the old TOPUP_MIN_USD.
-        minUsd: num(own.minUsd) ?? num(treasury.minTopUpUsd) ?? 5,
-        // The testnet demo network (Tidepool) is not capped.
-        maxUsd: c.nearIntents?.network === "tidepool" ? undefined : (num(own.maxUsd) ?? num(treasury.maxWithdrawUsd)),
+        // A $1 bridge costs about 2 cents through Relay, so the floor is one dollar.
+        minUsd: num(own.minUsd) ?? num(treasury.minTopUpUsd) ?? 1,
+        maxUsd: num(own.maxUsd) ?? num(treasury.maxWithdrawUsd),
       };
-    case "1click-payout":
+    case "relay-payout":
     case "autoramp":
       return {
         minUsd: num(own.minUsd) ?? num(treasury.minWithdrawUsd),

@@ -11,7 +11,7 @@ vi.mock("@/config", () => ({
       minWithdrawUsd: 5,
       maxWithdrawUsd: 2000,
     },
-    nearIntents: { originAsset: "nep141:usdc-base", fxRates: { USD: 1, KES: 130, NGN: 1500 } },
+    fx: { rates: { USD: 1, KES: 130, NGN: 1500 } },
   },
 }));
 

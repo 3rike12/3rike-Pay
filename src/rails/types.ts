@@ -3,7 +3,7 @@
 //
 // A "rail" is anything that moves money in or out of 3rike Pay: a swap
 // provider, a bank partner, a mobile-money gateway, a direct on-chain
-// transfer. Each provider reports progress in its own words (1Click says
+// transfer. Each provider reports progress in its own words (Relay says
 // PENDING_DEPOSIT, AutoRamp says offramp.failed). Settlement must not know
 // those words, so every provider maps onto the seven states below.
 // ============================================
@@ -64,7 +64,7 @@ export interface RailNeed {
 // Asking a rail to move money
 // --------------------------------------------
 
-/** Swap crypto on one chain or asset into another (1Click). Amounts are base units. */
+/** Swap crypto on one chain or asset into another (Relay). Amounts are base units. */
 export interface SwapRequest {
   kind: "swap";
   swapType: "EXACT_INPUT" | "EXACT_OUTPUT";
@@ -72,10 +72,7 @@ export interface SwapRequest {
   originAsset?: string;
   destinationAsset?: string;
   recipient?: string;
-  recipientType?: "INTENTS" | "DESTINATION_CHAIN";
   refundTo?: string;
-  /** Stellar and similar chains deposit to a shared address with a memo. */
-  depositMode?: "SIMPLE" | "MEMO";
   deadline: Date;
 }
 
@@ -107,12 +104,14 @@ export interface RailInstruction extends RailQuote {
   /** Where funds must be sent. */
   depositAddress: string;
   depositMemo?: string | null;
+  /** The provider's id for the order, needed to ask for its status (Relay). */
+  requestId?: string;
   /** The provider's untouched response, for audit and provider-specific fields. */
   raw: unknown;
 }
 
 export interface Rail {
-  /** Stable id, stored on the payment ("1click", "autoramp"). */
+  /** Stable id, stored on the payment ("relay", "autoramp"). */
   id: string;
   direction: RailDirection;
   /** Lower runs first when several rails fit. */

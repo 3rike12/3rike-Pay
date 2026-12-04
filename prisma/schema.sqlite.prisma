@@ -317,7 +317,7 @@ model PaymentIntent {
   direction String                       // in | out
   kind      String                       // invoice | topup | withdrawal | cashout
   userId    String?
-  rail      String                       // 1click | autoramp | ...
+  rail      String                       // relay | autoramp | ...
   railRef   String?
   state     String   @default("created") // created | awaiting_funds | processing | settled | refunded | failed | expired
   // Set while a direct USDC payment is open: the exact tagged amount that identifies it

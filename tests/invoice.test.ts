@@ -445,7 +445,7 @@ describe("settleInvoicePayment", () => {
     });
 
     const result = await settleInvoicePayment("3RIKE-20260930-ABC123", {
-      provider: "near-intents",
+      provider: "relay",
       crypto: { paidWith: "USDC on Base", txUrl: "https://basescan.org/tx/0x1" },
     });
 

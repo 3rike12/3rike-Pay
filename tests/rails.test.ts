@@ -1,6 +1,6 @@
 import { describe, it, expect, beforeEach } from "vitest";
 import { isFinal, transition, fromTransactionStatus } from "@/rails/state";
-import { mapOneClickStatus, summariseQuoteStatuses, oneClickRail } from "@/rails/oneClick";
+import { mapBridgeStatus, summariseQuoteStatuses, relayRail } from "@/rails/relay";
 import { mapOfframpEvent, autoRampOfframpRail } from "@/rails/autoRamp";
 import { registerRail, unregisterRail, selectRails, supports, listRails } from "@/rails/registry";
 import { registerBuiltInRails } from "@/rails";
@@ -49,19 +49,17 @@ describe("state machine", () => {
   });
 });
 
-describe("1Click mapping", () => {
-  it("maps every 1Click status", () => {
-    expect(mapOneClickStatus("PENDING_DEPOSIT")).toBe("awaiting_funds");
-    expect(mapOneClickStatus("INCOMPLETE_DEPOSIT")).toBe("awaiting_funds");
-    expect(mapOneClickStatus("KNOWN_DEPOSIT_TX")).toBe("processing");
-    expect(mapOneClickStatus("PROCESSING")).toBe("processing");
-    expect(mapOneClickStatus("SUCCESS")).toBe("settled");
-    expect(mapOneClickStatus("REFUNDED")).toBe("refunded");
-    expect(mapOneClickStatus("FAILED")).toBe("failed");
+describe("bridge status mapping", () => {
+  it("maps every status", () => {
+    expect(mapBridgeStatus("PENDING_DEPOSIT")).toBe("awaiting_funds");
+    expect(mapBridgeStatus("PROCESSING")).toBe("processing");
+    expect(mapBridgeStatus("SUCCESS")).toBe("settled");
+    expect(mapBridgeStatus("REFUNDED")).toBe("refunded");
+    expect(mapBridgeStatus("FAILED")).toBe("failed");
   });
 
   it("keeps waiting on a status it has not seen before", () => {
-    expect(mapOneClickStatus("SOMETHING_NEW")).toBe("awaiting_funds");
+    expect(mapBridgeStatus("SOMETHING_NEW")).toBe("awaiting_funds");
   });
 });
 
@@ -79,9 +77,9 @@ describe("summariseQuoteStatuses", () => {
   });
 
   it("is processing while any address is mid-swap", () => {
-    expect(summariseQuoteStatuses([s("REFUNDED"), s("KNOWN_DEPOSIT_TX")])).toMatchObject({
+    expect(summariseQuoteStatuses([s("REFUNDED"), s("PROCESSING")])).toMatchObject({
       state: "processing",
-      providerStatus: "KNOWN_DEPOSIT_TX",
+      providerStatus: "PROCESSING",
     });
   });
 
@@ -142,7 +140,7 @@ describe("registry and routing", () => {
   it("registers the built-in rails once, however often it is called", () => {
     registerBuiltInRails();
     registerBuiltInRails();
-    expect(listRails("in").filter((r) => r.id === oneClickRail.id)).toHaveLength(1);
+    expect(listRails("in").filter((r) => r.id === relayRail.id)).toHaveLength(1);
     expect(listRails("out").some((r) => r.id === "autoramp")).toBe(true);
   });
 

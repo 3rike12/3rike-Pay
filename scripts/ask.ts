@@ -45,7 +45,6 @@ import { renderResearch } from "@/services/stockResearch";
         positions: [{ ticker: "NVDA", name: nvda.name, shares: 2, weightPercent: 100, costUsd: 250, profitLossPercent: 8, heldDays: 12 }],
         positionCount: 1, largestPositionPercent: 100, largestPositionTicker: "NVDA", recurringBuys: [],
       }),
-      rebalance: async () => ({ status: "no_target" as const }),
       plans: async ({ budget: b, candidates }) =>
         buildPlans({ budget: b, minOrder: 650, candidates: candidates.map((c) => ({ ticker: c.ticker, volatility: "unknown" as const, currentWeightPercent: c.ticker === "NVDA" ? 100 : 0 })) }),
     },

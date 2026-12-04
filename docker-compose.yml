@@ -23,7 +23,7 @@
 # never set it yourself.
 #
 # Required environment: section 1 of .env.example is the minimum
-# (DATABASE_URL, PUBLIC_BASE_URL, the WHATSAPP_* values, NEAR_INTENTS_RECIPIENT,
+# (DATABASE_URL, PUBLIC_BASE_URL, the WHATSAPP_* values, RELAY_RECIPIENT,
 # TREASURY_ADDRESS); later sections switch on payouts, the Privy signer and KYC.
 #
 # On boot the app runs `prisma db push`, so DATABASE_URL must point at a

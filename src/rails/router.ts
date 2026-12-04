@@ -1,5 +1,5 @@
 import { registerRail, getRail, listRails, selectRails } from "@/rails/registry";
-import { oneClickPayoutRail, oneClickRail } from "@/rails/oneClick";
+import { relayPayoutRail, relayRail } from "@/rails/relay";
 import { autoRampOfframpRail } from "@/rails/autoRamp";
 import type { Rail, RailDirection, RailInstruction, RailNeed, RailRequest } from "@/rails/types";
 
@@ -16,7 +16,7 @@ let registered = false;
 export function ensureRails(): void {
   if (registered) return;
   registered = true;
-  for (const rail of [oneClickRail, oneClickPayoutRail, autoRampOfframpRail]) {
+  for (const rail of [relayRail, relayPayoutRail, autoRampOfframpRail]) {
     if (!getRail(rail.id)) registerRail(rail);
   }
 }
@@ -35,7 +35,7 @@ export function pickRail(direction: RailDirection, need: RailNeed = {}): Rail {
   return rail;
 }
 
-/** Look a rail up by the id stored on a payment ("1click", "autoramp"). */
+/** Look a rail up by the id stored on a payment ("relay", "autoramp"). */
 export function railById(id: string): Rail | undefined {
   ensureRails();
   return getRail(id);

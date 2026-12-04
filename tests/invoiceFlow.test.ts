@@ -6,7 +6,7 @@ vi.mock("@/config", () => ({
     features: { dryRun: false, mobileMoneyEnabled: true, invoicingEnabled: true },
     logLevel: "debug",
     whatsapp: { verifyToken: "test-verify-token" },
-    nearIntents: {},
+    relay: {},
   },
 }));
 
@@ -81,8 +81,8 @@ vi.mock("@/services/autoramp", () => ({
   },
 }));
 
-vi.mock("@/services/nearIntents", () => ({
-  nearIntents: { isNearIntentsEnabled: () => h.nearEnabled, resolveOriginAsset: vi.fn() },
+vi.mock("@/services/relay", () => ({
+  relay: { isRelayEnabled: () => h.nearEnabled, resolveOriginAsset: vi.fn() },
 }));
 
 vi.mock("@/services/cryptoInvoice", () => ({
@@ -931,7 +931,7 @@ describe("add money (top-up)", () => {
   });
 
   it("rejects amounts that are too small, too large, or not numbers", async () => {
-    expect(await say("/topup 100")).toContain("minimum top-up"); // 1Click's floor, owned by the rail
+    expect(await say("/topup 100")).toContain("minimum top-up"); // the rail's floor
     expect(await say("/topup 99999999")).toContain("maximum top-up");
     await say("/topup");
     expect(await say("lots")).toContain("doesn't look like an amount");

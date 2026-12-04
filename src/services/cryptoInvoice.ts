@@ -1,8 +1,8 @@
 import { Prisma } from "@prisma/client";
 import { config } from "@/config";
 import { prisma } from "@/db/prisma";
-import { nearIntents, evmChainIdFor, prettyOrigin, type PayableToken } from "@/services/nearIntents";
-import { oneClickEvent, summariseQuoteStatuses } from "@/rails/oneClick";
+import { relay, evmChainIdFor, prettyOrigin, type PayableToken } from "@/services/relay";
+import { bridgeEvent, summariseQuoteStatuses } from "@/rails/relay";
 import { initiateOn, pickRail } from "@/rails/router";
 import { checkLimits } from "@/rails/limits";
 import { formatUsdThreshold } from "@/services/treasury";
@@ -52,14 +52,9 @@ export function originMetaFor(token: PayableToken) {
   };
 }
 
-/** The default payment is whatever 1Click offers first of its preferences (see DEFAULT_ORIGIN_PREFERENCE); it differs from the USDC destination asset. */
+/** The default payment is whatever Relay offers first of our preferences (see DEFAULT_ORIGIN_PREFERENCE); it differs from the USDC destination asset. */
 export async function createDefaultCryptoPayment(merchantId: string, invoiceId: string) {
-  if (config.nearIntents.network === "tidepool") {
-    // A Tidepool quote needs the payer's wallet as refundTo. The pay page
-    // creates it after the buyer connects, rather than pre-quoting here.
-    throw new Error("Tidepool quotes are created after the buyer connects a wallet.");
-  }
-  const token = await nearIntents.resolveDefaultOrigin();
+  const token = await relay.resolveDefaultOrigin();
   if (!token) throw new Error("The default payment token is unavailable.");
   return createCryptoPayment({
     merchantId,
@@ -71,7 +66,7 @@ export async function createDefaultCryptoPayment(merchantId: string, invoiceId: 
 }
 
 /**
- * Create a crypto payment for an invoice via NEAR Intents.
+ * Create a crypto payment for an invoice via Relay.
  *
  * Same ordering rule as the Flutterwave path: persist the Transaction row
  * BEFORE anything can settle it. The buyer pays `quote.amountInFormatted` of
@@ -90,7 +85,7 @@ export async function createCryptoPayment(params: {
   /** Token/chain details a wallet needs to build the transfer. */
   originMeta?: Record<string, unknown>;
 }) {
-  if (!nearIntents.isNearIntentsEnabled()) {
+  if (!relay.isRelayEnabled()) {
     throw new Error("Crypto payments are not enabled yet.");
   }
 
@@ -104,8 +99,8 @@ export async function createCryptoPayment(params: {
   const reference = invoice.reference;
   let transaction = await prisma.transaction.findUnique({ where: { reference } });
 
-  const existing = (transaction?.metadata as any)?.nearIntents;
-  const wantedOrigin = params.originAsset ?? config.nearIntents.originAsset;
+  const existing = (transaction?.metadata as any)?.bridge;
+  const wantedOrigin = params.originAsset ?? config.relay.originAsset;
   if (
     existing?.depositAddress &&
     existing.originAsset === wantedOrigin &&
@@ -133,9 +128,9 @@ export async function createCryptoPayment(params: {
   }
 
   const prior: Array<Record<string, unknown>> =
-    (transaction.metadata as any)?.nearQuotes ??
+    (transaction.metadata as any)?.bridgeQuotes ??
     (existing?.depositAddress
-      ? [{ depositAddress: existing.depositAddress, depositMemo: existing.depositMemo ?? null }]
+      ? [{ depositAddress: existing.depositAddress, requestId: existing.requestId ?? null }]
       : []);
   if (prior.length >= MAX_QUOTES_PER_INVOICE) {
     throw new Error("Too many payment changes for this invoice. Please reload the page and keep your current choice.");
@@ -148,9 +143,9 @@ export async function createCryptoPayment(params: {
   }
 
   const deadline = new Date(Date.now() + INVOICE_TTL_MINUTES * 60 * 1000);
-  const amountOut = nearIntents.fiatToDestinationUnits(invoice.amount, invoice.currency);
-  // 1Click does not make small swaps worth quoting (its minimum is $5 unless configured otherwise). Refuse here, with a
-  // plain reason, rather than let the payer reach a quote that fails. Every route that creates a payment passes through.
+  const amountOut = relay.fiatToDestinationUnits(invoice.amount, invoice.currency);
+  // Refuse a payment that is too small to bridge here, with a plain reason, rather than let the payer reach a quote that
+  // fails. Every route that creates a payment passes through.
   const usd = Number(amountOut) / 10 ** (config.treasury?.tokenDecimals ?? 6);
   const limits = checkLimits("in", { kind: "swap", usd });
   // Said in the invoice's own currency (the dollar figure follows in brackets), falling back to dollars with no FX rate.
@@ -180,17 +175,17 @@ export async function createCryptoPayment(params: {
   });
 
   const details = {
-    provider: "1click",
+    provider: "relay",
     depositAddress: instruction.depositAddress,
-    depositMemo: instruction.depositMemo ?? null,
+    requestId: instruction.requestId ?? null,
     amountIn: instruction.amountIn,
     amountInFormatted: instruction.amountInFormatted ?? null,
     amountOut: instruction.amountOut,
-    originAsset: params.originAsset ?? config.nearIntents.originAsset,
+    originAsset: params.originAsset ?? config.relay.originAsset,
     originLabel: params.originLabel ?? null,
     refundTo: refundTo ?? null,
     origin: params.originMeta ?? null,
-    // The invoice's own TTL, not 1Click's quote lifetime (which can be days).
+    // The invoice's own TTL.
     deadline: deadline.toISOString(),
     // The rate this invoice was priced at, and where it came from.
     fx: invoice.currency.toUpperCase() === "USD" ? null : fxOrNull(invoice.currency),
@@ -208,13 +203,13 @@ export async function createCryptoPayment(params: {
       metadata: {
         ...((transaction.metadata as Record<string, unknown>) || {}),
         invoiceId: invoice.id,
-        provider: "near-intents",
-        nearIntents: details,
-        nearQuotes: [
+        provider: "relay",
+        bridge: details,
+        bridgeQuotes: [
           ...prior,
           {
             depositAddress: details.depositAddress,
-            depositMemo: details.depositMemo,
+            requestId: details.requestId,
             provider: details.provider,
             originLabel: details.originLabel,
             amountInFormatted: details.amountInFormatted,
@@ -229,7 +224,7 @@ export async function createCryptoPayment(params: {
   return { invoice: pending, reference, ...details };
 }
 
-/** Write what 1Click reported into the payment's event history. Best effort: never blocks settlement. */
+/** Write what Relay reported into the payment's event history. Best effort: never blocks settlement. */
 function trackRail(
   reference: string,
   merchantId: string | undefined,
@@ -240,7 +235,7 @@ function trackRail(
     reference,
     kind: "invoice",
     direction: "in",
-    rail: "1click",
+    rail: "relay",
     userId: merchantId,
     initialState,
     event,
@@ -265,23 +260,23 @@ async function recordReceipt(reference: string, receipt: Record<string, unknown>
   });
 }
 
-async function recordNearStatus(reference: string, nearStatus: string) {
+async function recordBridgeStatus(reference: string, bridgeStatus: string) {
   const tx = await prisma.transaction.findUnique({ where: { reference } });
   if (!tx) return;
   await prisma.transaction.update({
     where: { reference },
-    data: { metadata: { ...((tx.metadata as Record<string, unknown>) || {}), nearStatus } as Prisma.InputJsonValue },
+    data: { metadata: { ...((tx.metadata as Record<string, unknown>) || {}), bridgeStatus } as Prisma.InputJsonValue },
   });
 }
 
 /**
- * Poll 1Click once (when the invoice is still open) and settle/fail it.
+ * Poll Relay once (when the invoice is still open) and settle/fail it.
  * Returns a state precise enough for a buyer-facing page: a refund is not the
  * same as a failure.
  */
 export async function getCryptoPaymentState(
   reference: string
-): Promise<{ state: CryptoPayState; nearStatus?: string }> {
+): Promise<{ state: CryptoPayState; bridgeStatus?: string }> {
   const invoice = await getInvoiceByReference(reference);
   if (!invoice) return { state: "unknown" };
   if (invoice.status === INVOICE_STATUS.PAID) return { state: "paid" };
@@ -295,19 +290,19 @@ export async function getCryptoPaymentState(
   const meta = (transaction?.metadata as any) || {};
 
   if (invoice.status === INVOICE_STATUS.FAILED) {
-    return { state: meta.nearStatus === "REFUNDED" ? "refunded" : "failed", nearStatus: meta.nearStatus };
+    return { state: meta.bridgeStatus === "REFUNDED" ? "refunded" : "failed", bridgeStatus: meta.bridgeStatus };
   }
 
-  type QuoteEntry = { depositAddress: string; depositMemo?: string | null; provider?: string };
-  const allQuotes: QuoteEntry[] = meta.nearQuotes ?? (meta.nearIntents?.depositAddress ? [meta.nearIntents] : []);
+  type QuoteEntry = { depositAddress: string; requestId?: string | null; provider?: string };
+  const allQuotes: QuoteEntry[] = meta.bridgeQuotes ?? (meta.bridge?.depositAddress ? [meta.bridge] : []);
   if (allQuotes.length === 0) return { state: "unknown" };
 
   const quotes = allQuotes;
 
-  // Poll every 1Click deposit address this invoice ever minted: the customer
+  // Poll every deposit address this invoice ever minted: the customer
   // may have paid an earlier one before changing their selection.
   const results = await Promise.allSettled(
-    quotes.map((q) => nearIntents.getStatus(q.depositAddress, q.depositMemo ?? undefined))
+    quotes.map((q) => (q.requestId ? relay.getStatus(q.requestId) : Promise.reject(new Error("no request id"))))
   );
   const statuses = results.map((r) => (r.status === "fulfilled" ? r.value : null));
   // What the payment's deposit addresses say, together, in canonical terms.
@@ -329,16 +324,16 @@ export async function getCryptoPaymentState(
       txUrl: typeof tx?.explorerUrl === "string" && tx.explorerUrl.startsWith("https://") ? tx.explorerUrl : null,
     };
     if (wasExpired) logger.warn("Late payment on an expired invoice - settling it", { reference });
-    await settleInvoicePayment(reference, { source: "near_poll", provider: "near-intents", nearIntents: success, crypto });
+    await settleInvoicePayment(reference, { source: "relay_poll", provider: "relay", bridge: success, crypto });
     await prisma.transaction.updateMany({ where: { reference }, data: { status: "completed" } });
     await recordReceipt(reference, crypto);
-    await trackRail(reference, invoice.merchantId, oneClickEvent(success, tx?.hash ?? undefined), wasExpired ? "expired" : "awaiting_funds");
-    return { state: "paid", nearStatus: success.status };
+    await trackRail(reference, invoice.merchantId, bridgeEvent(success, tx?.hash ?? undefined), wasExpired ? "expired" : "awaiting_funds");
+    return { state: "paid", bridgeStatus: success.status };
   }
 
   if (summary.state === "processing") {
     await trackRail(reference, invoice.merchantId, { type: "processing", providerStatus: summary.providerStatus ?? "PROCESSING" });
-    return { state: "processing", nearStatus: summary.providerStatus };
+    return { state: "processing", bridgeStatus: summary.providerStatus };
   }
 
   if (wasExpired) return { state: "expired" };
@@ -346,12 +341,12 @@ export async function getCryptoPaymentState(
   // Refunded/failed only when EVERY address is dead - one unused or expired
   // quote must not fail an invoice that still has a live one.
   if (summary.state === "refunded" || summary.state === "failed") {
-    const nearStatus = summary.providerStatus!;
-    await recordNearStatus(reference, nearStatus);
-    await failInvoicePayment(reference, nearStatus);
+    const bridgeStatus = summary.providerStatus!;
+    await recordBridgeStatus(reference, bridgeStatus);
+    await failInvoicePayment(reference, bridgeStatus);
     await prisma.transaction.updateMany({ where: { reference }, data: { status: "failed" } });
-    await trackRail(reference, invoice.merchantId, { type: summary.state, providerStatus: nearStatus });
-    return { state: summary.state, nearStatus };
+    await trackRail(reference, invoice.merchantId, { type: summary.state, providerStatus: bridgeStatus });
+    return { state: summary.state, bridgeStatus };
   }
 
   // Nothing paid and the window has closed.
@@ -364,10 +359,10 @@ export async function getCryptoPaymentState(
     return { state: "expired" };
   }
 
-  return { state: "awaiting_payment", nearStatus: summary.providerStatus };
+  return { state: "awaiting_payment", bridgeStatus: summary.providerStatus };
 }
 
-/** Poll 1Click once and settle/fail the invoice. */
+/** Poll Relay once and settle/fail the invoice. */
 export async function verifyCryptoPayment(
   reference: string
 ): Promise<"settled" | "failed" | "pending" | "unknown"> {

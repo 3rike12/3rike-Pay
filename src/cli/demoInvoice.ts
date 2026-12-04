@@ -8,7 +8,7 @@ import { prisma } from "@/db/prisma";
 import { config } from "@/config";
 import { createDraftInvoice, issueInvoice } from "@/services/invoice";
 import { createDefaultCryptoPayment } from "@/services/cryptoInvoice";
-import { nearIntents } from "@/services/nearIntents";
+import { relay } from "@/services/relay";
 
 (async () => {
   const currency = (process.argv[2] || "RWF").toUpperCase();
@@ -46,7 +46,7 @@ import { nearIntents } from "@/services/nearIntents";
   await issueInvoice(invoice.id, merchant.id);
 
   // Same as the bot: initiate the default payment so the link opens ready.
-  if (nearIntents.isNearIntentsEnabled()) {
+  if (relay.isRelayEnabled()) {
     await createDefaultCryptoPayment(merchant.id, invoice.id).catch((e) =>
       console.warn("Could not pre-create the payment (the page will request one):", e.message)
     );

@@ -2,7 +2,7 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 
 const cfg: any = vi.hoisted(() => ({
   logLevel: "silent",
-  nearIntents: { fxRates: { USD: 1, KES: 130, NGN: 1500 } },
+  fx: { rates: { USD: 1, KES: 130, NGN: 1500 } },
   stocks: { minOrderUsd: 5, maxOrderUsd: 500, maxSlippageBps: 100, maxPriceImpactBps: 150 },
 }));
 vi.mock("@/config", () => ({ config: cfg }));

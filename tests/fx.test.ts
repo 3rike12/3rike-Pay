@@ -1,13 +1,12 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 
-const cfg: any = vi.hoisted(() => ({ logLevel: "silent", nearIntents: { fxRates: { USD: 1, KES: 130, NGN: 1500 } } }));
+const cfg: any = vi.hoisted(() => ({ logLevel: "silent", fx: { rates: { USD: 1, KES: 130, NGN: 1500 } } }));
 vi.mock("@/config", () => ({ config: cfg }));
 
 import { staticFx, liveFx, isStale, usdAt, getFx, registerFxProvider, unregisterFxProvider, resetFxCache, type FxProvider } from "@/services/fx";
 
 beforeEach(() => {
-  cfg.nearIntents = { fxRates: { USD: 1, KES: 130, NGN: 1500 } };
-  cfg.fx = { liveSources: ["test"], cacheSeconds: 300, maxAgeSeconds: 900, maxDeviation: 0.25 };
+  cfg.fx = { rates: { USD: 1, KES: 130, NGN: 1500 }, liveSources: ["test"], cacheSeconds: 300, maxAgeSeconds: 900, maxDeviation: 0.25 };
   resetFxCache();
   unregisterFxProvider("test");
 });
@@ -19,9 +18,9 @@ describe("fx records", () => {
 
   it("refuses a currency with no rate rather than guessing", () => {
     expect(() => staticFx("XYZ")).toThrow("No FX rate for XYZ");
-    cfg.nearIntents = { fxRates: { KES: 0 } };
+    cfg.fx = { ...cfg.fx, rates: { KES: 0 } };
     expect(() => staticFx("KES")).toThrow("No FX rate");
-    cfg.nearIntents = {};
+    cfg.fx = { ...cfg.fx, rates: undefined };
     expect(() => staticFx("KES")).toThrow("No FX rate");
   });
 
@@ -125,13 +124,13 @@ describe("getFx", () => {
 
   it("is off when no sources are enabled", async () => {
     const fetch = provider(async () => 1600);
-    cfg.fx = { liveSources: [] };
+    cfg.fx = { ...cfg.fx, liveSources: [] };
     expect((await getFx("NGN", T0)).source).toBe("static");
     expect(fetch).not.toHaveBeenCalled();
   });
 
   it("uses the table when a source is enabled but not registered", async () => {
-    cfg.fx = { liveSources: ["nobody"] };
+    cfg.fx = { ...cfg.fx, liveSources: ["nobody"] };
     expect((await getFx("NGN", T0)).source).toBe("static");
   });
 
@@ -140,7 +139,7 @@ describe("getFx", () => {
   });
 
   it("accepts any live rate when the table has nothing to compare it with", async () => {
-    cfg.nearIntents = { fxRates: { USD: 1 } };
+    cfg.fx = { ...cfg.fx, rates: { USD: 1 } };
     provider(async () => 99999);
     expect((await getFx("NGN", T0)).perUsd).toBe(99999);
   });

@@ -8,7 +8,7 @@ import PayPage from "./PayPage";
 import "@/styles/pay.css";
 
 type PayData = {
-  merchant: string; amount: number; currency: string; status: string; enabled: boolean; network: string;
+  merchant: string; amount: number; currency: string; status: string; enabled: boolean;
   reference: string;
   walletChainIds?: number[];
   walletConnectProjectId?: string | null;

@@ -6,7 +6,8 @@ vi.mock("@/config", () => ({
     redis: {},
     // Most tests here are about payments in general, so invoicing is on; the pause has its own tests below.
     features: { invoicingEnabled: true },
-    nearIntents: { originAsset: "nep141:usdc-base", fxRates: { RWF: 1450 } },
+    relay: { originAsset: "8453:0xusdc" },
+    fx: { rates: { RWF: 1450 } },
     treasury: { address: "0x2527D02599Ba641c19FEa793cD0F167589a0f10D", tokenDecimals: 6 },
   },
 }));
@@ -14,7 +15,7 @@ vi.mock("@/config", () => ({
 const getStatus = vi.fn();
 const resolveDefaultOrigin = vi.fn();
 const requestQuote = vi.fn();
-vi.mock("@/services/nearIntents", () => ({
+vi.mock("@/services/relay", () => ({
   EVM_CHAIN_IDS: { base: 8453 },
   prettyOrigin: (l?: string) => {
     if (!l) return "";
@@ -22,10 +23,10 @@ vi.mock("@/services/nearIntents", () => ({
     return c ? `${t} on ${({ arb: "Arbitrum", base: "Base" } as Record<string, string>)[c] ?? c}` : l;
   },
   evmChainIdFor: (chain: string) => ({ base: 8453, arb: 42161, eth: 1 } as Record<string, number>)[chain],
-  nearIntents: {
+  relay: {
     getStatus: (...a: any[]) => getStatus(...a),
     requestQuote: (...a: any[]) => requestQuote(...a),
-    isNearIntentsEnabled: () => true,
+    isRelayEnabled: () => true,
     resolveDefaultOrigin: (...a: any[]) => resolveDefaultOrigin(...a),
     // The real conversion, at the test config's rate of 1,450 RWF to the dollar, in 6-decimal USDC units.
     fiatToDestinationUnits: (amount: number) => String(Math.round((amount / 1450) * 1e6)),
@@ -65,7 +66,7 @@ vi.mock("@/rails/settlement", () => ({ recordRailEvent: (...a: any[]) => (record
 import { getCryptoPaymentState, createCryptoPayment, createDefaultCryptoPayment, scheduleCryptoVerification, setVerificationScheduler } from "@/services/cryptoInvoice";
 
 const openInvoice = (over: Record<string, unknown> = {}) => ({ id: "inv1", status: "pending_payment", expiresAt: new Date(Date.now() + 600_000), ...over });
-const twoQuotes = { nearQuotes: [{ depositAddress: "0xA" }, { depositAddress: "0xB" }] };
+const twoQuotes = { bridgeQuotes: [{ depositAddress: "0xA", requestId: "rA" }, { depositAddress: "0xB", requestId: "rB" }] };
 
 beforeEach(() => {
   vi.clearAllMocks();
@@ -73,20 +74,20 @@ beforeEach(() => {
   txFind.mockResolvedValue({ metadata: twoQuotes });
 });
 
-describe("getCryptoPaymentState records what 1Click reported", () => {
+describe("getCryptoPaymentState records what Relay reported", () => {
   it("records a settled payment with the deposit tx as its dedupe key", async () => {
     getStatus.mockResolvedValue({
       status: "SUCCESS",
       swapDetails: { originChainTxHashes: [{ hash: "0xabc", explorerUrl: "https://x.io/0xabc" }] },
     });
-    txFind.mockResolvedValue({ metadata: { nearQuotes: [{ depositAddress: "0xA" }] } });
+    txFind.mockResolvedValue({ metadata: { bridgeQuotes: [{ depositAddress: "0xA", requestId: "rA" }] } });
     await getCryptoPaymentState("ref");
     expect(recordRailEvent).toHaveBeenCalledWith(
       expect.objectContaining({
         reference: "ref",
         kind: "invoice",
         direction: "in",
-        rail: "1click",
+        rail: "relay",
         event: expect.objectContaining({ type: "settled", providerStatus: "SUCCESS", dedupeKey: "0xabc" }),
       })
     );
@@ -120,7 +121,7 @@ describe("getCryptoPaymentState records what 1Click reported", () => {
 
 describe("getCryptoPaymentState (all quotes)", () => {
   it("settles when an EARLIER quote's address was the one paid", async () => {
-    getStatus.mockImplementation(async (addr: string) => ({ status: addr === "0xA" ? "SUCCESS" : "PENDING_DEPOSIT" }));
+    getStatus.mockImplementation(async (id: string) => ({ status: id === "rA" ? "SUCCESS" : "PENDING_DEPOSIT" }));
     const r = await getCryptoPaymentState("ref");
     expect(r.state).toBe("paid");
     expect(settle).toHaveBeenCalledOnce();
@@ -129,7 +130,7 @@ describe("getCryptoPaymentState (all quotes)", () => {
 
   it("hands the merchant message and the receipt what was actually paid, with the tx link", async () => {
     txFind.mockResolvedValue({
-      metadata: { nearQuotes: [{ depositAddress: "0xA", originLabel: "USDC on arb", amountInFormatted: "3.49" }] },
+      metadata: { bridgeQuotes: [{ depositAddress: "0xA", requestId: "rA", originLabel: "USDC on arb", amountInFormatted: "3.49" }] },
     });
     getStatus.mockResolvedValue({
       status: "SUCCESS",
@@ -151,7 +152,7 @@ describe("getCryptoPaymentState (all quotes)", () => {
   });
 
   it("drops a non-https explorer link rather than showing it", async () => {
-    txFind.mockResolvedValue({ metadata: { nearQuotes: [{ depositAddress: "0xA", originLabel: "USDC on base" }] } });
+    txFind.mockResolvedValue({ metadata: { bridgeQuotes: [{ depositAddress: "0xA", requestId: "rA", originLabel: "USDC on base" }] } });
     getStatus.mockResolvedValue({
       status: "SUCCESS",
       swapDetails: { originChainTxHashes: [{ hash: "0x1", explorerUrl: "javascript:alert(1)" }] },
@@ -161,13 +162,13 @@ describe("getCryptoPaymentState (all quotes)", () => {
   });
 
   it("reports processing while any deposit is in flight", async () => {
-    getStatus.mockImplementation(async (addr: string) => ({ status: addr === "0xB" ? "PROCESSING" : "PENDING_DEPOSIT" }));
+    getStatus.mockImplementation(async (id: string) => ({ status: id === "rB" ? "PROCESSING" : "PENDING_DEPOSIT" }));
     expect((await getCryptoPaymentState("ref")).state).toBe("processing");
     expect(settle).not.toHaveBeenCalled();
   });
 
   it("does NOT fail the invoice when only one of two quotes is refunded", async () => {
-    getStatus.mockImplementation(async (addr: string) => ({ status: addr === "0xA" ? "REFUNDED" : "PENDING_DEPOSIT" }));
+    getStatus.mockImplementation(async (id: string) => ({ status: id === "rA" ? "REFUNDED" : "PENDING_DEPOSIT" }));
     expect((await getCryptoPaymentState("ref")).state).toBe("awaiting_payment");
     expect(fail).not.toHaveBeenCalled();
   });
@@ -193,7 +194,7 @@ describe("getCryptoPaymentState (all quotes)", () => {
 
   it("settles a LATE payment that lands after the invoice already expired", async () => {
     getInvoiceByReference.mockResolvedValue(openInvoice({ status: "expired" }));
-    getStatus.mockImplementation(async (addr: string) => ({ status: addr === "0xB" ? "SUCCESS" : "PENDING_DEPOSIT" }));
+    getStatus.mockImplementation(async (id: string) => ({ status: id === "rB" ? "SUCCESS" : "PENDING_DEPOSIT" }));
     expect((await getCryptoPaymentState("ref")).state).toBe("paid");
     expect(settle).toHaveBeenCalledOnce();
   });
@@ -206,15 +207,15 @@ describe("getCryptoPaymentState (all quotes)", () => {
   });
 
   it("falls back to the single legacy quote format", async () => {
-    txFind.mockResolvedValue({ metadata: { nearIntents: { depositAddress: "0xOLD" } } });
+    txFind.mockResolvedValue({ metadata: { bridge: { depositAddress: "0xOLD", requestId: "rOLD" } } });
     getStatus.mockResolvedValue({ status: "PENDING_DEPOSIT" });
     expect((await getCryptoPaymentState("ref")).state).toBe("awaiting_payment");
-    expect(getStatus).toHaveBeenCalledWith("0xOLD", undefined);
+    expect(getStatus).toHaveBeenCalledWith("rOLD");
   });
 });
 
 describe("createCryptoPayment quote history", () => {
-  const meta = (n: number) => ({ nearQuotes: Array.from({ length: n }, (_, i) => ({ depositAddress: `0x${i}` })) });
+  const meta = (n: number) => ({ bridgeQuotes: Array.from({ length: n }, (_, i) => ({ depositAddress: `0x${i}`, requestId: `r${i}` })) });
 
   it("appends a new quote instead of overwriting the earlier ones", async () => {
     getInvoiceById.mockResolvedValue({ id: "inv1", merchantId: "m1", status: "pending_payment", reference: "ref", amount: 10000, currency: "RWF" });
@@ -224,8 +225,8 @@ describe("createCryptoPayment quote history", () => {
     await createCryptoPayment({ merchantId: "m1", invoiceId: "inv1", originAsset: "nep141:other" });
 
     const saved = txUpdate.mock.calls[0][0].data.metadata;
-    expect(saved.nearQuotes.map((q: any) => q.depositAddress)).toEqual(["0x0", "0xNEW"]);
-    expect(saved.nearIntents.depositAddress).toBe("0xNEW");
+    expect(saved.bridgeQuotes.map((q: any) => q.depositAddress)).toEqual(["0x0", "0xNEW"]);
+    expect(saved.bridge.depositAddress).toBe("0xNEW");
   });
 
   it("refuses to mint more than 8 quotes for one invoice", async () => {
@@ -295,25 +296,25 @@ describe("while invoicing is paused, only a top-up can be paid", () => {
   });
 });
 
-describe("the 1Click minimum, said in the invoice's own currency", () => {
+describe("the minimum, said in the invoice's own currency", () => {
   const invoiceOf = (amount: number) => ({ id: "inv1", merchantId: "m1", status: "pending_payment", reference: "ref", amount, currency: "RWF" });
   const quote = () => requestQuote.mockResolvedValue({ quote: { depositAddress: "0xDEP", amountIn: "100", amountOut: "1" } });
 
-  it("refuses an invoice below $5, says so in RWF with the dollar figure in brackets, and quotes and writes nothing", async () => {
-    getInvoiceById.mockResolvedValue(invoiceOf(7000)); // about $4.83
+  it("refuses an invoice below $1, says so in RWF with the dollar figure in brackets, and quotes and writes nothing", async () => {
+    getInvoiceById.mockResolvedValue(invoiceOf(1000)); // about $0.69
     txFind.mockResolvedValue({ id: "tx1", metadata: {} });
     const err = await createCryptoPayment({ merchantId: "m1", invoiceId: "inv1", originAsset: "nep141:other" }).catch((e) => e);
-    expect(err.message).toContain("RWF 7,250"); // the minimum, in the invoice's currency
-    expect(err.message).toContain("$5 USD");
-    expect(err.message).toContain("RWF 7,000"); // what this invoice is
-    expect(err.message).not.toMatch(/\$4\.83/); // no stray dollar amount as the headline
+    expect(err.message).toContain("RWF 1,450"); // the minimum, in the invoice's currency
+    expect(err.message).toContain("$1 USD");
+    expect(err.message).toContain("RWF 1,000"); // what this invoice is
+    expect(err.message).not.toMatch(/\$0\.69/); // no stray dollar amount as the headline
     expect(requestQuote).not.toHaveBeenCalled();
     expect(txUpdate).not.toHaveBeenCalled();
   });
 
   it("accepts exactly the minimum, and anything above it", async () => {
     quote();
-    for (const amount of [7250, 7251, 100_000]) {
+    for (const amount of [1450, 1451, 100_000]) {
       requestQuote.mockClear();
       getInvoiceById.mockResolvedValue(invoiceOf(amount));
       txFind.mockResolvedValue({ id: "tx1", metadata: {} });
@@ -326,26 +327,26 @@ describe("the 1Click minimum, said in the invoice's own currency", () => {
     getInvoiceById.mockResolvedValue({ ...invoiceOf(100), currency: "XYZ" });
     txFind.mockResolvedValue({ id: "tx1", metadata: {} });
     const err = await createCryptoPayment({ merchantId: "m1", invoiceId: "inv1", originAsset: "nep141:other" }).catch((e) => e);
-    expect(err.message).toContain("start at $5");
+    expect(err.message).toContain("start at $1");
   });
 });
 
-describe("every crypto payment goes through 1Click", () => {
-  it("polls each 1Click deposit address and never reads the chain itself", async () => {
-    txFind.mockResolvedValue({ metadata: { nearQuotes: [{ depositAddress: "0xA" }, { depositAddress: "0xB" }] } });
+describe("every crypto payment goes through Relay", () => {
+  it("polls each deposit address and never reads the chain itself", async () => {
+    txFind.mockResolvedValue({ metadata: { bridgeQuotes: [{ depositAddress: "0xA", requestId: "rA" }, { depositAddress: "0xB", requestId: "rB" }] } });
     getStatus.mockResolvedValue({ status: "PENDING_DEPOSIT" });
     const r = await getCryptoPaymentState("ref");
     expect(r.state).toBe("awaiting_payment");
     expect(getStatus).toHaveBeenCalledTimes(2);
   });
 
-  it("a new payment is a swap quote, labelled as 1Click", async () => {
+  it("a new payment is a swap quote, labelled as Relay", async () => {
     getInvoiceById.mockResolvedValue({ id: "inv1", merchantId: "m1", status: "pending_payment", reference: "ref", amount: 10000, currency: "RWF" });
     txFind.mockResolvedValue({ id: "tx1", metadata: {} });
     requestQuote.mockResolvedValue({ quote: { depositAddress: "0xDEP", amountIn: "100", amountOut: "3448276" } });
     const out: any = await createCryptoPayment({ merchantId: "m1", invoiceId: "inv1", originAsset: "nep141:other" });
     expect(requestQuote).toHaveBeenCalledOnce();
-    expect(out.provider).toBe("1click");
+    expect(out.provider).toBe("relay");
   });
 });
 
@@ -369,7 +370,7 @@ describe("scheduleCryptoVerification", () => {
 });
 
 describe("the default payment a top-up is prepared in", () => {
-  it("uses whichever token 1Click offers first of its preferences, not a hard-wired one", async () => {
+  it("uses whichever token Relay offers first of its preferences, not a hard-wired one", async () => {
     getInvoiceById.mockResolvedValue({ id: "inv1", merchantId: "m1", status: "pending_payment", reference: "ref", amount: 10000, currency: "RWF", items: [{ name: "Wallet top-up", qty: 1, unitPrice: 10000 }] });
     txFind.mockResolvedValue({ id: "tx1", metadata: {} });
     requestQuote.mockResolvedValue({ quote: { depositAddress: "0xDEP", amountIn: "100", amountOut: "1" } });
@@ -381,10 +382,10 @@ describe("the default payment a top-up is prepared in", () => {
     expect(requestQuote).toHaveBeenCalledOnce();
     expect(requestQuote.mock.calls[0][0]).toMatchObject({ originAsset: "nep141:base.omft.near" });
     const saved = txUpdate.mock.calls.at(-1)![0].data.metadata;
-    expect(saved.nearIntents.originLabel).toBe("ETH on base");
+    expect(saved.bridge.originLabel).toBe("ETH on base");
   });
 
-  it("says plainly when 1Click offers nothing to pay in, instead of quoting something wrong", async () => {
+  it("says plainly when Relay offers nothing to pay in, instead of quoting something wrong", async () => {
     resolveDefaultOrigin.mockResolvedValue(null);
     requestQuote.mockClear();
     await expect(createDefaultCryptoPayment("m1", "inv1")).rejects.toThrow("default payment token is unavailable");

@@ -2,8 +2,8 @@ import { Prisma } from "@prisma/client";
 import { config } from "@/config";
 import { prisma } from "@/db/prisma";
 import { ledger, SYSTEM_ACCOUNTS } from "@/services/ledger";
-import { nearIntents } from "@/services/nearIntents";
-import { mapOneClickStatus } from "@/rails/oneClick";
+import { relay } from "@/services/relay";
+import { mapBridgeStatus } from "@/rails/relay";
 import { applyRailEvent } from "@/rails/settlement";
 import { fromTransactionStatus, isFinal } from "@/rails/state";
 import { checkLimits } from "@/rails/limits";
@@ -22,7 +22,7 @@ const logger = createLogger("withdrawal");
 // treasury as the token + chain + address they choose. Order matters:
 //
 //   1. DEBIT the ledger first (idempotent) - the money can never be spent twice.
-//   2. Quote 1Click (EXACT_INPUT from the treasury asset to their token).
+//   2. Quote Relay (EXACT_INPUT from the treasury asset to their token).
 //   3. Have the treasury signer send the input to the quote's deposit address.
 //   4. Poll status. SUCCESS -> completed. REFUNDED/FAILED -> credit back.
 //
@@ -30,7 +30,7 @@ const logger = createLogger("withdrawal");
 // ============================================
 
 /**
- * Sends the treasury's input asset to a 1Click deposit address. Implement with
+ * Sends the treasury's input asset to a Relay deposit address. Implement with
  * a KMS / custody provider / hot wallet. Until one is registered, withdrawals
  * are parked as `awaiting_signature` for an operator to fund by hand.
  */
@@ -74,9 +74,6 @@ export async function requestWithdrawal(params: {
   chain?: string;
   address: string;
 }): Promise<WithdrawalResult> {
-  if (config.nearIntents.network === "tidepool") {
-    throw new Error("Treasury withdrawals are disabled in Tidepool demo mode.");
-  }
   const currency = params.currency.toUpperCase();
   const amount = Number(params.amount);
   if (!Number.isFinite(amount) || amount <= 0) throw new Error("Enter a valid amount.");
@@ -86,10 +83,10 @@ export async function requestWithdrawal(params: {
 
   const usd = toUsd(amount, currency);
 
-  const token = await nearIntents.resolveOriginAsset(params.symbol, params.chain);
+  const token = await relay.resolveOriginAsset(params.symbol, params.chain);
   if (!token) throw new Error(`I can't pay out ${params.symbol.toUpperCase()}${params.chain ? ` on ${params.chain}` : ""}.`);
 
-  // The payout rail owns its minimum and maximum (RAIL_1CLICK_PAYOUT_MIN_USD / _MAX_USD).
+  // The payout rail owns its minimum and maximum (RAIL_RELAY_PAYOUT_MIN_USD / _MAX_USD).
   const limits = checkLimits("out", { kind: "swap", chain: token.blockchain, usd });
   if (!limits.ok) {
     if (limits.reason === "below_min") throw new Error(`Minimum withdrawal is ${formatUsdThreshold(limits.minUsd, currency)}.`);
@@ -138,10 +135,9 @@ export async function requestWithdrawal(params: {
       kind: "swap",
       swapType: "EXACT_INPUT",
       amount: treasuryUnits,
-      originAsset: config.nearIntents.originAsset,
+      originAsset: config.relay.destinationAsset,
       destinationAsset: token.assetId,
       recipient: params.address,
-      recipientType: "DESTINATION_CHAIN",
       refundTo: config.treasury.address,
       deadline: new Date(Date.now() + 30 * 60 * 1000),
     });
@@ -159,7 +155,7 @@ export async function requestWithdrawal(params: {
         status: "processing",
         description: `Withdraw to ${token.symbol} on ${token.blockchain}`,
         metadata: {
-          provider: "near-intents",
+          provider: "relay",
           usd,
           fx: (() => {
             try {
@@ -171,9 +167,9 @@ export async function requestWithdrawal(params: {
           address: params.address,
           symbol: token.symbol,
           chain: token.blockchain,
-          nearIntents: {
+          bridge: {
             depositAddress: instruction.depositAddress,
-            depositMemo: instruction.depositMemo ?? null,
+            requestId: instruction.requestId ?? null,
             amountIn: instruction.amountIn,
             amountOut: instruction.amountOut,
           },
@@ -202,7 +198,7 @@ export async function requestWithdrawal(params: {
   }
 }
 
-/** Poll 1Click for a withdrawal and settle it. Refunded/failed swaps credit the merchant back. */
+/** Poll Relay for a withdrawal and settle it. Refunded/failed swaps credit the merchant back. */
 export async function verifyWithdrawal(
   reference: string
 ): Promise<"completed" | "failed" | "pending" | "unknown"> {
@@ -212,12 +208,12 @@ export async function verifyWithdrawal(
   if (tx.status === "failed") return "failed";
   if (tx.status === "awaiting_signature") return "pending";
 
-  const details = (tx.metadata as any)?.nearIntents;
-  if (!details?.depositAddress) return "unknown";
+  const details = (tx.metadata as any)?.bridge;
+  if (!details?.requestId) return "unknown";
 
   try {
-    const res = await nearIntents.getStatus(details.depositAddress, details.depositMemo ?? undefined);
-    const state = mapOneClickStatus(res.status);
+    const res = await relay.getStatus(details.requestId);
+    const state = mapBridgeStatus(res.status);
     if (state !== "settled" && state !== "refunded" && state !== "failed") return "pending";
 
     // The engine decides whether this report is new. A swap that did not
@@ -227,7 +223,7 @@ export async function verifyWithdrawal(
       reference,
       kind: "withdrawal",
       direction: "out",
-      rail: "1click-payout",
+      rail: "relay-payout",
       userId: tx.userId,
       railRef: details.depositAddress,
       initialState: fromTransactionStatus(tx.status),

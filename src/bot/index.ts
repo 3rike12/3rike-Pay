@@ -28,7 +28,7 @@ import {
 } from "@/services/invoice";
 import { formatUsdThreshold, fromUsd, toUsd } from "@/services/treasury";
 import { createCryptoPayment, createDefaultCryptoPayment, scheduleCryptoVerification } from "@/services/cryptoInvoice";
-import { nearIntents } from "@/services/nearIntents";
+import { relay } from "@/services/relay";
 import { quoteCashout, requestCashout } from "@/services/cashout";
 import { getOrCreateVerificationSession, markKycPending } from "@/services/kyc";
 import { requestWithdrawal, scheduleWithdrawalVerification } from "@/services/withdrawal";
@@ -743,7 +743,7 @@ async function issueCryptoInvoice(phone: string, user: any, draft: InvoiceDraft,
     let originAsset: string | undefined;
     let originLabel: string | undefined;
     if (sym) {
-      const token = await nearIntents.resolveOriginAsset(sym, chain);
+      const token = await relay.resolveOriginAsset(sym, chain);
       if (!token) {
         return whatsapp.sendTextMessage(
           phone,
@@ -1023,7 +1023,7 @@ const TOPUP_PROMPT =
   "You'll get a payment link: pay it from any wallet on any chain and your balance is credited when it lands.";
 
 async function askTopUpAmount(phone: string, user: any) {
-  if (!nearIntents.isNearIntentsEnabled() || !config.app.baseUrl) {
+  if (!relay.isRelayEnabled() || !config.app.baseUrl) {
     return whatsapp.sendTextMessage(phone, "Adding money isn't available right now. Please try again later.");
   }
   await updateSession(user.id, SESSION_STATE.TOPUP_AMOUNT, {});
@@ -1045,8 +1045,7 @@ async function issueTopUp(phone: string, user: any, amount: number) {
     if (!(usd > 0)) {
       return whatsapp.sendTextMessage(phone, "Enter an amount greater than zero.");
     }
-    // The rail that takes the money owns the limits: 1Click's minimum, and the
-    // cap (RAIL_1CLICK_MIN_USD / _MAX_USD; the testnet demo network has none).
+    // The rail that takes the money owns the limits (RAIL_RELAY_MIN_USD / _MAX_USD).
     const limits = checkLimits("in", { kind: "swap", usd });
     if (!limits.ok) {
       if (limits.reason === "below_min") {
@@ -1063,7 +1062,7 @@ async function issueTopUp(phone: string, user: any, amount: number) {
       }
       return whatsapp.sendTextMessage(phone, "Adding money isn't available right now. Please try again later.");
     }
-    if (!nearIntents.isNearIntentsEnabled() || !config.app.baseUrl) {
+    if (!relay.isRelayEnabled() || !config.app.baseUrl) {
       return whatsapp.sendTextMessage(phone, "Adding money isn't available right now. Please try again later.");
     }
 
@@ -2052,7 +2051,7 @@ async function handleInvoiceConfirm(
   }
 
   if (action === "confirm_invoice_crypto" || choice.startsWith("crypto")) {
-    if (!nearIntents.isNearIntentsEnabled()) {
+    if (!relay.isRelayEnabled()) {
       return whatsapp.sendTextMessage(phone, "Crypto payments aren't enabled yet.");
     }
     if (draft.items.length === 0) {
@@ -2080,7 +2079,7 @@ async function handleInvoiceConfirm(
   // Mobile money is switched off: "Yes" issues the invoice through the crypto
   // rail instead (default token). It is restored in src/config/index.ts (features.mobileMoneyEnabled).
   if (!config.features.mobileMoneyEnabled) {
-    if (!nearIntents.isNearIntentsEnabled()) {
+    if (!relay.isRelayEnabled()) {
       return whatsapp.sendTextMessage(
         phone,
         "Payment requests are temporarily unavailable. We're working on it - please try again soon."

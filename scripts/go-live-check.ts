@@ -2,17 +2,17 @@
  * Is the real-money path ready? A READ-ONLY check of everything that has to be true before a real top-up becomes a real stock.
  * It moves no money, signs nothing and writes nothing. It never prints a key.
  *
- *   python3 scripts/with-env-file.py .env.prod NEAR_INTENTS_NETWORK=mainnet STOCKS_VENUE=0x -- \
+ *   python3 scripts/with-env-file.py .env.prod STOCKS_VENUE=0x -- \
  *     npx ts-node -r tsconfig-paths/register --transpile-only scripts/go-live-check.ts
  *
- * Passing the two overrides shows what the system would do once switched; without them it reports the CURRENT settings.
- * Checks: the settings, the treasury's funds on Base, 1Click on mainnet, and a firm 0x quote for a stock (which also
+ * Passing the override shows what the system would do once switched; without them it reports the CURRENT settings.
+ * Checks: the settings, the treasury's funds on Base, Relay quoting a small bridge, and a firm 0x quote for a stock (which also
  * reveals the exact contract addresses the allowlist must contain).
  */
 import fs from "fs";
 import path from "path";
 import { config } from "@/config";
-import { nearIntents } from "@/services/nearIntents";
+import { relay } from "@/services/relay";
 
 type Status = "ok" | "warn" | "FAIL";
 const results: Array<{ status: Status; name: string; detail: string }> = [];
@@ -37,9 +37,7 @@ async function rpc<T>(method: string, params: unknown[]): Promise<T> {
 async function settings() {
   const c: any = config;
   const v = c.stocks?.venue ?? {};
-  c.nearIntents.network === "mainnet"
-    ? add("ok", "1Click network", "mainnet")
-    : add("FAIL", "1Click network", `"${c.nearIntents.network}": top-ups use test tokens, so no real money enters`);
+  relay.isRelayEnabled() ? add("ok", "Relay recipient", "the treasury") : add("FAIL", "Relay recipient", "TREASURY_ADDRESS (or RELAY_RECIPIENT) is not set: top-ups stay off");
   EVM.test(c.treasury.address) ? add("ok", "Treasury address", `${c.treasury.address.slice(0, 6)}…${c.treasury.address.slice(-4)} (an EVM address)`) : add("FAIL", "Treasury address", "TREASURY_ADDRESS is missing or not an EVM address");
   v.kind === "0x" ? add("ok", "Stock venue", "0x") : add("FAIL", "Stock venue", `STOCKS_VENUE is "${v.kind || "unset"}": real stock orders stay off`);
   v.zeroExApiKey ? add("ok", "0x API key", "set") : add("FAIL", "0x API key", "STOCKS_0X_API_KEY is not set");
@@ -64,22 +62,22 @@ async function treasuryFunds() {
   }
 }
 
-async function oneClick() {
+async function bridge() {
   const c: any = config;
   try {
-    const tokens = await nearIntents.listPayableTokens();
+    const tokens = await relay.listPayableTokens();
     const onBase = tokens.filter((x) => x.blockchain === "base").map((x) => x.symbol.toUpperCase());
-    add("ok", "1Click tokens", `${tokens.length} payable tokens`);
+    add("ok", "Relay tokens", `${tokens.length} payable tokens`);
     add(onBase.some((s) => s !== "ETH") ? "ok" : "warn", "What a payer on Base can use", onBase.length ? `${onBase.join(", ")}${onBase.some((s) => s !== "ETH") ? "" : " only: USDC and USDT on Base are not accepted (USDC is the treasury's own asset)"}` : "nothing on Base");
-    const def = await nearIntents.resolveDefaultOrigin();
-    if (!def) return add("FAIL", "Default payment token", "1Click offers no token to pre-prepare a payment in");
+    const def = await relay.resolveDefaultOrigin();
+    if (!def) return add("FAIL", "Default payment token", "Relay offers no token to pre-prepare a payment in");
     add("ok", "Default payment token", `${def.symbol} on ${def.blockchain}`);
-    const q: any = await nearIntents.requestQuote({ swapType: "EXACT_OUTPUT", amount: "5000000", originAsset: def.assetId, dry: true, deadline: new Date(Date.now() + 10 * 60_000) });
+    const q: any = await relay.requestQuote({ swapType: "EXACT_OUTPUT", amount: "1000000", originAsset: def.assetId, deadline: new Date(Date.now() + 10 * 60_000) });
     const amountIn = q?.quote?.amountInFormatted ?? q?.quote?.amountIn;
-    add("ok", "1Click dry quote for $5", `a payer would send about ${amountIn} ${def.symbol} on ${def.blockchain} (dry run: no deposit address, nothing created)`);
-    c.nearIntents.apiKey ? add("ok", "1Click API key", "set (no extra fee)") : add("warn", "1Click API key", "not set: works, but pays about 0.2% extra per swap");
+    add("ok", "Relay quote for $1", `a payer would send about ${amountIn} ${def.symbol} on ${def.blockchain} (a quote moves no money)`);
+    c.relay.apiKey ? add("ok", "1Click API key", "set (no extra fee)") : add("warn", "1Click API key", "not set: works, but pays about 0.2% extra per swap");
   } catch (error: any) {
-    add("FAIL", "1Click", `${String(error?.message).slice(0, 120)}`);
+    add("FAIL", "Relay", `${String(error?.message).slice(0, 120)}`);
   }
 }
 
@@ -147,7 +145,7 @@ async function zeroEx(tokens: Array<{ ticker: string; address: string; decimals:
   console.log("Go-live check (read-only: no money moves, nothing is signed or written)\n");
   await settings();
   await treasuryFunds();
-  await oneClick();
+  await bridge();
   const tokens = await catalogue();
   await zeroEx(tokens ?? FALLBACK_TOKENS);
   results.forEach((r) => console.log(line(r)));

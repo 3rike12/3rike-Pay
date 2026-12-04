@@ -2,7 +2,7 @@ import { Router, Request, Response } from "express";
 import rateLimit from "express-rate-limit";
 import { prisma } from "@/db/prisma";
 import { config } from "@/config";
-import { nearIntents, EVM_ADDRESS_RE, walletChainIds } from "@/services/nearIntents";
+import { relay, EVM_ADDRESS_RE, walletChainIds } from "@/services/relay";
 import {
   createCryptoPayment,
   originMetaFor,
@@ -55,7 +55,7 @@ async function publicView(reference: string) {
   if (!invoice) return null;
 
   const tx = await prisma.transaction.findUnique({ where: { reference } });
-  const quote = (tx?.metadata as any)?.nearIntents ?? null;
+  const quote = (tx?.metadata as any)?.bridge ?? null;
 
   let qr: string | null = null;
   if (quote?.depositAddress) {
@@ -91,7 +91,6 @@ async function publicView(reference: string) {
         : null,
     quote: quote && {
       depositAddress: quote.depositAddress,
-      depositMemo: quote.depositMemo,
       amountIn: quote.amountIn,
       origin: quote.origin,
       refundTo: quote.refundTo,
@@ -110,7 +109,7 @@ payApiRouter.get("/:reference", limiter, async (req: Request, res: Response) => 
 
     let tokens: Array<{ symbol: string; chain: string; label: string }> = [];
     try {
-      tokens = (await nearIntents.listPayableTokens()).map((t) => ({
+      tokens = (await relay.listPayableTokens()).map((t) => ({
         symbol: t.symbol,
         chain: t.blockchain,
         label: `${t.symbol} on ${t.blockchain}`,
@@ -121,8 +120,7 @@ payApiRouter.get("/:reference", limiter, async (req: Request, res: Response) => 
     res.json({
       ...view,
       tokens,
-      enabled: nearIntents.isNearIntentsEnabled(),
-      network: config.nearIntents.network,
+      enabled: relay.isRelayEnabled(),
       walletChainIds: walletChainIds(),
       walletConnectProjectId: config.walletConnect.projectId || null,
     });
@@ -136,21 +134,18 @@ payApiRouter.post("/:reference/quote", limiter, async (req: Request, res: Respon
   try {
     const invoice = await getInvoiceByReference(req.params.reference);
     if (!invoice) return res.status(404).json({ error: "Invoice not found" });
-    if (!nearIntents.isNearIntentsEnabled()) {
+    if (!relay.isRelayEnabled()) {
       return res.status(503).json({ error: "Crypto payments are not enabled on this server." });
     }
 
     const symbol = String(req.body?.symbol || "");
     const chain = req.body?.chain ? String(req.body.chain) : undefined;
 
-    const token = await nearIntents.resolveOriginAsset(symbol, chain);
+    const token = await relay.resolveOriginAsset(symbol, chain);
     if (!token) return res.status(400).json({ error: "That token isn't supported." });
 
     // A failed swap refunds here, so it must be the buyer's own address.
     const refundTo = req.body?.refundTo ? String(req.body.refundTo).trim() : undefined;
-    if (config.nearIntents.network === "tidepool" && !refundTo) {
-      return res.status(400).json({ error: "Connect your wallet before preparing this payment." });
-    }
     if (refundTo && !EVM_ADDRESS_RE.test(refundTo)) {
       return res.status(400).json({ error: "That refund address isn't a valid 0x address." });
     }
@@ -172,30 +167,18 @@ payApiRouter.post("/:reference/quote", limiter, async (req: Request, res: Respon
   }
 });
 
-// Optional: tell 1Click the deposit tx hash so it can start verifying early.
+// Relay needs no deposit hash: it sees the deposit by itself. Kept so an older page that still posts it gets a plain "ok".
 payApiRouter.post("/:reference/submit", limiter, async (req: Request, res: Response) => {
-  try {
-    const txHash = String(req.body?.txHash || "");
-    if (!/^0x[a-fA-F0-9]{64}$/.test(txHash)) return res.status(400).json({ error: "Invalid transaction hash" });
-
-    const tx = await prisma.transaction.findUnique({ where: { reference: req.params.reference } });
-    const quote = (tx?.metadata as any)?.nearIntents;
-    if (!quote?.depositAddress) return res.status(404).json({ error: "No payment in progress" });
-
-    await nearIntents
-      .submitDepositTx({ txHash, depositAddress: quote.depositAddress, depositMemo: quote.depositMemo ?? undefined })
-      .catch((e: any) => logger.warn("Deposit submit failed", { error: e?.message }));
-    res.json({ ok: true });
-  } catch (error: any) {
-    res.status(500).json({ error: "Something went wrong" });
-  }
+  const txHash = String(req.body?.txHash || "");
+  if (!/^0x[a-fA-F0-9]{64}$/.test(txHash)) return res.status(400).json({ error: "Invalid transaction hash" });
+  res.json({ ok: true });
 });
 
 payApiRouter.get("/:reference/status", limiter, async (req: Request, res: Response) => {
   try {
-    const { state, nearStatus } = await getCryptoPaymentState(req.params.reference);
+    const { state, bridgeStatus } = await getCryptoPaymentState(req.params.reference);
     if (state === "unknown") return res.status(404).json({ error: "Invoice not found" });
-    res.json({ state, nearStatus });
+    res.json({ state, bridgeStatus });
   } catch (error: any) {
     res.status(500).json({ error: "Something went wrong" });
   }

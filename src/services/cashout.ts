@@ -68,9 +68,6 @@ async function usdNgnRate(): Promise<FxRecord> {
 
 /** What a cash-out of `amount` (in the merchant's currency) would pay out. Throws on bad limits. */
 export async function quoteCashout(currency: string, amount: number): Promise<CashoutQuote> {
-  if (config.nearIntents.network === "tidepool") {
-    throw new Error("Bank cash-outs are disabled in Tidepool demo mode.");
-  }
   const cur = currency.toUpperCase();
   if (!Number.isFinite(amount) || amount <= 0) throw new Error("Enter a valid amount.");
 
@@ -110,9 +107,6 @@ export async function requestCashout(params: {
   accountName?: string;
   bankName?: string;
 }): Promise<CashoutResult> {
-  if (config.nearIntents.network === "tidepool") {
-    throw new Error("Bank cash-outs are disabled in Tidepool demo mode.");
-  }
   if (!/^\d{10}$/.test(params.accountNumber)) {
     throw new Error("A Nigerian account number is exactly 10 digits.");
   }

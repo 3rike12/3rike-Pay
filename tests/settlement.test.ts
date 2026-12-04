@@ -76,8 +76,8 @@ describe("applyRailEvent", () => {
   });
 
   it("lets a late payment settle an expired one", async () => {
-    await applyRailEvent({ ...base, kind: "invoice", direction: "in", rail: "1click", event: ev("expired") });
-    const r = await applyRailEvent({ ...base, kind: "invoice", direction: "in", rail: "1click", event: ev("settled", "SUCCESS") });
+    await applyRailEvent({ ...base, kind: "invoice", direction: "in", rail: "relay", event: ev("expired") });
+    const r = await applyRailEvent({ ...base, kind: "invoice", direction: "in", rail: "relay", event: ev("settled", "SUCCESS") });
     expect(r.move.kind).toBe("advance");
     expect(r.state).toBe("settled");
   });

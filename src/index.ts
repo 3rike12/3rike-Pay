@@ -1,7 +1,7 @@
 import { payApiRouter } from "@/api/pay";
 import { startCryptoSweeper } from "@/services/cryptoSweep";
 import { startCryptoQueue, stopCryptoQueue } from "@/services/cryptoQueue";
-import { nearIntents } from "@/services/nearIntents";
+import { relay } from "@/services/relay";
 import { setTreasurySigner } from "@/services/withdrawal";
 import { createPrivySigner } from "@/services/privySigner";
 import { startStockScheduler } from "@/services/stockScheduler";
@@ -120,10 +120,10 @@ async function main() {
     logger.info(`Notify webhook: /webhook/notify`);
     logger.info(`Health check: /health`);
 
-    // 1Click has no webhooks, so payments are found by polling. This durable
+    // Relay has no webhooks, so payments are found by polling. This durable
     // background check covers payments whose customer closed the page and
     // survives restarts (the per-payment timers do not).
-    if (nearIntents.isNearIntentsEnabled()) {
+    if (relay.isRelayEnabled()) {
       // Durable BullMQ queue when Redis is configured; otherwise the in-process sweeper.
       startCryptoQueue()
         .then((started) => {

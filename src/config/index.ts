@@ -15,21 +15,11 @@ const todenWorkflowId = /sandbox/i.test(process.env.TODEN_API_URL || "")
   : todenJson.workflowId;
 
 /**
- * Where customers' payments land. NEAR_INTENTS_RECIPIENT wins; otherwise the
- * treasury address is used, so setting TREASURY_ADDRESS alone is enough to
- * turn crypto payments on (the treasury is the recipient).
+ * Where customers' payments land. RELAY_RECIPIENT wins; otherwise the treasury address is used, so setting
+ * TREASURY_ADDRESS alone is enough to turn crypto payments on (the treasury is the recipient).
  */
-const nearRecipient = process.env.NEAR_INTENTS_RECIPIENT || process.env.TREASURY_ADDRESS || "";
-const requestedNearIntentsNetwork = (process.env.NEAR_INTENTS_NETWORK || "mainnet").toLowerCase();
-const nearIntentsNetwork = requestedNearIntentsNetwork === "near" ? "mainnet" : requestedNearIntentsNetwork;
-const tidepool = nearIntentsNetwork === "tidepool";
-if (!["mainnet", "tidepool"].includes(nearIntentsNetwork)) {
-  throw new Error('NEAR_INTENTS_NETWORK must be "near", "mainnet", or "tidepool".');
-}
-const tidepoolRecipient = process.env.TREASURY_ADDRESS || process.env.NEAR_INTENTS_RECIPIENT || "";
-const nearIntentsBaseUrl = tidepool
-  ? "https://www.usetidepool.tech"
-  : (process.env.NEAR_INTENTS_BASE_URL || "https://1click.chaindefuser.com").replace(/\/$/, "");
+const relayRecipient = process.env.RELAY_RECIPIENT || process.env.TREASURY_ADDRESS || "";
+const BASE_USDC = "8453:0x833589fcd6edb6e08f4c7c32d4f71b54bda02913";
 
 export const config = {
   port: parseInt(process.env.PORT || "3000", 10),
@@ -106,64 +96,25 @@ export const config = {
   },
 
   /**
-   * NEAR Intents 1Click API - lets a buyer pay an invoice in crypto from any
-   * supported chain; 1Click swaps it into `destinationAsset` at `recipient`.
+   * Relay - lets a buyer pay an invoice in crypto from any
+   * supported chain; Relay swaps it into `destinationAsset` at `recipient`.
    * Enabled only when apiKey and recipient are both set.
    */
-  nearIntents: {
-    network: nearIntentsNetwork,
-    baseUrl: nearIntentsBaseUrl,
-    // Never send a production 1Click API key to the community Tidepool sandbox.
-    apiKey: tidepool ? "" : process.env.NEAR_INTENTS_API_KEY || "",
-    /** Platform-controlled address that receives the swapped funds. */
-    recipient: tidepool ? tidepoolRecipient : nearRecipient,
-    /**
-     * How `recipient` is interpreted. INTENTS = an account inside NEAR
-     * Intents (e.g. treasury.near) - cheapest, no withdrawal fee, and it makes
-     * the treasury NEAR-native. DESTINATION_CHAIN = an address on the
-     * destination asset's own chain (e.g. an EVM address on Base).
-     * Defaults to INTENTS for NEAR-style accounts, DESTINATION_CHAIN for 0x.
-     */
-    recipientType: (tidepool
-      ? (/^0x/i.test(tidepoolRecipient) ? "DESTINATION_CHAIN" : "INTENTS")
-      : process.env.NEAR_INTENTS_RECIPIENT_TYPE ||
-      (/^0x/i.test(nearRecipient) || !nearRecipient
-        ? "DESTINATION_CHAIN"
-        : "INTENTS")) as "INTENTS" | "DESTINATION_CHAIN",
-    /** Where refunds go if a swap fails (defaults to the recipient). */
-    // Testnet quotes are requested only after the buyer connects their wallet;
-    // the page supplies that wallet as refundTo for each quote.
-    refundTo: tidepool ? "" : process.env.NEAR_INTENTS_REFUND_TO || nearRecipient,
-    /** Default asset the buyer pays with (USDC on Base). */
-    originAsset:
-      (tidepool
-        ? "nep141:base-0x38d81431b9f76d9699af7517040d5221d9dea252.tp-omft.testnet"
-        : process.env.NEAR_INTENTS_ORIGIN_ASSET || "nep141:base-0x833589fcd6edb6e08f4c7c32d4f71b54bda02913.omft.near"),
+  relay: {
+    baseUrl: (process.env.RELAY_BASE_URL || "https://api.relay.link").replace(/\/$/, ""),
+    /** Optional. Quotes and status work without one; a key only raises the rate limit. */
+    apiKey: process.env.RELAY_API_KEY || "",
+    /** Platform-controlled address on Base that receives the swapped funds (the treasury). */
+    recipient: relayRecipient,
+    /** Where a failed payment's money goes when the payer gave no address. */
+    refundTo: process.env.RELAY_REFUND_TO || relayRecipient,
+    /** Default asset the payer pays with, as "<chainId>:<address>" (USDC on Base). */
+    originAsset: (process.env.RELAY_ORIGIN_ASSET || BASE_USDC).toLowerCase(),
     /** Asset the platform receives (USDC on Base). */
-    destinationAsset:
-      (tidepool
-        ? "nep141:base-0x38d81431b9f76d9699af7517040d5221d9dea252.tp-omft.testnet"
-        : process.env.NEAR_INTENTS_DESTINATION_ASSET || "nep141:base-0x833589fcd6edb6e08f4c7c32d4f71b54bda02913.omft.near"),
+    destinationAsset: (process.env.RELAY_DESTINATION_ASSET || BASE_USDC).toLowerCase(),
     /** Decimals of destinationAsset (USDC = 6). */
-    destinationDecimals: tidepool ? 6 : parseInt(process.env.NEAR_INTENTS_DESTINATION_DECIMALS || "6", 10),
-    /**
-     * Static FX: units of each currency per 1 USD, used to price fiat
-     * invoices in the (USD-pegged) destination asset. Override the whole
-     * table with NEAR_INTENTS_FX_RATES='{"RWF":1450,"NGN":1550}'. Replace
-     * with a live feed before production.
-     */
-    fxRates: {
-      USD: 1,
-      RWF: 1450,
-      NGN: 1550,
-      KES: 129,
-      TZS: 2600,
-      GHS: 15,
-      ...(JSON.parse(process.env.NEAR_INTENTS_FX_RATES || "{}") as Record<string, number>),
-    } as Record<string, number>,
-    slippageBps: parseInt(process.env.NEAR_INTENTS_SLIPPAGE_BPS || "100", 10),
-    /** Optional referral id registered with NEAR Intents. */
-    referral: process.env.NEAR_INTENTS_REFERRAL || "",
+    destinationDecimals: parseInt(process.env.RELAY_DESTINATION_DECIMALS || "6", 10),
+    slippageBps: parseInt(process.env.RELAY_SLIPPAGE_BPS || "100", 10),
   },
 
   /**
@@ -178,11 +129,11 @@ export const config = {
 
   /**
    * Crypto treasury: the on-chain pool that backs merchant ledger balances.
-   * Inbound crypto payments land here (NEAR_INTENTS_RECIPIENT should be this
+   * Inbound crypto payments land here (RELAY_RECIPIENT should be this
    * address) and withdrawals are paid out of it.
    */
   treasury: {
-    address: process.env.TREASURY_ADDRESS || process.env.NEAR_INTENTS_RECIPIENT || "",
+    address: process.env.TREASURY_ADDRESS || process.env.RELAY_RECIPIENT || "",
     /** EVM JSON-RPC used to read the treasury's on-chain balance. */
     rpcUrl: process.env.TREASURY_RPC_URL || "https://mainnet.base.org",
     /** ERC-20 the treasury holds (USDC on Base). */
@@ -203,6 +154,19 @@ export const config = {
    *                         fraction, because it is more likely bad data than a real move (default 0.25)
    */
   fx: {
+    /**
+     * Static FX: units of each currency per 1 USD, used to price fiat invoices in the (USD-pegged) destination asset.
+     * Override the whole table with FX_RATES='{"RWF":1450,"NGN":1550}'. This is the fallback when no live rate is available.
+     */
+    rates: {
+      USD: 1,
+      RWF: 1450,
+      NGN: 1550,
+      KES: 129,
+      TZS: 2600,
+      GHS: 15,
+      ...(JSON.parse(process.env.FX_RATES || process.env.NEAR_INTENTS_FX_RATES || "{}") as Record<string, number>),
+    } as Record<string, number>,
     liveSources: (process.env.FX_LIVE_SOURCES ?? "autoramp").split(",").map((x) => x.trim()).filter(Boolean),
     cacheSeconds: Number(process.env.FX_CACHE_SECONDS || 300),
     maxAgeSeconds: Number(process.env.FX_MAX_AGE_SECONDS || 900),
@@ -313,15 +277,14 @@ export const config = {
 
   /**
    * Per-rail limits, in USD. Every rail carries its own minimum and maximum
-   * (1Click has a floor below which a swap is not worth quoting; a bank
-   * partner has its own). Unset means the rail's default applies: see
+   * (a bank partner has its own; Relay has almost none). Unset means the rail's default applies: see
    * src/rails/limits.ts. Examples:
-   *   RAIL_1CLICK_MIN_USD=5   RAIL_AUTORAMP_MIN_USD=7   RAIL_AUTORAMP_MAX_USD=1500
-   * The id is the rail's id in upper case with `-` as `_` (1click-payout is
-   * RAIL_1CLICK_PAYOUT_MIN_USD).
+   *   RAIL_RELAY_MIN_USD=1   RAIL_AUTORAMP_MIN_USD=7   RAIL_AUTORAMP_MAX_USD=1500
+   * The id is the rail's id in upper case with `-` as `_` (relay-payout is
+   * RAIL_RELAY_PAYOUT_MIN_USD).
    */
   rails: Object.fromEntries(
-    ["1click", "1click-payout", "autoramp"].map((id) => {
+    ["relay", "relay-payout", "autoramp"].map((id) => {
       const key = `RAIL_${id.toUpperCase().replace(/-/g, "_")}`;
       const read = (suffix: string) => {
         const raw = process.env[`${key}_${suffix}`];
@@ -355,7 +318,7 @@ export const config = {
     walletId: process.env.PRIVY_TREASURY_WALLET_ID || "",
     /** Let Privy pay gas (needs app-pays sponsorship + credits in the dashboard). */
     sponsorGas: process.env.PRIVY_SPONSOR_GAS === "true",
-    enabled: !tidepool && !!(
+    enabled: !!(
       process.env.PRIVY_APP_ID &&
       process.env.PRIVY_APP_SECRET &&
       process.env.PRIVY_AUTHORIZATION_KEY &&

@@ -7,7 +7,7 @@ type PayData = {
   reference: string; merchant: string; amount: number; currency: string; status: string;
   expiresAt?: string; items?: Array<{ name: string; qty: number; unitPrice: number }>;
   merchantInfo?: Record<string, string>; issuedAt?: string; tokens?: Token[]; enabled: boolean;
-  network: string; walletChainIds?: number[]; quote?: any; receipt?: any;
+  walletChainIds?: number[]; quote?: any; receipt?: any;
 };
 
 const chainIds: Record<string, number> = {
@@ -15,7 +15,6 @@ const chainIds: Record<string, number> = {
   "base-sepolia": 84532, "arb-sepolia": 421614, "ethereum-sepolia": 11155111, bsc: 97, aurora: 1313161555,
 };
 const chainNames: Record<string, string> = { eth: "Ethereum", base: "Base", op: "Optimism", pol: "Polygon", arb: "Arbitrum", avax: "Avalanche", gnosis: "Gnosis" };
-const tidepoolChainIds: Record<string, number> = { eth: 11155111, base: 84532, arb: 421614, bsc: 97, aurora: 1313161555 };
 const tokenNames: Record<string, string> = { USDC: "USD Coin", USDT: "Tether USD", ETH: "Ether" };
 const priorities = ["base", "arb", "op", "eth", "pol", "avax", "gnosis"];
 const api = (ref: string) => `${(window as any).PAY_CONFIG?.apiBase || ""}/api/pay/${encodeURIComponent(ref)}`;
@@ -56,9 +55,9 @@ export default function PayPage({ initial }: { initial: PayData }) {
   const selected = selection || (() => {
     const origin = invoice.quote?.origin;
     if (origin && valid(origin.chain, origin.symbol)) return { chain: origin.chain, symbol: origin.symbol };
-    if (invoice.network === "tidepool" && valid("eth", "ETH")) return { chain: "eth", symbol: "ETH" };
-    const chain = valid("base", "USDT") ? "base" : chains[0] || "";
-    const symbol = valid(chain, "USDT") ? "USDT" : symbols[0] || "";
+    // USDC on Base is what we receive, so it is not offered; ETH on Base is the first thing a Base wallet can pay with.
+    const chain = valid("base", "ETH") ? "base" : valid("arb", "USDC") ? "arb" : chains[0] || "";
+    const symbol = valid(chain, "ETH") ? "ETH" : valid(chain, "USDC") ? "USDC" : symbols[0] || "";
     return { chain, symbol };
   })();
   // A phone has no browser extension. Only offer "browser wallet" when something is really injected (an in-app browser).
@@ -105,7 +104,6 @@ export default function PayPage({ initial }: { initial: PayData }) {
   }, [wcUri]);
 
   const refreshQuote = useCallback(async (symbol: string, chain: string, refundTo?: string) => {
-    if (invoice.network === "tidepool" && !refundTo) { setQuote(null); return; }
     setBusy(true); setError(""); setQuote(null);
     try {
       const response = await fetch(`${api(invoice.reference)}/quote`, {
@@ -117,17 +115,16 @@ export default function PayPage({ initial }: { initial: PayData }) {
       setQuote(body.quote);
     } catch (cause) { setError(cause instanceof Error ? cause.message : "Could not prepare this payment."); }
     finally { setBusy(false); }
-  }, [invoice.network, invoice.reference]);
+  }, [invoice.reference]);
 
   useEffect(() => {
     if (!invoice.enabled || !selected.chain || !selected.symbol || !active) return;
-    if (invoice.network === "tidepool" && !address) { setQuote(null); return; }
     if (quote && quote.origin?.chain === selected.chain && quote.origin?.symbol === selected.symbol && (quote.refundTo || undefined) === (refundFor || undefined)) return;
     const timer = window.setTimeout(() => {
       void refreshQuote(selected.symbol, selected.chain, refundFor);
     }, 250);
     return () => window.clearTimeout(timer);
-  }, [selected.chain, selected.symbol, refundFor, address, invoice.enabled, invoice.network, active, quote, refreshQuote]);
+  }, [selected.chain, selected.symbol, refundFor, address, invoice.enabled, active, quote, refreshQuote]);
 
   useEffect(() => {
     if (!invoice.expiresAt || !active) return;
@@ -160,7 +157,7 @@ export default function PayPage({ initial }: { initial: PayData }) {
     if (!quote?.origin || !address) return;
     setBusy(true); setError(""); setMessage("Confirm in your wallet…");
     const origin = quote.origin;
-    const chainId = Number(origin.chainId || (invoice.network === "tidepool" ? tidepoolChainIds[origin.chain] : chainIds[origin.chain]) || chainIds[selected.chain]);
+    const chainId = Number(origin.chainId || chainIds[origin.chain] || chainIds[selected.chain]);
     try {
       await switchChainAsync({ chainId });
       const amount = BigInt(quote.amountIn);
@@ -180,8 +177,7 @@ export default function PayPage({ initial }: { initial: PayData }) {
   };
 
   const statusStep = status === "paid" ? 3 : status === "processing" ? 2 : 1;
-  const displayChain = (chain: string) => invoice.network === "tidepool" && chain === "eth" ? "Ethereum Sepolia" : invoice.network === "tidepool" && chain === "base" ? "Base Sepolia" : invoice.network === "tidepool" && chain === "arb" ? "Arbitrum Sepolia" : chainNames[chain] || chain;
-  const isTidepoolNeedsWallet = invoice.network === "tidepool" && !address;
+  const displayChain = (chain: string) => chainNames[chain] || chain;
   const amountLabel = quote ? `${quote.amountInFormatted || quote.amountIn} ${quote.origin?.symbol}` : "";
   const merchantInfo = invoice.merchantInfo || {};
   const countryName = merchantInfo.country ? (() => { try { return new Intl.DisplayNames(undefined, { type: "region" }).of(merchantInfo.country.toUpperCase()) || merchantInfo.country; } catch { return merchantInfo.country; } })() : "";
@@ -203,10 +199,10 @@ export default function PayPage({ initial }: { initial: PayData }) {
     {active && <section className="card">
       {!invoice.enabled ? <div className="hint">Crypto payments are not enabled on this server.</div> : !tokens.length ? <div className="hint">Payment options are unavailable right now. Please try again shortly.</div> : <>
         <div className="field-label">Pay with</div><button className="select" onClick={() => setModal("paywith")}><span className="ico">{selected.symbol?.slice(0, 1)}</span><span className="sel-text"><b>{selected.symbol}</b><small>on {displayChain(selected.chain)}</small></span><span className="chev">▼</span></button>
-        <div className="you-pay" aria-live="polite">{busy ? <><div className="lbl">Preparing your payment…</div><div className="skeleton w1" /></> : quote ? <><div className="lbl">You pay</div><div className="big">{amountLabel}</div><div className="lbl">on {displayChain(quote.origin?.chain)} · invoice total {money(invoice.amount, invoice.currency)}</div></> : isTidepoolNeedsWallet ? <div className="lbl">Connect your wallet to prepare this payment.</div> : error ? <div className="lbl">We couldn’t prepare this payment.</div> : <div className="lbl">Preparing your payment…</div>}</div>
+        <div className="you-pay" aria-live="polite">{busy ? <><div className="lbl">Preparing your payment…</div><div className="skeleton w1" /></> : quote ? <><div className="lbl">You pay</div><div className="big">{amountLabel}</div><div className="lbl">on {displayChain(quote.origin?.chain)} · invoice total {money(invoice.amount, invoice.currency)}</div></> : error ? <div className="lbl">We couldn’t prepare this payment.</div> : <div className="lbl">Preparing your payment…</div>}</div>
         {error && <div id="error" role="alert">{error}</div>}
         {message && <div className="msg" role="status">{message}</div>}
-        {isTidepoolNeedsWallet ? <button className="cta" onClick={() => setModal("wallet")} disabled={!availableConnectors.length}>Connect wallet</button> : quote && !locked && <button className="cta" onClick={() => address ? void pay() : setModal("wallet")} disabled={busy}>{busy ? "Confirm in your wallet…" : address ? `Pay ${amountLabel}` : "Connect wallet"}</button>}
+        {quote && !locked && <button className="cta" onClick={() => address ? void pay() : setModal("wallet")} disabled={busy}>{busy ? "Confirm in your wallet…" : address ? `Pay ${amountLabel}` : "Connect wallet"}</button>}
         {address && <div className="wallet-line"><span className="live" />{connector?.name} · {short(address)}<button className="link" onClick={() => void disconnectAsync()}>Disconnect</button></div>}
         {!availableConnectors.length && <div className="hint">No wallet available. Use the deposit details below.</div>}
         {quote && <><ol className="stepper">{["Waiting for payment", "Converting", "Paid"].map((step, i) => <li className={statusStep > i + 1 ? "on" : statusStep === i + 1 ? "now" : ""} key={step}><span className="sdot" />{step}</li>)}</ol><details><summary>Pay from an exchange or another wallet</summary>{quote.qr && <img className="qr" src={quote.qr} alt="Deposit address QR code" />}<span className="lbl2">Send exactly <b>{amountLabel} on {displayChain(quote.origin?.chain)}</b> to</span><div className="addr">{quote.depositAddress}</div><button className="small-btn" onClick={() => navigator.clipboard.writeText(quote.depositAddress).then(() => { setCopyLabel("Copied"); window.setTimeout(() => setCopyLabel("Copy address"), 1500); })}>{copyLabel}</button>{quote.depositMemo && <div><span className="lbl2">Memo (required)</span><div className="addr">{quote.depositMemo}</div></div>}<div className="warn">Only send on the {displayChain(quote.origin?.chain)} network. Sending on another network can lose your funds.</div><div className="muted">{quote.refundTo ? `If the swap fails, your funds return to ${short(quote.refundTo)}.` : "If the swap fails, contact the merchant to arrange a refund."}</div></details></>}
@@ -214,7 +210,7 @@ export default function PayPage({ initial }: { initial: PayData }) {
     </section>}
 
     <div id="error" role="alert">{status === "cancelled" ? "This invoice was cancelled." : ""}</div>
-    <footer>Payments routed by NEAR Intents · 3rike Pay</footer>
+    <footer>Payments routed by Relay · 3rike Pay</footer>
 
     {modal && <div className="backdrop" role="presentation" onClick={() => setModal(null)}><div className="sheet" role="dialog" aria-modal="true" onClick={(event) => event.stopPropagation()}><div className="sheet-head"><h2>{modal === "wallet" ? "Connect a wallet" : "Pay with"}</h2><button className="x" onClick={() => setModal(null)} aria-label="Close">×</button></div>
       {modal === "wallet" && wcUri ? <div className="list">{phone ? <>

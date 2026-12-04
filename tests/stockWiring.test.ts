@@ -4,7 +4,7 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 // stock handler, the confirm state routes back, /stocks is registered), not the stock logic itself.
 
 vi.mock("@/config", () => ({
-  config: { features: { dryRun: false, mobileMoneyEnabled: true }, logLevel: "silent", whatsapp: { verifyToken: "t" }, nearIntents: {}, stocks: { blockUs: true, minOrderUsd: 5 } },
+  config: { features: { dryRun: false, mobileMoneyEnabled: true }, logLevel: "silent", whatsapp: { verifyToken: "t" }, relay: {}, stocks: { blockUs: true, minOrderUsd: 5 } },
 }));
 
 // These tests script the original agent's model; LangGraph is the default engine, so pin this file to the original.
@@ -40,7 +40,7 @@ vi.mock("@/services/whatsapp", () => ({
   },
 }));
 vi.mock("@/services/autoramp", () => ({ autoramp: {} }));
-vi.mock("@/services/nearIntents", () => ({ nearIntents: { isNearIntentsEnabled: () => false } }));
+vi.mock("@/services/relay", () => ({ relay: { isRelayEnabled: () => false } }));
 vi.mock("@/services/cryptoInvoice", () => ({ createCryptoPayment: vi.fn(), createDefaultCryptoPayment: vi.fn(), scheduleCryptoVerification: vi.fn() }));
 vi.mock("@/services/treasury", () => ({
   formatUsdThreshold: () => "",

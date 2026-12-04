@@ -28,7 +28,6 @@
     "db:reconcile-wallets": "node scripts/reconcile-wallets.js",
     "send:revalidation": "node scripts/send-revalidation.js",
     "demo:invoice": "ts-node -r tsconfig-paths/register --transpile-only src/cli/demoInvoice.ts",
-    "demo:probe": "node scripts/probe-near-intents.js",
     "treasury:report": "ts-node -r tsconfig-paths/register --transpile-only scripts/treasury-report.ts",
     "money:minor": "ts-node -r tsconfig-paths/register --transpile-only scripts/money-minor.ts",
     "cashout:pending": "ts-node -r tsconfig-paths/register --transpile-only scripts/pending-cashouts.ts"
