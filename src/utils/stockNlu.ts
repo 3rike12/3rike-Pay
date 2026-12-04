@@ -68,6 +68,8 @@ export const FILLER = new Set([
   "stock", "stocks", "share", "shares", "worth", "now", "today", "balance", "using", "use", "it", "and", "then", "just",
   "can", "you", "could", "would", "want", "wanna", "need", "like", "lets", "let's", "us", "tokenized", "token",
   "current", "currently", "latest", "price", "prices", "quote", "about", "how",
+  // Chat and Pidgin: they are never part of a stock's name.
+  "abeg", "wan", "wetin", "dey", "oya", "plz", "biko", "wey", "na", "sef", "chart", "charts", "graph", "be", "o",
 ]);
 
 const NUMBER_WORDS = new Set([
@@ -196,7 +198,7 @@ const NOT_A_STOCK = new Set([
 const notAStock = (query: string) => query.split(" ").every((w) => NOT_A_STOCK.has(w));
 
 const BUY = /\b(buy|buying|purchase|invest|investing|put)\b|\bget me\b|\bpick up\b|\bstack up on\b|\btop up my\b/i;
-const SELL = /\b(sell|selling|dump|exit)\b/i;
+const SELL = /\b(sell|selling|dump|exit)\b|\bcash ?out\b|\boffload\b/i;
 
 /**
  * Read a message as a stock request. Null when it is not clearly about stocks.
@@ -209,7 +211,7 @@ export function parseStockRequest(input: string): StockRequest | null {
   const lower = text.toLowerCase();
 
   // The morning brief, on or off.
-  if (/\b(morning|daily) (brief|briefing|update|summary|digest)\b/.test(lower) && lower.length < 60) {
+  if (/\b(morning|daily) (brief|briefing|briefs|updates?|summary|summaries|digest|news|report|message)\b/.test(lower) && lower.length < 60) {
     return { intent: "brief", on: !/\b(stop|off|cancel|no more|disable|unsubscribe|don'?t)\b/.test(lower) };
   }
 
@@ -227,6 +229,14 @@ export function parseStockRequest(input: string): StockRequest | null {
     if (q && !notAStock(q)) return { intent: "watch", query: q, ...(pct ? { thresholdPct: Number(pct[1]) } : {}) };
   }
 
+  // "tell me when tesla drops", "alert me if nvidia moves 3%": an alert, not a question.
+  const alertMe = lower.match(/^(?:please |pls |abeg )?(?:tell|alert|notify|warn|ping|message|let)\s+me\b.*?\b(?:when|if)\b\s+(.*)$/);
+  if (alertMe) {
+    const pct = alertMe[1].match(/(\d+(?:\.\d+)?)\s*(?:%|percent)/);
+    const q = cleanQuery(alertMe[1].replace(/(\d+(?:\.\d+)?)\s*(?:%|percent)/g, " ").replace(/\b(drops?|falls?|rises?|jumps?|moves?|moving|changes?|goes|go|up|down|dips?|crash(?:es)?|by|over|than|more|price|know|its|it|is|gets?)\b/g, " "));
+    if (q && !notAStock(q)) return { intent: "watch", query: q, ...(pct ? { thresholdPct: Number(pct[1]) } : {}) };
+  }
+
   // A budget and a question about what to buy: a plan, not an order.
   if (PLAN_RE.test(lower)) {
     const { text: noCurrency, currency } = takeCurrency(text);
@@ -239,7 +249,7 @@ export function parseStockRequest(input: string): StockRequest | null {
   if (RESEARCH_RE.test(lower)) return { intent: "research", question: text, queries: researchQueries(lower) };
 
   // What do I own.
-  if (!SELL.test(lower) && !BUY.test(lower) && /\b(my (stocks?|portfolio|holdings|shares|investments?)|portfolio|holdings|what (do i|stocks do i) (own|have|hold))\b/.test(lower)) {
+  if (!SELL.test(lower) && !BUY.test(lower) && /\b(my (stocks?|portfolio|holdings|shares|investments?)|portfolio|holdings|what (do i|stocks do i) (own|have|hold)|wetin i (get|own|hold)|how (is|are|my) (my )?(money|stocks?|portfolio|investments?|shares)( is| are| dey| doing)*|how much (have i|did i|i have) (made|make|gained|lost|earned)|am i (in )?(profit|loss|up|down)|(what\W?s |show )?my (profit|gains?|returns?|p ?(&|and) ?l|pnl))\b/.test(lower)) {
     return { intent: "holdings" };
   }
 
@@ -256,7 +266,7 @@ export function parseStockRequest(input: string): StockRequest | null {
           ? 0.25
           : undefined;
     const { text: rest, amount } = fraction ? { text: noSchedule, amount: undefined } : takeAmount(noSchedule);
-    const query = cleanQuery(rest.replace(/\b(sell|selling|dump|exit|all|everything|entire|whole|half|quarter)\b/gi, " "));
+    const query = cleanQuery(rest.replace(/\b(sell|selling|dump|exit|offload|cash|cashout|out|all|everything|entire|whole|half|quarter)\b/gi, " "));
     if (!query || notAStock(query)) return null;
     if (fraction === undefined && amount === undefined) return { intent: "sell", query }; // asks how much
     return { intent: "sell", query, ...(amount !== undefined ? { amount, ...(currency ? { currency } : {}) } : {}), ...(fraction !== undefined ? { fraction } : {}) };

@@ -248,3 +248,33 @@ describe("comparisons read as research on each stock named", () => {
     expect(r.queries).toEqual(queries);
   });
 });
+
+describe("everyday and Pidgin phrasings", () => {
+  const p = (t: string) => parseStockRequest(t);
+  it.each([
+    ["abeg buy me 2k worth of apple", { intent: "buy", query: "apple", amount: 2000 }],
+    ["wetin i get", { intent: "holdings" }],
+    ["how my money dey", { intent: "holdings" }],
+    ["how much have i made", { intent: "holdings" }],
+    ["am i in profit", { intent: "holdings" }],
+    ["what is my profit", { intent: "holdings" }],
+    ["cash out my apple", { intent: "sell", query: "apple" }],
+    ["tell me when tesla drops", { intent: "watch", query: "tesla" }],
+    ["alert me if nvidia moves 3%", { intent: "watch", query: "nvidia", thresholdPct: 3 }],
+    ["let me know when apple falls 2 percent", { intent: "watch", query: "apple", thresholdPct: 2 }],
+    ["send me morning updates", { intent: "brief", on: true }],
+    ["stop the daily updates", { intent: "brief", on: false }],
+  ])("%s", (text, want) => {
+    expect(p(text)).toMatchObject(want as any);
+  });
+
+  it("Pidgin words are never taken for a stock name", () => {
+    expect((p("wetin be tesla price") as any)?.query ?? "tesla").toBe("tesla");
+    expect(p("i wan sell tesla")).toMatchObject({ intent: "sell", query: "tesla" });
+  });
+
+  it("an ordinary sentence is still left alone", () => {
+    expect(p("tell me a joke")).toBeNull();
+    expect(p("hi")).toBeNull();
+  });
+});
