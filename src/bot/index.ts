@@ -37,6 +37,7 @@ import { randomUUID } from "crypto";
 import { createStockBot } from "@/bot/stocks";
 import { fetchStockInfo, renderChartPng, chartCaption } from "@/services/stockChart";
 import { prismaWatchStore } from "@/services/stockWatch";
+import { prismaBriefStore } from "@/services/stockBrief";
 import { getStocks, type StockToken } from "@/services/stocks";
 import { positions } from "@/services/positions";
 import * as stockOrders from "@/services/stockOrders";
@@ -189,6 +190,7 @@ const stockBot = createStockBot({
     remove: (userId, tokenAddress) => prismaWatchStore.remove(userId, tokenAddress),
     price: async (ticker) => (await fetchStockInfo(ticker))?.price ?? null,
   },
+  brief: { set: (userId, on) => prismaBriefStore.set(userId, on) },
   chart: {
     // A one-month price picture with the headline numbers. Falls back to the caption alone, or to nothing.
     async send(phone, ticker, name) {

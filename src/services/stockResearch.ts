@@ -201,6 +201,9 @@ export function allowedNumbers(req: ResearchRequest): number[] {
   return out;
 }
 
+/** What follows a number that is a length of time. */
+const TIME_SPAN_RE = /^\s*(?:-\s*)?(?:day|week|month|year|hour|minute|trading day)s?\b/i;
+
 const matches = (n: number, allowed: number[]) => allowed.some((a) => Math.abs(n - a) <= Math.max(0.051, Math.abs(a) * 0.005));
 
 /**
@@ -216,6 +219,8 @@ export function unknownNumbers(answer: string, allowed: number[]): number[] {
     const n = Number(m[2].replace(/,/g, ""));
     const attached = !!(m[1] || m[3]);
     if (!attached && Number.isInteger(n) && n <= 10) continue;
+    // A span of time ("the last 30 days", "7 days", "52 weeks") says how far back we looked, not what a price was.
+    if (!attached && Number.isInteger(n) && n <= 366 && TIME_SPAN_RE.test(answer.slice(m.index + m[0].length, m.index + m[0].length + 12))) continue;
     if (!matches(n, allowed)) found.push(n);
   }
   return found;
@@ -226,7 +231,7 @@ const ALWAYS_PROMISE_RE = /can'?t lose|cannot lose|sure thing|get rich|no risk|w
 /** A promise unless the sentence hedges or denies it ("I can't guarantee...", "nobody can say it will go up"). */
 const OUTCOME_PROMISE_RE = /guarantee|risk[- ]?free|will (definitely |certainly |surely )?(go up|rise|double|moon|rally|crash|fall)/i;
 /** Words that make a sentence a denial or a hedge: "nobody can say it will go up" is the opposite of a promise. */
-const HEDGE_RE = /\b(can'?t|cannot|can not|couldn'?t|no one|nobody|don'?t|doesn'?t|do not|does not|unable|not|isn'?t|aren'?t|impossible|no way|whether|if|might|may|could|uncertain|unknown|never)\b/i;
+export const HEDGE_RE = /\b(no|nothing|won'?t|wouldn'?t|can'?t|cannot|can not|couldn'?t|no one|nobody|don'?t|doesn'?t|do not|does not|unable|not|isn'?t|aren'?t|impossible|no way|whether|if|might|may|could|uncertain|unknown|never)\b/i;
 
 /** Does any sentence PROMISE an outcome? A hedged or denying sentence is not a promise, however it mentions one. */
 export function makesPromise(answer: string): boolean {

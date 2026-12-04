@@ -36,6 +36,7 @@ export const STOCKS_HELP = [
   "• *sell half my Tesla*",
   "• *watch Tesla*: a message when it moves 5% (or *watch Tesla 3%*)",
   "• *my watchlist* and *unwatch Tesla*",
+  "• *morning brief*: your stocks' prices each morning (*stop my morning brief* to end it)",
   "• *why is Nvidia up?*: ask the research assistant",
   "• *I have 5000, what should I buy?*: get a plan",
   "",
@@ -96,6 +97,8 @@ export interface StockBotDeps {
     /** The current price per share in USD, or null. */
     price(ticker: string): Promise<number | null>;
   };
+  /** The morning brief, on or off. */
+  brief: { set(userId: string, on: boolean): Promise<unknown> };
   /** A price chart as a picture with its numbers underneath. False when there is none, so the caller can say it in words. */
   chart: {
     send(phone: string, ticker: string, label: string): Promise<boolean>;
@@ -511,6 +514,10 @@ export function createStockBot(deps: StockBotDeps) {
         return true;
       case "watchlist":
         await watchlist(phone, user);
+        return true;
+      case "brief":
+        await deps.brief.set(user.id, req.on);
+        await say(phone, req.on ? "*Morning brief on* ☀️\n\nAbout 8am each day I'll send the prices of the stocks you hold or follow. Follow one with *watch Tesla*.\n\nStop any time: *stop my morning brief*." : "Morning brief off. Say *morning brief* any time to turn it back on.");
         return true;
       case "recurring_buy":
         await say(phone, NO_RECURRING);

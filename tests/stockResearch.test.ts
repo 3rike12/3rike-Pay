@@ -381,3 +381,37 @@ describe("promises: refused, but a plain 'nobody can know' is not one", () => {
   });
 });
 
+
+describe("a denial is not a promise", () => {
+  it.each([
+    "No, there is no guaranteed good investment, including Tesla.",
+    "Nothing here is guaranteed.",
+    "Nobody can know if it will go up or down.",
+    "I can't say it will double.",
+    "That won't be guaranteed by anyone.",
+  ])("%j", async (t) => {
+    const { makesPromise } = await import("@/services/stockResearch");
+    expect(makesPromise(t)).toBe(false);
+  });
+  it.each(["It will definitely go up.", "This is a guaranteed win.", "There is no risk.", "It will double by March."])("%j is still a promise", async (t) => {
+    const { makesPromise } = await import("@/services/stockResearch");
+    expect(makesPromise(t)).toBe(true);
+  });
+});
+
+describe("lengths of time are not invented numbers", () => {
+  it.each([
+    "Want me to check how it behaved over the last 30 days?",
+    "I found no news in the last 7 days.",
+    "Its 52 weeks range is in the facts.",
+    "Over the past 12 months it has been bumpy.",
+  ])("%j", async (t) => {
+    const { unknownNumbers } = await import("@/services/stockResearch");
+    expect(unknownNumbers(t, [])).toEqual([]);
+  });
+  it("still catches a price or a percent that was not provided", async () => {
+    const { unknownNumbers } = await import("@/services/stockResearch");
+    expect(unknownNumbers("It was 30 dollars, up 30%, and $30.", [])).toEqual([30, 30, 30]);
+    expect(unknownNumbers("It is up 45 days from now at 300.", [])).toEqual([300]);
+  });
+});

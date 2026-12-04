@@ -31,6 +31,7 @@ let balance: number;
 let placed: any[];
 let asked: any[];
 let researchReply: any;
+let briefs: Array<[string, boolean]>;
 let costsUsd: Record<string, number>;
 let watches: any[];
 let watchPrice: number | null;
@@ -69,6 +70,7 @@ function makeBot(over: Partial<StockBotDeps> = {}) {
       get: async (_u, t) => held.get(t) ?? 0n,
     },
     recent: { get: () => null, set: () => undefined },
+    brief: { set: async (u, on) => void briefs.push([u, on]) },
     costs: async () => costsUsd,
     watch: {
       list: async () => watches,
@@ -109,6 +111,7 @@ beforeEach(() => {
   researchReply = { kind: "text", text: "Tesla is up 6% recently." };
   venuePrice = { usdPerShare: 412.3456 };
   costsUsd = {};
+  briefs = [];
   watches = [];
   watchPrice = 250;
   marketReply = { price: 188.5, changePercent: 4.7, asOf: "2026-11-25" };
@@ -391,6 +394,17 @@ describe("following stocks", () => {
       const handled = await bot.tryHandle(PHONE, NG, t);
       if (handled) expect(last()).toMatch(/couldn't find a stock/);
     }
+  });
+});
+
+describe("the morning brief", () => {
+  it("turns on and off in plain words", async () => {
+    await bot.tryHandle(PHONE, NG, "send me a morning brief");
+    expect(briefs).toEqual([["u1", true]]);
+    expect(last()).toContain("Morning brief on");
+    await bot.tryHandle(PHONE, NG, "stop my morning brief");
+    expect(briefs[1]).toEqual(["u1", false]);
+    expect(last()).toContain("Morning brief off");
   });
 });
 

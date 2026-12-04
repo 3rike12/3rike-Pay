@@ -438,6 +438,13 @@ model StockWatch {
   @@index([userId])
 }
 
+// The people who asked for a short morning message about the stocks they hold or follow.
+model StockBrief {
+  userId      String    @id
+  lastSentOn  String?                       // the day (YYYY-MM-DD, UTC) the last brief went out
+  createdAt   DateTime  @default(now())
+}
+
 // ============================================
 // Recurring stock buys ("buy 2000 of Apple every Friday"). Runs at 08:00 UTC.
 // Each run places an order whose reference is derived from the schedule and the

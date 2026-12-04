@@ -54,6 +54,8 @@ export type StockRequest =
   | { intent: "watch"; query: string; thresholdPct?: number }
   | { intent: "unwatch"; query?: string; all?: boolean }
   | { intent: "watchlist" }
+  /** "send me a morning brief" / "stop my morning brief". */
+  | { intent: "brief"; on: boolean }
   | { intent: "list" };
 
 const WEEKDAYS: Record<string, number> = {
@@ -205,6 +207,11 @@ export function parseStockRequest(input: string): StockRequest | null {
   const text = (input || "").trim();
   if (!text || text.startsWith("/")) return null;
   const lower = text.toLowerCase();
+
+  // The morning brief, on or off.
+  if (/\b(morning|daily) (brief|briefing|update|summary|digest)\b/.test(lower) && lower.length < 60) {
+    return { intent: "brief", on: !/\b(stop|off|cancel|no more|disable|unsubscribe|don'?t)\b/.test(lower) };
+  }
 
   // Following a stock for price alerts. Only a message that STARTS with the verb, so ordinary sentences are never claimed.
   if (/^(my )?(watch ?list|watching|following)\??$/.test(lower) || /^(what|which stocks?) (am i|are we) (watching|following|tracking)\??$/.test(lower)) return { intent: "watchlist" };

@@ -4,6 +4,8 @@ import { reconcileStuckOrders } from "@/services/stockOrders";
 import { getStocks } from "@/services/stocks";
 import { recordPrices, prismaPriceStore } from "@/services/priceHistory";
 import { prismaWatchStore, runWatchPass } from "@/services/stockWatch";
+import { prismaBriefStore, runBriefPass } from "@/services/stockBrief";
+import { positions } from "@/services/positions";
 import { fetchStockInfo } from "@/services/stockChart";
 import { createLogger } from "@/utils/logger";
 
@@ -26,6 +28,23 @@ export interface SchedulerDeps {
 }
 
 export async function runStockJobs(deps: SchedulerDeps = {}): Promise<{ stuck: number } | null> {
+  if (deps.notifyUser) {
+    try {
+      await runBriefPass({
+        store: prismaBriefStore,
+        info: (t) => fetchStockInfo(t),
+        notify: deps.notifyUser,
+        // What they hold plus what they follow.
+        tickersFor: async (userId) => {
+          const [held, stocks, followed] = await Promise.all([positions.list(userId), getStocks(), prismaWatchStore.list(userId)]);
+          const heldTickers = held.map((h) => stocks.find((s) => s.address === h.tokenAddress)?.ticker).filter((t): t is string => !!t);
+          return [...heldTickers, ...followed.map((w) => w.ticker)];
+        },
+      });
+    } catch (error: any) {
+      logger.warn("Morning brief failed", { error: error?.message });
+    }
+  }
   if (deps.notifyUser && Date.now() - lastWatchRun >= WATCH_EVERY_MS) {
     lastWatchRun = Date.now();
     try {
