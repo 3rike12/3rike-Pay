@@ -4,6 +4,7 @@ import { findStock, type StockToken } from "@/services/stocks";
 import { checkStockEligibility, eligibilityMessage } from "@/services/stockEligibility";
 import type { BuyPreview, SellPreview, StockOrderRow } from "@/services/stockOrders";
 import { OrderRefused } from "@/services/orderErrors";
+import { DEFAULT_THRESHOLD_PCT, MAX_WATCHES, MIN_THRESHOLD_PCT, MAX_THRESHOLD_PCT, validThreshold, type Watch } from "@/services/stockWatch";
 
 // ============================================
 // Stocks in WhatsApp
@@ -33,6 +34,8 @@ export const STOCKS_HELP = [
   "• *price of Tesla*: price, chart and the month's move",
   "• *my stocks*: what you hold, and what it's worth",
   "• *sell half my Tesla*",
+  "• *watch Tesla*: a message when it moves 5% (or *watch Tesla 3%*)",
+  "• *my watchlist* and *unwatch Tesla*",
   "• *why is Nvidia up?*: ask the research assistant",
   "• *I have 5000, what should I buy?*: get a plan",
   "",
@@ -82,6 +85,16 @@ export interface StockBotDeps {
   /** A market quote for the company's shares (not the trading venue). Null when there is none. */
   market: {
     quote(ticker: string): Promise<{ price: number; changePercent: number; asOf: string } | null>;
+  };
+  /** What they paid for what they hold, in USD, by ticker. Only where it can be trusted: a missing ticker has no known cost. */
+  costs(userId: string): Promise<Record<string, number>>;
+  /** Following stocks for price alerts. */
+  watch: {
+    list(userId: string): Promise<Watch[]>;
+    add(p: { userId: string; token: StockToken; thresholdPct: number; refPrice: number | null }): Promise<unknown>;
+    remove(userId: string, tokenAddress?: string): Promise<number>;
+    /** The current price per share in USD, or null. */
+    price(ticker: string): Promise<number | null>;
   };
   /** A price chart as a picture with its numbers underneath. False when there is none, so the caller can say it in words. */
   chart: {
@@ -160,12 +173,18 @@ export function createStockBot(deps: StockBotDeps) {
     return say(phone, `*Stocks you can buy*\n\n${shown}${more}\n\nTry: *buy 5000 of ${stocks[0].ticker}*, or ask *how is ${stocks[0].ticker} doing*.`);
   }
 
+  const signed = (n: number, currency: string) => `${n >= 0 ? "+" : "-"}${deps.money(Math.abs(Math.round(n)), currency)}`;
+
   async function holdings(phone: string, user: any, stocks: StockToken[]) {
     const held = await deps.positions.list(user.id);
     if (held.length === 0) return say(phone, "You don't hold any stocks yet. Try: *buy 5000 of Tesla*.");
     const currency = deps.currencyFor(user);
+    const costs = await deps.costs(user.id).catch(() => ({} as Record<string, number>));
     let total = 0;
+    let totalCost = 0;
     let priced = true;
+    let allCosts = true;
+    let anyGain = false;
     const lines: string[] = [];
     for (const h of held) {
       const s = stocks.find((x) => x.address === h.tokenAddress);
@@ -176,17 +195,35 @@ export function createStockBot(deps: StockBotDeps) {
       }
       const price = await deps.orders.indicativePrice(s).catch(() => null);
       const shares = (Number(h.units) / 10 ** s.decimals) * s.multiplier;
-      if (price) {
-        const worth = deps.convert(shares * price.usdPerShare, "USD", currency);
-        total += worth;
-        lines.push(`• *${s.ticker}*: ${sharesText(h.units, s)} shares, about ${deps.money(Math.round(worth), currency)}`);
-      } else {
+      if (!price) {
         priced = false;
         lines.push(`• *${s.ticker}*: ${sharesText(h.units, s)} shares`);
+        continue;
+      }
+      const worth = deps.convert(shares * price.usdPerShare, "USD", currency);
+      total += worth;
+      const costUsd = costs[s.ticker];
+      if (costUsd && costUsd > 0) {
+        const cost = deps.convert(costUsd, "USD", currency);
+        totalCost += cost;
+        const gain = worth - cost;
+        anyGain = true;
+        lines.push(`• *${s.ticker}*: ${sharesText(h.units, s)} shares, about ${deps.money(Math.round(worth), currency)}\n   ${gain >= 0 ? "▲" : "▼"} ${signed(gain, currency)} (${gain >= 0 ? "+" : ""}${((gain / cost) * 100).toFixed(1)}%) on ${deps.money(Math.round(cost), currency)} paid`);
+      } else {
+        allCosts = false;
+        lines.push(`• *${s.ticker}*: ${sharesText(h.units, s)} shares, about ${deps.money(Math.round(worth), currency)}`);
       }
     }
-    const foot = priced ? `\n\n*Total: about ${deps.money(Math.round(total), currency)}*` : "";
-    return say(phone, `*Your stocks*\n\n${lines.join("\n")}${foot}\n\nSell any time: *sell half my ${stocks.find((x) => x.address === held[0].tokenAddress)?.ticker ?? "stock"}*.`);
+    let foot = "";
+    if (priced) {
+      foot = `\n\n*Total: about ${deps.money(Math.round(total), currency)}*`;
+      if (allCosts && totalCost > 0) {
+        const gain = total - totalCost;
+        foot += `\n${gain >= 0 ? "▲" : "▼"} ${signed(gain, currency)} (${gain >= 0 ? "+" : ""}${((gain / totalCost) * 100).toFixed(1)}%) overall`;
+      }
+    }
+    const first = stocks.find((x) => x.address === held[0].tokenAddress)?.ticker ?? "stock";
+    return say(phone, `*Your stocks*\n\n${lines.join("\n")}${foot}${anyGain ? "\n\n_Profit and loss is against what you paid, before any sale costs._" : ""}\n\nSell any time: *sell half my ${first}*.`);
   }
 
   async function quote(phone: string, token: StockToken) {
@@ -210,6 +247,15 @@ export function createStockBot(deps: StockBotDeps) {
 
   // ----- buying and selling -----
 
+  /** Every cost in one line, so nothing is hidden: our fee, the price impact, and the exchange rate used. */
+  function costLine(p: { platformFee?: number; priceImpactBps: number }, cash: number, currency: string): string {
+    const fee = deps.money(p.platformFee ?? 0, currency);
+    const impactPct = p.priceImpactBps / 100;
+    const impactCash = Math.round((cash * p.priceImpactBps) / 10_000);
+    const rate = currency === "USD" ? "" : ` · rate ${deps.money(Math.round(deps.convert(1, "USD", currency)), currency)} = $1`;
+    return `Included: our fee ${fee} · price impact about ${impactPct.toFixed(2)}% (${deps.money(impactCash, currency)})${rate}`;
+  }
+
   async function buy(phone: string, user: any, token: StockToken, amount: number, named?: NamedCurrency) {
     const currency = deps.currencyFor(user);
     const cashAmount = inUserCurrency(amount, named, currency);
@@ -231,7 +277,8 @@ export function createStockBot(deps: StockBotDeps) {
       [
         `*Buy ${label(token)}*`,
         "",
-        `You pay: *${deps.money(cashAmount, currency)}* (about $${preview.usd.toFixed(2)})`,
+        `Total cost: *${deps.money(cashAmount, currency)}* (about $${preview.usd.toFixed(2)}), all in`,
+        costLine(preview, cashAmount, currency),
         `You get: about *${sharesText(preview.estimatedTokenUnits, token)} shares*${perShare ? ` at $${perShare.toFixed(2)} each` : ""}`,
         `At worst: ${sharesText(preview.minTokenUnits, token)} shares if the price moves`,
         `Balance after: ${deps.money(Math.max(0, balance - cashAmount), currency)}`,
@@ -271,7 +318,7 @@ export function createStockBot(deps: StockBotDeps) {
     return propose(
       phone, user,
       { id: deps.newId(), kind: "sell", token, currency, units: units.toString(), expiresAt: deps.now() + CONFIRM_TTL_MS },
-      `*Sell ${label(token)}*\n\nYou sell: about ${sharesText(units, token)} shares\nYou get: about ${deps.money(preview.estimatedCash, currency)}\nAt worst: about ${atLeast} (if the price moves)${note}`
+      `*Sell ${label(token)}*\n\nYou sell: about ${sharesText(units, token)} shares\nYou get: about *${deps.money(preview.estimatedCash, currency)}*, all in\n${costLine(preview, preview.estimatedCash, currency)}\nAt worst: about ${atLeast} (if the price moves)${note}`
     );
   }
 
@@ -290,6 +337,40 @@ export function createStockBot(deps: StockBotDeps) {
   }
 
   const NO_RECURRING = "Repeat buys aren't available yet. To buy once, send *buy 5000 of Tesla*.";
+
+  // ----- following stocks -----
+
+  async function watch(phone: string, user: any, token: StockToken, thresholdPct: number | undefined) {
+    const pct = thresholdPct ?? DEFAULT_THRESHOLD_PCT;
+    if (!validThreshold(pct)) return say(phone, `Pick a move between ${MIN_THRESHOLD_PCT}% and ${MAX_THRESHOLD_PCT}%, for example *watch ${token.ticker} 3%*.`);
+    const existing = await deps.watch.list(user.id);
+    if (existing.length >= MAX_WATCHES && !existing.some((w) => w.tokenAddress === token.address)) {
+      return say(phone, `You're following ${MAX_WATCHES} stocks, which is the most I can keep an eye on. Stop one first, for example *unwatch ${existing[0].ticker}*.`);
+    }
+    const refPrice = await deps.watch.price(token.ticker).catch(() => null);
+    await deps.watch.add({ userId: user.id, token, thresholdPct: pct, refPrice });
+    const now = refPrice ? ` It's $${refPrice.toFixed(2)} now.` : "";
+    return say(phone, `*Following ${label(token)}*\n\nI'll message you when it moves ${pct}% or more.${now}\n\nSee your list: *my watchlist*\nStop: *unwatch ${token.ticker}*`);
+  }
+
+  async function watchlist(phone: string, user: any) {
+    const list = await deps.watch.list(user.id);
+    if (list.length === 0) return say(phone, "You're not following any stocks yet. Try *watch Tesla*.");
+    const lines = list.map((w) => `• *${w.ticker}*: tell me at ${w.thresholdPct}%${w.refPrice ? ` (from $${w.refPrice.toFixed(2)})` : ""}`);
+    return say(phone, `*Stocks you follow*\n\n${lines.join("\n")}\n\nStop one: *unwatch ${list[0].ticker}*, or *unwatch all*.`);
+  }
+
+  async function unwatch(phone: string, user: any, stocks: StockToken[], query: string | undefined, all: boolean | undefined) {
+    if (all) {
+      const n = await deps.watch.remove(user.id);
+      return say(phone, n === 0 ? "You weren't following any stocks." : `Stopped following ${n === 1 ? "your stock" : `all ${n} stocks`}.`);
+    }
+    if (!query) return say(phone, "Which one? For example *unwatch Tesla*, or *unwatch all*.");
+    const token = await resolve(phone, stocks, query, user.id);
+    if (!token) return;
+    const n = await deps.watch.remove(user.id, token.address);
+    return say(phone, n === 0 ? `You weren't following ${token.ticker}.` : `Stopped following ${token.ticker}.`);
+  }
 
   // ----- the entry points -----
 
@@ -413,6 +494,17 @@ export function createStockBot(deps: StockBotDeps) {
         await say(phone, t ? `How much ${t.ticker} would you like to sell? For example: *sell half my ${t.ticker}* or *sell all my ${t.ticker}*.` : "Which stock, and how much? For example: *sell half my Tesla*. Send *my stocks* to see what you hold.");
         return true;
       }
+      case "watch": {
+        const token = await resolve(phone, stocks, req.query, user.id);
+        if (token) await watch(phone, user, token, req.thresholdPct);
+        return true;
+      }
+      case "unwatch":
+        await unwatch(phone, user, stocks, req.query, req.all);
+        return true;
+      case "watchlist":
+        await watchlist(phone, user);
+        return true;
       case "recurring_buy":
         await say(phone, NO_RECURRING);
         return true;

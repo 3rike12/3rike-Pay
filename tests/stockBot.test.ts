@@ -31,6 +31,9 @@ let balance: number;
 let placed: any[];
 let asked: any[];
 let researchReply: any;
+let costsUsd: Record<string, number>;
+let watches: any[];
+let watchPrice: number | null;
 let venuePrice: { usdPerShare: number } | null;
 let marketReply: any;
 const last = () => sent[sent.length - 1] ?? "";
@@ -66,6 +69,13 @@ function makeBot(over: Partial<StockBotDeps> = {}) {
       get: async (_u, t) => held.get(t) ?? 0n,
     },
     recent: { get: () => null, set: () => undefined },
+    costs: async () => costsUsd,
+    watch: {
+      list: async () => watches,
+      add: async (p) => void (watches = [...watches.filter((w) => w.tokenAddress !== p.token.address), { id: `w${watches.length}`, userId: p.userId, tokenAddress: p.token.address, ticker: p.token.ticker, thresholdPct: p.thresholdPct, refPrice: p.refPrice, lastAlertAt: null }]),
+      remove: async (_u, a) => { const n = a ? watches.filter((w) => w.tokenAddress === a).length : watches.length; watches = a ? watches.filter((w) => w.tokenAddress !== a) : []; return n; },
+      price: async () => watchPrice,
+    },
     market: { quote: async () => marketReply },
     chart: {
       send: async (_p, ticker, label) => {
@@ -98,6 +108,9 @@ beforeEach(() => {
   asked = [];
   researchReply = { kind: "text", text: "Tesla is up 6% recently." };
   venuePrice = { usdPerShare: 412.3456 };
+  costsUsd = {};
+  watches = [];
+  watchPrice = 250;
   marketReply = { price: 188.5, changePercent: 4.7, asOf: "2026-11-25" };
   cfg.stocks = { blockUs: true };
   bot = makeBot();
@@ -151,6 +164,30 @@ describe("looking", () => {
     expect(last()).toContain("Total: about NGN 1,855,555");
   });
 
+  it("shows profit and loss against what they paid, per stock and overall", async () => {
+    held.set(TSLA.address, 3n * ONE);
+    costsUsd = { TSLA: 1000 }; // worth 3 x 412.3456 = $1,237.04, so +$237.04 = NGN +355,555 on NGN 1,500,000 paid (+23.7%)
+    await bot.tryHandle(PHONE, NG, "my stocks");
+    expect(last()).toContain("▲ +NGN 355,555 (+23.7%) on NGN 1,500,000 paid");
+    expect(last()).toContain("overall");
+  });
+
+  it("shows a loss as a loss", async () => {
+    held.set(TSLA.address, 3n * ONE);
+    costsUsd = { TSLA: 1500 };
+    await bot.tryHandle(PHONE, NG, "my stocks");
+    expect(last()).toContain("▼ -NGN");
+    expect(last()).toMatch(/\(-\d+\.\d%\)/);
+  });
+
+  it("shows no profit line for a stock whose cost is not known, and no overall figure", async () => {
+    held.set(TSLA.address, 3n * ONE);
+    costsUsd = {};
+    await bot.tryHandle(PHONE, NG, "my stocks");
+    expect(last()).not.toContain("paid");
+    expect(last()).not.toContain("overall");
+  });
+
   it("shows holdings without a total when a price is missing", async () => {
     held.set(TSLA.address, 3n * ONE);
     venuePrice = null;
@@ -170,8 +207,8 @@ describe("buying: nothing is charged until they say yes", () => {
     await bot.tryHandle(PHONE, NG, "buy 6000 of tesla");
     const m = last();
     expect(m).toContain("*Buy Tesla, Inc. (TSLA)*");
-    expect(m).toContain("NGN 6,000");
-    expect(m).toContain("$4.00");
+    expect(m).toContain("Total cost: *NGN 6,000* (about $4.00), all in");
+    expect(m).toContain("Included: our fee NGN 0 · price impact about 0.10% (NGN 6) · rate NGN 1,500 = $1");
     expect(m).toContain("shares* at $100.00 each");
     expect(m).toContain("At worst");
     expect(m).toContain("Balance after: NGN 94,000");
@@ -287,6 +324,73 @@ describe("the research assistant", () => {
     await broken.tryHandle(PHONE, NG, "why is tesla up?");
     expect(last()).not.toContain("secret");
     expect(last()).toContain("couldn't answer");
+  });
+});
+
+describe("following stocks", () => {
+  it("follows a stock at the default 5%, says what it is now, and keeps it", async () => {
+    await bot.tryHandle(PHONE, NG, "watch tesla");
+    expect(last()).toContain("*Following Tesla, Inc. (TSLA)*");
+    expect(last()).toContain("5% or more");
+    expect(last()).toContain("$250.00 now");
+    expect(watches).toHaveLength(1);
+    expect(watches[0]).toMatchObject({ ticker: "TSLA", thresholdPct: 5, refPrice: 250 });
+  });
+
+  it("takes the size of the move from the message", async () => {
+    await bot.tryHandle(PHONE, NG, "watch nvidia 3%");
+    expect(watches[0].thresholdPct).toBe(3);
+    await bot.tryHandle(PHONE, NG, "follow tesla if it moves 10 percent");
+    expect(watches.find((w) => w.ticker === "TSLA").thresholdPct).toBe(10);
+  });
+
+  it("refuses a move that is too small or too big", async () => {
+    await bot.tryHandle(PHONE, NG, "watch tesla 0.2%");
+    expect(last()).toContain("between 1% and 50%");
+    expect(watches).toEqual([]);
+  });
+
+  it("still follows when no price can be had right now", async () => {
+    watchPrice = null;
+    await bot.tryHandle(PHONE, NG, "watch tesla");
+    expect(watches[0].refPrice).toBeNull();
+    expect(last()).not.toContain("now.");
+  });
+
+  it("stops at ten", async () => {
+    watches = Array.from({ length: 10 }, (_, i) => ({ id: `w${i}`, userId: "u1", tokenAddress: `0x${i}`, ticker: `T${i}`, thresholdPct: 5, refPrice: 1, lastAlertAt: null }));
+    await bot.tryHandle(PHONE, NG, "watch tesla");
+    expect(last()).toContain("most I can keep an eye on");
+    expect(watches).toHaveLength(10);
+  });
+
+  it("lists, stops one, and stops all", async () => {
+    await bot.tryHandle(PHONE, NG, "watch tesla");
+    await bot.tryHandle(PHONE, NG, "watch nvidia 3%");
+    await bot.tryHandle(PHONE, NG, "my watchlist");
+    expect(last()).toContain("*TSLA*: tell me at 5%");
+    expect(last()).toContain("*NVDA*: tell me at 3%");
+    await bot.tryHandle(PHONE, NG, "unwatch tesla");
+    expect(last()).toContain("Stopped following TSLA");
+    expect(watches.map((w) => w.ticker)).toEqual(["NVDA"]);
+    await bot.tryHandle(PHONE, NG, "unwatch all");
+    expect(last()).toContain("Stopped following your stock");
+    expect(watches).toEqual([]);
+  });
+
+  it("says so when nothing is followed", async () => {
+    await bot.tryHandle(PHONE, NG, "my watchlist");
+    expect(last()).toContain("not following any stocks");
+    await bot.tryHandle(PHONE, NG, "unwatch tesla");
+    expect(last()).toContain("weren't following TSLA");
+  });
+
+  it("does not claim ordinary sentences", async () => {
+    for (const t of ["i will watch the game", "follow up on my invoice", "track my order", "stop watching tv"]) {
+      sent = [];
+      const handled = await bot.tryHandle(PHONE, NG, t);
+      if (handled) expect(last()).toMatch(/couldn't find a stock/);
+    }
   });
 });
 

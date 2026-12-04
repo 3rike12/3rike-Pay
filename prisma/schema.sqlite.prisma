@@ -430,6 +430,24 @@ model StockOrder {
 }
 
 // ============================================
+// Stocks a person follows. When one moves by `thresholdPct` or more from the price we last told them about, they get a
+// message and the reference price moves to the new one.
+// ============================================
+model StockWatch {
+  id            String    @id @default(uuid())
+  userId        String
+  tokenAddress  String
+  ticker        String
+  thresholdPct  Float     @default(5)
+  refPrice      Float?                      // the price at the last message (or when they started following)
+  lastAlertAt   DateTime?
+  createdAt     DateTime  @default(now())
+
+  @@unique([userId, tokenAddress])
+  @@index([userId])
+}
+
+// ============================================
 // Recurring stock buys ("buy 2000 of Apple every Friday"). Runs at 08:00 UTC.
 // Each run places an order whose reference is derived from the schedule and the
 // scheduled time, so a crash and retry resumes the same order instead of making

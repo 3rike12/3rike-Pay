@@ -187,6 +187,8 @@ export interface BuyPreview {
   estimatedShares: number;
   minTokenUnits: bigint;
   priceImpactBps: number;
+  /** What 3rike charges for this order, in the user's currency. Nothing today: the only costs are the price impact and the rate. */
+  platformFee: number;
   fx: FxRecord;
 }
 
@@ -205,6 +207,7 @@ export async function previewBuy(p: { token: StockToken; cashAmount: number; cur
     estimatedShares: (Number(quote.tokenUnits) / 10 ** p.token.decimals) * p.token.multiplier,
     minTokenUnits: withSlippage(quote.tokenUnits, settings().maxSlippageBps),
     priceImpactBps: quote.priceImpactBps,
+    platformFee: 0,
     fx: staticFx(p.currency),
   };
 }
@@ -215,6 +218,7 @@ export interface SellPreview {
   estimatedCash: number;
   minUsdcUnits: bigint;
   priceImpactBps: number;
+  platformFee: number;
   fx: FxRecord;
 }
 
@@ -231,6 +235,7 @@ export async function previewSell(p: { token: Pick<StockToken, "address" | "deci
     estimatedCash: cashFromUsdc(quote.usdcUnits, p.currency),
     minUsdcUnits: withSlippage(quote.usdcUnits, settings().maxSlippageBps),
     priceImpactBps: quote.priceImpactBps,
+    platformFee: 0,
     fx: staticFx(p.currency),
   };
 }

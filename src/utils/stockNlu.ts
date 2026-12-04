@@ -50,6 +50,10 @@ export type StockRequest =
   | { intent: "buy_hint"; query?: string }
   | { intent: "sell_hint"; query?: string }
   | { intent: "quote"; query: string }
+  /** "watch tesla", "follow nvidia 3%": tell me when it moves. */
+  | { intent: "watch"; query: string; thresholdPct?: number }
+  | { intent: "unwatch"; query?: string; all?: boolean }
+  | { intent: "watchlist" }
   | { intent: "list" };
 
 const WEEKDAYS: Record<string, number> = {
@@ -201,6 +205,20 @@ export function parseStockRequest(input: string): StockRequest | null {
   const text = (input || "").trim();
   if (!text || text.startsWith("/")) return null;
   const lower = text.toLowerCase();
+
+  // Following a stock for price alerts. Only a message that STARTS with the verb, so ordinary sentences are never claimed.
+  if (/^(my )?(watch ?list|watching|following)\??$/.test(lower) || /^(what|which stocks?) (am i|are we) (watching|following|tracking)\??$/.test(lower)) return { intent: "watchlist" };
+  const unwatch = lower.match(/^(?:unwatch|unfollow|stop (?:watching|following|tracking))\b\s*(.*)$/);
+  if (unwatch) {
+    const q = cleanQuery(unwatch[1].replace(/\b(all|everything)\b/g, " "));
+    return { intent: "unwatch", ...(q ? { query: q } : {}), ...(/\b(all|everything)\b/.test(unwatch[1]) ? { all: true } : {}) };
+  }
+  const watch = lower.match(/^(?:watch|follow|track)\b\s*(.*)$/);
+  if (watch) {
+    const pct = watch[1].match(/(\d+(?:\.\d+)?)\s*(?:%|percent)/);
+    const q = cleanQuery(watch[1].replace(/(\d+(?:\.\d+)?)\s*(?:%|percent)/g, " ").replace(/\b(when|if|it|moves?|moving|by|over|than|more|price|alerts?|for|me)\b/g, " "));
+    if (q && !notAStock(q)) return { intent: "watch", query: q, ...(pct ? { thresholdPct: Number(pct[1]) } : {}) };
+  }
 
   // A budget and a question about what to buy: a plan, not an order.
   if (PLAN_RE.test(lower)) {

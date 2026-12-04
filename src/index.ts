@@ -7,7 +7,7 @@ import { createPrivySigner } from "@/services/privySigner";
 import { startStockScheduler } from "@/services/stockScheduler";
 import { registerConfiguredVenue } from "@/services/stockVenueSetup";
 import { verifyConfiguredModel } from "@/services/llm";
-import { startAgentMemoryMaintenance } from "@/bot";
+import { sendStockAlert, startAgentMemoryMaintenance } from "@/bot";
 import express from "express";
 import cors from "cors";
 import helmet from "helmet";
@@ -141,7 +141,7 @@ async function main() {
   void verifyConfiguredModel(); // logs a clear line at boot if the research model is not available to the key
 
   // Resolving any stock order left unfinished. Does nothing until a venue is configured.
-  const stopStockScheduler = startStockScheduler();
+  const stopStockScheduler = startStockScheduler({ notifyUser: sendStockAlert });
   const stopAgentMaintenance = startAgentMemoryMaintenance(); // deletes idle agent conversations hourly (LangGraph engine only)
 
   const shutdown = () => {

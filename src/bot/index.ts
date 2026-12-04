@@ -36,6 +36,7 @@ import { checkLimits } from "@/rails/limits";
 import { randomUUID } from "crypto";
 import { createStockBot } from "@/bot/stocks";
 import { fetchStockInfo, renderChartPng, chartCaption } from "@/services/stockChart";
+import { prismaWatchStore } from "@/services/stockWatch";
 import { getStocks, type StockToken } from "@/services/stocks";
 import { positions } from "@/services/positions";
 import * as stockOrders from "@/services/stockOrders";
@@ -176,6 +177,18 @@ const stockBot = createStockBot({
       return q ? { price: q.price, changePercent: q.changePercent, asOf: q.asOf } : null;
     },
   },
+  costs: async (userId) => {
+    const facts = await toolDepsFor(userId, "USD").portfolio();
+    const out: Record<string, number> = {};
+    for (const p of facts.positions) if (p.costUsd !== null) out[p.ticker] = p.costUsd;
+    return out;
+  },
+  watch: {
+    list: (userId) => prismaWatchStore.list(userId),
+    add: (p) => prismaWatchStore.upsert({ userId: p.userId, tokenAddress: p.token.address, ticker: p.token.ticker, thresholdPct: p.thresholdPct, refPrice: p.refPrice }),
+    remove: (userId, tokenAddress) => prismaWatchStore.remove(userId, tokenAddress),
+    price: async (ticker) => (await fetchStockInfo(ticker))?.price ?? null,
+  },
   chart: {
     // A one-month price picture with the headline numbers. Falls back to the caption alone, or to nothing.
     async send(phone, ticker, name) {
@@ -213,6 +226,13 @@ const stockBot = createStockBot({
   newId: () => randomUUID(),
   now: () => Date.now(),
 });
+
+/** Send a plain message to a person by user id. Used by the background price alerts. */
+export async function sendStockAlert(userId: string, text: string): Promise<void> {
+  const user = await prisma.user.findUnique({ where: { id: userId } });
+  if (!user?.phone) throw new Error("No phone number for that user");
+  await whatsapp.sendTextMessage(user.phone, text);
+}
 
 // An order that finishes after the person's own confirmation (a slow venue) is announced to them here,
 // once, by whoever resolved it.
