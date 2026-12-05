@@ -307,6 +307,25 @@ describe("buying: nothing is charged until they say yes", () => {
     expect(asked.at(-1)!.stocks.map((s: StockToken) => s.ticker)).toEqual(["TSLA"]);
   });
 
+  it("a buy started for a stock stays in mind for 'how much will 500 naira get me'", async () => {
+    await bot.tryHandle(PHONE, NG, "I want to buy tsla");
+    await bot.tryHandle(PHONE, NG, "How much will 500 naira get me");
+    expect(asked.at(-1)!.stocks.map((s: StockToken) => s.ticker)).toEqual(["TSLA"]);
+    expect(sent.join("\n")).not.toContain("Which stock should I price that in?");
+  });
+
+  it("an amount alone after a stock came up is the answer to 'how much?'", async () => {
+    await bot.tryHandle(PHONE, NG, "I want to buy tsla");
+    await bot.tryHandle(PHONE, NG, "Okay fuck it lemme do one USD then");
+    expect(sent.join("\n")).not.toContain("Stocks you can buy");
+    expect(last()).toMatch(/TSLA|Tesla/);
+    expect(last()).toMatch(/YES|confirm/i);
+  });
+
+  it("an amount alone with no stock in mind is left alone", async () => {
+    expect(await bot.tryHandle(PHONE, NG, "lemme do 1 USD")).toBe(false);
+  });
+
   it("a conversion question with no context asks for the stock in its own terms", async () => {
     await bot.tryHandle(PHONE, NG, "how much will 5000 get me");
     expect(last()).toContain("Which stock should I price that in?");
@@ -556,5 +575,39 @@ describe("commands and eligibility", () => {
     expect(placed).toEqual([]);
     expect(session).toBeNull();
     expect(last().length).toBeGreaterThan(10);
+  });
+});
+
+describe("with the intent engine", () => {
+  it("the engine's reading decides, with the conversation and last stock passed in", async () => {
+    const seen: any[] = [];
+    bot = makeBot({
+      understand: async (text: string, ctx: any) => {
+        seen.push({ text, ctx });
+        if (/1 usd|one usd/i.test(text)) return { intent: "buy", query: "TSLA", amount: 1, currency: "USD" };
+        if (/tsla/i.test(text)) return { intent: "buy_hint", query: "tsla" };
+        return null;
+      },
+    });
+    await bot.tryHandle(PHONE, NG, "I want to buy tsla");
+    expect(last()).toContain("How much Tesla");
+    await bot.tryHandle(PHONE, NG, "Okay fuck it lemme do one USD then");
+    expect(seen[1].ctx.lastTicker).toBe("TSLA");
+    expect(seen[1].ctx.turns.map((t: any) => t.role)).toEqual(["user", "bot"]);
+    expect(last()).toMatch(/YES/i);
+  });
+
+  it("not about stocks goes back to the rest of the app; 'could not decide' uses the patterns", async () => {
+    bot = makeBot({ understand: async () => null });
+    expect(await bot.tryHandle(PHONE, NG, "balance")).toBe(false);
+    bot = makeBot({ understand: async () => undefined });
+    await bot.tryHandle(PHONE, NG, "buy 5000 of tesla");
+    expect(last()).toMatch(/YES/i);
+  });
+
+  it("a clarifying question from the engine is sent as is", async () => {
+    bot = makeBot({ understand: async () => ({ intent: "say", text: "Which stock did you have in mind?" }) });
+    await bot.tryHandle(PHONE, NG, "hmm what about that other one");
+    expect(last()).toBe("Which stock did you have in mind?");
   });
 });

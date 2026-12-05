@@ -77,7 +77,11 @@ vi.mock("@/services/priceHistory", async () => ({
 }));
 vi.mock("@/services/llm", () => ({
   createConfiguredLlm: () => ({
-    complete: async (messages: any[]) => (model.calls.push(messages), model.reply),
+    // The intent engine also calls complete(). These tests are about the agent, so it "cannot decide" and the pattern parser reads the message.
+    complete: async (messages: any[]) => {
+      if (String(messages[0]?.content).startsWith("You read one WhatsApp message")) throw new Error("intent engine off in this test");
+      return model.calls.push(messages), model.reply;
+    },
     // The agent: play the next scripted reply (a tool call or an answer); with none left, answer with `reply`.
     chat: async (messages: any[]) => {
       model.calls.push(JSON.parse(JSON.stringify(messages)));
@@ -297,7 +301,10 @@ describe("the research agent through the real bot", () => {
 describe("it leaves everything else alone", () => {
   it.each(["hello", "balance", "hi there", "what can you do"])("%j never reaches the stock service", async (text) => {
     await say(text);
-    expect(h.getStocks).not.toHaveBeenCalled();
+    // The catalogue may be read to name the stock last discussed, but nothing stock-related happens.
+    expect(model.calls).toEqual([]);
+    expect(h.previewBuy).not.toHaveBeenCalled();
+    expect(h.session?.state).not.toBe(SESSION_STATE.STOCK_CONFIRM);
   });
 
   it("a button tap carrying text is not treated as a stock request", async () => {

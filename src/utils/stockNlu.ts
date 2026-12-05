@@ -56,7 +56,9 @@ export type StockRequest =
   | { intent: "watchlist" }
   /** "send me a morning brief" / "stop my morning brief". */
   | { intent: "brief"; on: boolean }
-  | { intent: "list" };
+  | { intent: "list" }
+  /** A short question back to the person, written by the intent engine, when it cannot go on without an answer. */
+  | { intent: "say"; text: string };
 
 const WEEKDAYS: Record<string, number> = {
   sun: 0, mon: 1, tue: 2, wed: 3, thu: 4, fri: 5, sat: 6,
@@ -349,4 +351,22 @@ export function parseStockRequest(input: string): StockRequest | null {
     return { intent: "list" };
   }
   return null;
+}
+
+const BARE_AMOUNT_FILLER = new Set(["ok", "okay", "ok.", "so", "then", "well", "just", "fine", "fuck", "fucking", "it", "lemme", "let", "me", "i", "ill", "i'll", "do", "try", "use", "go", "with", "about", "how", "what", "for", "make", "its", "it's", "say", "like", "maybe", "only", "of", "the", "a", "an", "please", "pls", "then.", "is", "ill", "i'd", "id", "can", "could", "we", "my", "to", "put", "in", "on", "that", "this", "one"]);
+
+/**
+ * A message that is only an amount with a currency ("ok lemme do 1 USD then"):
+ * an answer to "how much?". The caller applies it to the stock just discussed.
+ * Needs a named currency, so a stray number never becomes an order.
+ */
+export function parseBareAmount(input: string): { amount: number; currency: NamedCurrency } | null {
+  const lower = input.toLowerCase().trim();
+  if (lower.length > 60) return null;
+  const { text: noCurr, currency } = takeCurrency(lower);
+  if (!currency) return null;
+  const { text: rest, amount } = takeAmount(noCurr.replace(/\bone\b/g, "1"));
+  if (amount === undefined || amount <= 0) return null;
+  const left = rest.replace(/[^a-z' ]/g, " ").split(/\s+/).filter(Boolean);
+  return left.every((w) => BARE_AMOUNT_FILLER.has(w)) ? { amount, currency } : null;
 }

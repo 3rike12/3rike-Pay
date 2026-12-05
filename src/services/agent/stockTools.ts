@@ -33,6 +33,8 @@ export interface ToolDeps {
   marketContext?(ticker: string, name: string): Promise<string | null>;
   /** Build and price plan options for a budget over some stocks. */
   plans(input: { budget: number; candidates: StockToken[] }): Promise<Plan[]>;
+  /** The smallest order, in the person's currency. Named in the reply when a budget falls under it. */
+  minOrder?: number;
 }
 
 /** What happened during one run that the final answer is checked against. */
@@ -157,7 +159,12 @@ export function buildStockTools(deps: ToolDeps, state: RunState): AgentTool[] {
       state.budget = { amount: budget, currency: deps.currency, ...(frequency ? { frequency } : {}) };
       state.plans.clear(); // only the latest budget's plans can be suggested
       for (const p of plans) state.plans.set(p.id, p);
-      if (plans.length === 0) return { plans: [], reason: "The budget is too small for the minimum order, or there is nothing to spread it across." };
+      if (plans.length === 0) {
+        if (deps.minOrder && budget < deps.minOrder) {
+          return { plans: [], reason: `The budget is under the minimum order of ${deps.minOrder} ${deps.currency}, which applies to every stock. No company can be bought for less, so say the minimum and ask for at least that.` };
+        }
+        return { plans: [], reason: "There is nothing to spread this budget across." };
+      }
       return {
         currency: deps.currency,
         budget,
