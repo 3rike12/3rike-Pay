@@ -528,6 +528,8 @@ export function createStockBot(deps: StockBotDeps) {
         // Name their wallet balance: "buy from my wallet balance" is exactly this question.
         const hit = req.query ? findStock(stocks, req.query) : null;
         const t = hit?.kind === "found" ? hit.stock : null;
+        // Remember it: the next message ("how much will 500 get me?") is about this stock.
+        if (t) deps.recent.set(user.id, t.address);
         const currency = deps.currencyFor(user);
         const bal = await deps.balanceOf(user.id, currency).catch(() => null);
         const have = bal === null ? "" : bal > 0 ? ` You have ${deps.money(bal, currency)} in your wallet.` : " Your wallet is empty right now — add money with */topup* first.";
@@ -538,6 +540,7 @@ export function createStockBot(deps: StockBotDeps) {
         const hit = req.query ? findStock(stocks, req.query) : null;
         const t = hit?.kind === "found" ? hit.stock : null;
         if (t) {
+          deps.recent.set(user.id, t.address);
           await say(phone, `How much ${t.ticker} would you like to sell? For example: *sell half my ${t.ticker}* or *sell all my ${t.ticker}*.`);
           return true;
         }

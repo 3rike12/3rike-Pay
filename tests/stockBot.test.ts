@@ -307,6 +307,13 @@ describe("buying: nothing is charged until they say yes", () => {
     expect(asked.at(-1)!.stocks.map((s: StockToken) => s.ticker)).toEqual(["TSLA"]);
   });
 
+  it("a buy started for a stock stays in mind for 'how much will 500 naira get me'", async () => {
+    await bot.tryHandle(PHONE, NG, "I want to buy tsla");
+    await bot.tryHandle(PHONE, NG, "How much will 500 naira get me");
+    expect(asked.at(-1)!.stocks.map((s: StockToken) => s.ticker)).toEqual(["TSLA"]);
+    expect(sent.join("\n")).not.toContain("Which stock should I price that in?");
+  });
+
   it("a conversion question with no context asks for the stock in its own terms", async () => {
     await bot.tryHandle(PHONE, NG, "how much will 5000 get me");
     expect(last()).toContain("Which stock should I price that in?");
