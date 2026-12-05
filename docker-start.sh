@@ -6,6 +6,8 @@
 # is cut off after 60 seconds. If it fails or times out the app still starts on the schema already in the database
 # (existing databases were migrated with prisma/migration-stocks-and-ledger.sql), and the reason is in the log.
 set -u
+# Refuse to start on a config.yaml the app would not understand (the build checks it too; this catches a mounted or overridden file).
+node dist/config/checkConfig.js || exit 1
 PUSH_URL="${DIRECT_DATABASE_URL:-$(printf '%s' "${DATABASE_URL:-}" | sed 's/-pooler\././')}"
 echo "[start] Updating the database schema (60s limit)"
 if DATABASE_URL="$PUSH_URL" timeout 60 npx prisma db push --skip-generate; then

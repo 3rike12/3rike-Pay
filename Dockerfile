@@ -15,6 +15,9 @@ RUN npx prisma generate
 COPY tsconfig.json ./
 COPY src ./src
 RUN npm run build
+# The build fails if config.yaml has a typo, a wrong type, or a secret in it.
+COPY config.yaml ./config.yaml
+RUN node dist/config/checkConfig.js
 # Keep the runtime image production-only without downloading the dependency tree a second time.
 RUN npm prune --omit=dev --no-audit --no-fund
 
@@ -31,6 +34,7 @@ COPY --from=build /app/node_modules ./node_modules
 COPY --from=build /app/dist ./dist
 COPY --from=build /app/prisma ./prisma
 COPY docker-start.sh ./docker-start.sh
+COPY config.yaml ./config.yaml
 # Prisma client generated files
 COPY --from=build /app/node_modules/.prisma ./node_modules/.prisma
 
