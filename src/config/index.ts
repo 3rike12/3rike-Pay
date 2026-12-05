@@ -1,5 +1,8 @@
 import dotenv from "dotenv";
+import { applyFileConfig } from "./fileConfig";
 dotenv.config();
+// config.yaml fills in whatever the environment did not set. Not in tests, which set their own values.
+if (!process.env.VITEST) applyFileConfig();
 
 /**
  * True when FLUTTERWAVE_PRODUCTION=true - drives both the v3 SDK and the

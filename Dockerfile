@@ -31,6 +31,7 @@ COPY --from=build /app/node_modules ./node_modules
 COPY --from=build /app/dist ./dist
 COPY --from=build /app/prisma ./prisma
 COPY docker-start.sh ./docker-start.sh
+COPY config.yaml ./config.yaml
 # Prisma client generated files
 COPY --from=build /app/node_modules/.prisma ./node_modules/.prisma
 
