@@ -13,7 +13,8 @@ type Rule =
   | { t: "string" }
   | { t: "url" }
   | { t: "enum"; values: string[] }
-  | { t: "currencies" };
+  | { t: "currencies" }
+  | { t: "addresses" };
 
 const n = (min?: number, max?: number): Rule => ({ t: "number", min, max });
 const i = (min?: number, max?: number): Rule => ({ t: "int", min, max });
@@ -29,6 +30,8 @@ export const RULES: Record<string, Rule> = {
   STOCKS_BLOCK_US: { t: "bool" },
   STOCKS_VENUE: e("", "0x", "demo"),
   STOCKS_0X_BASE_URL: { t: "url" },
+  // Contracts the treasury may call or approve. Public addresses; changing them is a reviewed change.
+  STOCKS_0X_ALLOWED_TARGETS: { t: "addresses" },
   // assistant
   STOCKS_LLM_PROVIDER: e("meta", "groq"),
   STOCKS_LLM_MODEL: { t: "string" },
@@ -70,6 +73,8 @@ export function problemWith(rule: Rule, value: string): string | null {
       return rule.values.includes(value) ? null : `must be one of: ${rule.values.map((v) => v || '""').join(", ")}`;
     case "url":
       return /^https:\/\/[^\s/$.?#][^\s]*$/.test(value) && !/@/.test(value) ? null : "must be an https URL with no credentials in it";
+    case "addresses":
+      return value.split(",").every((a) => /^0x[0-9a-fA-F]{40}$/.test(a.trim())) ? null : "must be 0x contract addresses (0x + 40 hex characters), comma separated";
     case "currencies":
       return value.split(",").every((c) => /^[A-Za-z]{3}$/.test(c.trim())) ? null : "must be 3-letter currency codes, comma separated";
     case "int":

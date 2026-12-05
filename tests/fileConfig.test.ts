@@ -50,6 +50,12 @@ describe("config.yaml", () => {
     expect(env.RAIL_AUTORAMP_MIN_USD).toBe("7");
     expect(env.PAYCREST_CURRENCIES).toBe("NGN,KES");
   });
+  it("allowed targets must be contract addresses", () => {
+    const env: NodeJS.ProcessEnv = {};
+    applyFileConfig(write("STOCKS_0X_ALLOWED_TARGETS: '0x0000000000001fF3684f28c67538d4D072C22734'\n"), env);
+    expect(env.STOCKS_0X_ALLOWED_TARGETS).toBe("0x0000000000001fF3684f28c67538d4D072C22734");
+    expect(() => applyFileConfig(write("STOCKS_0X_ALLOWED_TARGETS: '0x123'\n"), {})).toThrow(/contract addresses/);
+  });
   it("a missing file changes nothing; a broken one is refused", () => {
     const env: NodeJS.ProcessEnv = {};
     expect(applyFileConfig("/nonexistent/config.yaml", env)).toEqual([]);
