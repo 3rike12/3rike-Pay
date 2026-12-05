@@ -141,6 +141,7 @@ function toolDepsFor(userId: string, currency: string): ToolDeps {
     priceStats: (address) => statsFor(address).catch(() => null),
     ...(bankr.isBankrEnabled() ? { marketContext: (ticker: string, name: string) => bankr.marketContext(ticker, name) } : {}),
     portfolio,
+    minOrder: Math.ceil(fromUsd(config.stocks.minOrderUsd, currency)),
     plans: async ({ budget, candidates }) => {
       const held = await portfolio().catch(() => null);
       const stats = await Promise.all(candidates.map((t) => statsFor(t.address).catch(() => null)));
