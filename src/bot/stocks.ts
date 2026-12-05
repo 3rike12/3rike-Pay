@@ -488,6 +488,12 @@ export function createStockBot(deps: StockBotDeps) {
           }
         }
         if (tokens.length === 0) {
+          // A conversion question with no context ("how much will 5000 get me"):
+          // ask for the stock in its own terms, not with an unrelated example.
+          if (/\bget\s+me\b/i.test(req.question)) {
+            await say(phone, "Which stock should I price that in? For example: *how much tesla will 5000 get me*.");
+            return true;
+          }
           await say(phone, "Which stock do you mean? For example: *why is Tesla down?* or *should I buy Nvidia?*");
           return true;
         }
@@ -509,6 +515,9 @@ export function createStockBot(deps: StockBotDeps) {
           : { amount: inUserCurrency(req.budget, req.currency, currency), currency, frequency: req.frequency };
         // The catalogue slice is what's available, not what they named: say so.
         await ask(phone, user, req.question, stocks.slice(0, 5), budget, false);
+        // Remember what was discussed, so "why is it up?" and "how much will
+        // 5000 get me?" afterwards have something to be about.
+        if (stocks.length) deps.recent.set(user.id, stocks[0].address);
         return true;
       }
       case "stocks_help":
@@ -516,9 +525,13 @@ export function createStockBot(deps: StockBotDeps) {
         return true;
       case "buy_hint": {
         // They want to buy but did not say how much: show how, never guess an order.
+        // Name their wallet balance: "buy from my wallet balance" is exactly this question.
         const hit = req.query ? findStock(stocks, req.query) : null;
         const t = hit?.kind === "found" ? hit.stock : null;
-        await say(phone, t ? `How much ${t.name} (${t.ticker}) would you like to buy? For example: *buy 5000 of ${t.ticker}*.` : "Which stock, and how much? For example: *buy 5000 of Nvidia*. Send *stocks* to see how it works.");
+        const currency = deps.currencyFor(user);
+        const bal = await deps.balanceOf(user.id, currency).catch(() => null);
+        const have = bal === null ? "" : bal > 0 ? ` You have ${deps.money(bal, currency)} in your wallet.` : " Your wallet is empty right now — add money with */topup* first.";
+        await say(phone, t ? `How much ${t.name} (${t.ticker}) would you like to buy? For example: *buy 5000 of ${t.ticker}*.${have}` : `Which stock, and how much? For example: *buy 5000 of Nvidia*. Send *stocks* to see how it works.${have}`);
         return true;
       }
       case "sell_hint": {

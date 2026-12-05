@@ -287,6 +287,31 @@ describe("buying: nothing is charged until they say yes", () => {
     expect(placed).toEqual([]);
     expect(session).toBeNull();
   });
+
+  it("reads an amount glued to the ticker", async () => {
+    await bot.tryHandle(PHONE, NG, "Buy 40tsla");
+    expect(placed).toEqual([]);
+    expect(session).toMatchObject({ kind: "buy", cashAmount: 40 });
+    expect(last()).toContain("TSLA");
+  });
+
+  it("names the wallet balance when asking which stock and how much", async () => {
+    await bot.tryHandle(PHONE, NG, "I want to buy tsla");
+    expect(last()).toContain("NGN 100,000");
+    expect(last()).toContain("How much Tesla");
+  });
+
+  it("a plan leaves what was discussed in mind for follow-ups", async () => {
+    await bot.tryHandle(PHONE, NG, "I have 5000 a week, what should I buy");
+    await bot.tryHandle(PHONE, NG, "how much will 0.5 USD get me");
+    expect(asked.at(-1)!.stocks.map((s: StockToken) => s.ticker)).toEqual(["TSLA"]);
+  });
+
+  it("a conversion question with no context asks for the stock in its own terms", async () => {
+    await bot.tryHandle(PHONE, NG, "how much will 5000 get me");
+    expect(last()).toContain("Which stock should I price that in?");
+    expect(asked).toEqual([]);
+  });
 });
 
 describe("selling", () => {
