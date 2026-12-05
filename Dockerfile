@@ -15,6 +15,9 @@ RUN npx prisma generate
 COPY tsconfig.json ./
 COPY src ./src
 RUN npm run build
+# The build fails if config.yaml has a typo, a wrong type, or a secret in it.
+COPY config.yaml ./config.yaml
+RUN node dist/config/checkConfig.js
 # Keep the runtime image production-only without downloading the dependency tree a second time.
 RUN npm prune --omit=dev --no-audit --no-fund
 

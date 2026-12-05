@@ -1,6 +1,7 @@
 import fs from "fs";
 import path from "path";
 import { parse } from "yaml";
+import { SECRET_NAME, crossChecks, problemWith, ruleFor } from "./schema";
 
 // ============================================
 // config.yaml: the settings you tune, in one file in the repo.
@@ -12,13 +13,17 @@ import { parse } from "yaml";
 // Order of precedence: a real environment variable (or .env) wins, then config.yaml, then the built-in
 // default. So an emergency override on the server still works, and nothing breaks if the file is missing.
 //
-// SECRETS DO NOT BELONG HERE. The file is committed. Any name that looks like a key, secret, token,
-// password or connection string is ignored with a warning; keep those in the environment.
+// The file is CHECKED before anything is used (see schema.ts). Unknown names, wrong types, out of range
+// values and anything that looks like a secret are errors: the app refuses to start, and the Docker
+// build fails, rather than run on a setting it did not understand.
 // ============================================
 
-const SECRET_NAME = /(KEY|SECRET|TOKEN|PASSWORD|PASSPHRASE|PRIVATE|DATABASE_URL|REDIS_URL|AGENT_DB_URL|AUTHORIZATION)/i;
-// Names that contain "KEY" or "TOKEN" but are not secret.
-const NOT_SECRET = /^(WHATSAPP_FLOW_.*|PRIVY_APP_ID|PRIVY_TREASURY_WALLET_ID|TREASURY_TOKEN_(CONTRACT|DECIMALS)|FLUTTERWAVE_PUBLIC_KEY|FLUTTERWAVE_SCENARIO_KEY|.*_KEY_PATH)$/;
+export class ConfigError extends Error {
+  constructor(readonly problems: string[], file: string) {
+    super(`${file} is not valid:\n - ${problems.join("\n - ")}`);
+    this.name = "ConfigError";
+  }
+}
 
 export function fileConfigPath(): string {
   return process.env.CONFIG_FILE || path.resolve(process.cwd(), "config.yaml");
@@ -36,27 +41,50 @@ function flatten(node: unknown, out: Record<string, string> = {}): Record<string
   return out;
 }
 
-/** Read config.yaml and fill in any variable the environment has not set. Returns the names it applied. */
-export function applyFileConfig(file = fileConfigPath(), env: NodeJS.ProcessEnv = process.env): string[] {
+/** Read and check the file. Returns its settings, or null if there is no file. Throws ConfigError if it is not valid. */
+export function readFileConfig(file = fileConfigPath()): Record<string, string> | null {
   let text: string;
   try {
     text = fs.readFileSync(file, "utf8");
-  } catch {
-    return []; // no file is fine
-  }
-  let values: Record<string, string>;
-  try {
-    values = flatten(parse(text));
   } catch (error: any) {
-    console.warn(`config.yaml could not be read (${error?.message}); using defaults`);
-    return [];
+    if (error?.code === "ENOENT") return null; // no file is fine
+    throw new ConfigError([`could not be read: ${error?.message}`], file);
   }
-  const applied: string[] = [];
+  let parsed: unknown;
+  try {
+    parsed = parse(text);
+  } catch (error: any) {
+    throw new ConfigError([`is not valid YAML: ${String(error?.message).split("\n")[0]}`], file);
+  }
+  if (parsed !== null && parsed !== undefined && (typeof parsed !== "object" || Array.isArray(parsed))) {
+    throw new ConfigError(["must be a list of NAME: value settings"], file);
+  }
+  const values = flatten(parsed);
+  const problems: string[] = [];
   for (const [name, value] of Object.entries(values)) {
-    if (SECRET_NAME.test(name) && !NOT_SECRET.test(name)) {
-      console.warn(`config.yaml: ${name} looks like a secret and is ignored. Put it in the environment.`);
+    if (SECRET_NAME.test(name)) {
+      problems.push(`${name}: looks like a secret. This file is committed; keep it in the environment`);
       continue;
     }
+    const rule = ruleFor(name);
+    if (!rule) {
+      problems.push(`${name}: is not a setting the app reads (typo? new settings are added in src/config/schema.ts)`);
+      continue;
+    }
+    const why = problemWith(rule, value);
+    if (why) problems.push(`${name}: ${why} (got "${value}")`);
+  }
+  if (problems.length === 0) problems.push(...crossChecks(values));
+  if (problems.length) throw new ConfigError(problems, file);
+  return values;
+}
+
+/** Fill in any variable the environment has not set. Returns the names it applied. Throws ConfigError if the file is not valid. */
+export function applyFileConfig(file = fileConfigPath(), env: NodeJS.ProcessEnv = process.env): string[] {
+  const values = readFileConfig(file);
+  if (!values) return [];
+  const applied: string[] = [];
+  for (const [name, value] of Object.entries(values)) {
     if (env[name] === undefined) {
       env[name] = value;
       applied.push(name);
