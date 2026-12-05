@@ -184,7 +184,9 @@ export function createIntentEngine(llm: LlmClient | null): IntentEngine | null {
     try {
       const reply = await llm.complete(
         [{ role: "system", content: INTENT_PROMPT }, { role: "user", content: intentUserMessage(text, ctx) }],
-        { maxTokens: 300 }
+        // A reasoning model spends tokens thinking before the answer, and they count against the limit: 300 ran out before any JSON.
+        // So leave room for the thinking as well as the short JSON answer.
+        { maxTokens: 2000 }
       );
       return toRequest(extractJson(reply), text, ctx);
     } catch (error: any) {
