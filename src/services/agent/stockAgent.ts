@@ -62,7 +62,7 @@ export interface AgentRequest {
   userId?: string;
   question: string;
   /** What the bot already understood: stocks they named and a budget they stated. */
-  hints?: { tickers?: string[]; budget?: { amount: number; currency: string; frequency?: "daily" | "weekly" | "monthly" } };
+  hints?: { tickers?: string[]; available?: string[]; budget?: { amount: number; currency: string; frequency?: "daily" | "weekly" | "monthly" } };
   deps: ToolDeps;
 }
 
@@ -71,6 +71,7 @@ export type AgentAnswer = ResearchResult & { news: SourceItem[]; toolsUsed: stri
 export const userMessage = (req: AgentRequest) => {
   const lines = [`Question: ${scrubQuestion(req.question)}`];
   if (req.hints?.tickers?.length) lines.push(`Stocks the person named: ${req.hints.tickers.join(", ")}`);
+  if (req.hints?.available?.length) lines.push(`Stocks available to buy (the person did not name these, so never claim they did): ${req.hints.available.join(", ")}`);
   const b = req.hints?.budget;
   if (b) lines.push(`Budget the person stated: ${b.amount} ${b.currency}${b.frequency ? ` ${b.frequency}` : ""}`);
   return lines.join("\n");

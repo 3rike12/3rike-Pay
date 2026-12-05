@@ -116,6 +116,24 @@ describe("research questions", () => {
     expect(parseStockRequest(text)).toEqual({ intent: "research", question: text, queries });
   });
 
+  it("how much an amount gets you is a conversion question, never an order", () => {
+    expect(parseStockRequest("How much will 0.5 USD get me")).toEqual({
+      intent: "research", question: "How much will 0.5 USD get me", queries: [],
+    });
+    expect(parseStockRequest("how much tesla will 5000 get me")).toEqual({
+      intent: "research", question: "how much tesla will 5000 get me", queries: ["tesla"],
+    });
+    expect(parseStockRequest("how many shares will $10 get me in nvda")).toEqual({
+      intent: "research", question: "how many shares will $10 get me in nvda", queries: ["nvda"],
+    });
+    expect(parseStockRequest("what will 2000 get me in apple")).toEqual({
+      intent: "research", question: "what will 2000 get me in apple", queries: ["apple"],
+    });
+    // Ordinary "get me" orders are untouched.
+    expect(parseStockRequest("get me 1000 of AMZN")).toMatchObject({ intent: "buy", query: "amzn", amount: 1000 });
+    expect(parseStockRequest("how much will it get me")).toBeNull();
+  });
+
   it("with no stock named, still a research question, with no stock", () => {
     expect(parseStockRequest("should i sell")).toEqual({ intent: "research", question: "should i sell", queries: [] });
     expect(parseStockRequest("why is it down")).toEqual({ intent: "research", question: "why is it down", queries: [] });

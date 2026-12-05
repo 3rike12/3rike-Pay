@@ -212,13 +212,14 @@ const stockBot = createStockBot({
     },
   },
   research: {
-    async ask({ userId, question, stocks, budget, currency }) {
+    async ask({ userId, question, stocks, budget, currency, named = true }) {
       if (!researchModel) return { kind: "off" };
       if (!(await researchLimiter.allow(userId))) return { kind: "limit" };
+      const tickers = stocks.map((t) => t.ticker);
       const request = {
         userId,
         question,
-        hints: { tickers: stocks.map((t) => t.ticker), ...(budget ? { budget } : {}) },
+        hints: { ...(tickers.length ? (named ? { tickers } : { available: tickers }) : {}), ...(budget ? { budget } : {}) },
         deps: toolDepsFor(userId, currency),
       };
       const answer = agentEngine === "langgraph" ? await askAgentLangGraph(await getLangGraph(), request) : await askAgent(researchModel, request);

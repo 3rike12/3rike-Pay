@@ -118,6 +118,8 @@ export interface StockBotDeps {
       budget?: { amount: number; currency: string; frequency?: "daily" | "weekly" | "monthly" };
       /** The person's balance currency, which plan amounts are in. */
       currency: string;
+      /** False when the stocks are just what's available, not stocks the person named. Defaults to true. */
+      named?: boolean;
     }): Promise<{ kind: "text"; text: string; /** Orders the assistant suggests, as messages the person could send (each goes through the normal confirm step). */ suggestions?: string[] } | { kind: "off" } | { kind: "limit" }>;
   };
   newId(): string;
@@ -330,9 +332,9 @@ export function createStockBot(deps: StockBotDeps) {
 
   // ----- the research assistant -----
 
-  async function ask(phone: string, user: any, question: string, tokens: StockToken[], budget?: { amount: number; currency: string; frequency?: "daily" | "weekly" | "monthly" }) {
+  async function ask(phone: string, user: any, question: string, tokens: StockToken[], budget?: { amount: number; currency: string; frequency?: "daily" | "weekly" | "monthly" }, named = true) {
     try {
-      const r = await deps.research.ask({ userId: user.id, question, stocks: tokens, budget, currency: deps.currencyFor(user) });
+      const r = await deps.research.ask({ userId: user.id, question, stocks: tokens, budget, currency: deps.currencyFor(user), named });
       if (r.kind === "off") return say(phone, "The research assistant isn't available yet.");
       if (r.kind === "limit") return say(phone, "You've asked a lot of questions today, so I'll pause there. Please try again tomorrow.");
       await say(phone, r.text);
@@ -505,7 +507,8 @@ export function createStockBot(deps: StockBotDeps) {
         const budget = req.budget === undefined
           ? undefined
           : { amount: inUserCurrency(req.budget, req.currency, currency), currency, frequency: req.frequency };
-        await ask(phone, user, req.question, stocks.slice(0, 5), budget);
+        // The catalogue slice is what's available, not what they named: say so.
+        await ask(phone, user, req.question, stocks.slice(0, 5), budget, false);
         return true;
       }
       case "stocks_help":

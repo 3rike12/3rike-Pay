@@ -222,6 +222,14 @@ describe("the research agent through the real bot", () => {
     expect(user).toContain("Stocks the person named: TSLA");
   });
 
+  it("a plan tells the model the catalogue is available, not named by the person", async () => {
+    h.getStocks.mockResolvedValue([h.TSLA, NVDA]);
+    await say("I have 5000 a week, what should I buy");
+    const user = model.calls[0].find((m: any) => m.role === "user").content;
+    expect(user).toContain("Stocks available to buy");
+    expect(user).not.toContain("Stocks the person named");
+  });
+
   it("the model chooses to look at the person's holdings, and gets only what they own, not who they are", async () => {
     h.held = [{ tokenAddress: h.TSLA.address, units: 2n * ONE }];
     model.script.push(toolCall("get_my_portfolio"), finalAnswer({ answer: "You hold 2 shares of Tesla." }));
