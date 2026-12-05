@@ -61,7 +61,12 @@ export default function PayPage({ initial }: { initial: PayData }) {
     return { chain, symbol };
   })();
   // A phone has no browser extension. Only offer "browser wallet" when something is really injected (an in-app browser).
-  const phone = typeof window !== "undefined" && !!window.matchMedia?.("(pointer: coarse)").matches;
+  // matchMedia("(pointer: coarse)") alone misclassifies some mobile browsers, which would
+  // show a desktop QR code instead of wallet-app buttons — so also check the user agent.
+  const phone = typeof window !== "undefined" && (
+    !!window.matchMedia?.("(pointer: coarse)").matches ||
+    /Android|iPhone|iPad|iPod|Mobile/i.test(window.navigator?.userAgent || "")
+  );
   const hasInjected = typeof window !== "undefined" && !!(window as any).ethereum;
   const availableConnectors = connectors.filter((item) => item.type !== "injected" || item.id !== "injected" || hasInjected || !phone);
   const refundFor = address;
@@ -215,8 +220,19 @@ export default function PayPage({ initial }: { initial: PayData }) {
     {modal && <div className="backdrop" role="presentation" onClick={() => setModal(null)}><div className="sheet" role="dialog" aria-modal="true" onClick={(event) => event.stopPropagation()}><div className="sheet-head"><h2>{modal === "wallet" ? "Connect a wallet" : "Pay with"}</h2><button className="x" onClick={() => setModal(null)} aria-label="Close">×</button></div>
       {modal === "wallet" && wcUri ? <div className="list">{phone ? <>
         <div className="field-label">Open with</div>
-        <a className="item" href={wcUri}><span className="wicon" /><span className="t"><b>Choose a wallet on this phone</b><small>Pick any wallet app you already have installed</small></span></a>
-        {[["MetaMask", `https://metamask.app.link/wc?uri=${encodeURIComponent(wcUri)}`], ["Trust Wallet", `https://link.trustwallet.com/wc?uri=${encodeURIComponent(wcUri)}`], ["Rainbow", `https://rnbwapp.com/wc?uri=${encodeURIComponent(wcUri)}`], ["Coinbase Wallet", `https://go.cb-w.com/wc?uri=${encodeURIComponent(wcUri)}`], ["OKX Wallet", `okx://main/wc?uri=${encodeURIComponent(wcUri)}`]].map(([name, href]) => <a className="item" key={name} href={href}><span className="wicon" /><span className="t"><b>{name}</b></span></a>)}
+        {/* NOTE: never link the raw wc: URI itself — no mobile browser handles that
+            scheme, so tapping it does nothing. Always go through each wallet's
+            universal link with the pairing URI embedded as ?uri=. Same-tab
+            navigation (no target="_blank") lets the wallet return to this page. */}
+        {[
+          ["MetaMask", `https://metamask.app.link/wc?uri=${encodeURIComponent(wcUri)}`],
+          ["Trust Wallet", `https://link.trustwallet.com/wc?uri=${encodeURIComponent(wcUri)}`],
+          ["Rainbow", `https://rainbow.me/wc?uri=${encodeURIComponent(wcUri)}`],
+          ["Coinbase Wallet", `https://go.cb-w.com/wc?uri=${encodeURIComponent(wcUri)}`],
+          ["OKX Wallet", `https://www.okx.com/wc?uri=${encodeURIComponent(wcUri)}`],
+          ["Phantom", `https://phantom.app/ul/wc?uri=${encodeURIComponent(wcUri)}`],
+        ].map(([name, href]) => <a className="item" key={name} href={href}><span className="wicon" /><span className="t"><b>{name}</b><small>Opens the {name} app</small></span></a>)}
+        <div className="hint">Tapping a wallet opens its app. Approve the connection there, then return here.</div>
         <details><summary>On another device?</summary>{wcQr && <div aria-label="WalletConnect QR code" role="img" dangerouslySetInnerHTML={{ __html: wcQr }} />}</details>
       </> : <>
         <div className="field-label">Scan with your wallet app</div>
