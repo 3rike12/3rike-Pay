@@ -20,12 +20,12 @@ stocks:
   # Every country is open except the United States.
   # STOCKS_BLOCK_US: false
   # Which venue fills orders. "demo" = six simulated stocks, no real money. "0x" = real (needs the 0x key and Privy treasury).
-  # STOCKS_VENUE: demo
+  STOCKS_VENUE: 0x
   # STOCKS_0X_BASE_URL: https://api.0x.org
 
 assistant:
   # The research assistant and the intent engine. The API key (STOCKS_LLM_API_KEY) stays in the environment.
-  STOCKS_LLM_PROVIDER: meta        # meta | groq
+  STOCKS_LLM_PROVIDER: meta # meta | groq
   # STOCKS_LLM_MODEL: muse-spark-1.3
   # STOCKS_LLM_BASE_URL: https://api.meta.ai/v1
   # STOCKS_LLM_REASONING_EFFORT: low
