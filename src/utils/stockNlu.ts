@@ -85,6 +85,16 @@ const NUMBER_WORDS = new Set([
   "seventy", "eighty", "ninety", "hundred", "thousand", "million",
 ]);
 
+/**
+ * A digit glued to letters ("0.5usd", "40tsla"): split it so the words and
+ * amounts read normally. Single trailing letters are left alone ("2x" stays
+ * "2x", so multipliers are never read as amounts), as are ordinals ("1st",
+ * "2nd") that schedules read.
+ */
+export function unglueGlued(text: string): string {
+  return text.replace(/(\d)(?!(?:st|nd|rd|th)\b)([a-zA-Z]{2,})/g, "$1 $2");
+}
+
 /** Pull a currency out of the text and remove the words that named it. */
 export function takeCurrency(text: string): { text: string; currency?: NamedCurrency } {
   let currency: NamedCurrency | undefined;
@@ -94,7 +104,7 @@ export function takeCurrency(text: string): { text: string; currency?: NamedCurr
     [/\bkes\b|\bksh\b|\bkshs\b|\bshillings? kenyan\b|\bkenyan shillings?\b/gi, "KES"],
     [/\btzs\b|\btsh\b|\btshs\b|\btanzanian shillings?\b/gi, "TZS"],
   ];
-  let out = text;
+  let out = unglueGlued(text);
   for (const [re, code] of rules) {
     if (re.test(out)) {
       currency = currency ?? code;
@@ -144,12 +154,14 @@ function takeSchedule(text: string): { text: string; schedule?: Schedule } {
   return { text: out, schedule };
 }
 
-/** First money amount in the text, and the text with it removed. Handles 5000, 5,000, 5k, 1.5k and "five thousand". */
+/** First money amount in the text, and the text with it removed. Handles 5000, 5,000, 5k, 1.5k, "five thousand" and glued "40tsla". */
 export function takeAmount(text: string): { text: string; amount?: number } {
-  const numeric = text.match(/\d[\d,]*(?:\.\d+)?\s?(?:k|kay|m|mil|milla)?\b/i);
+  const numeric = unglueGlued(text).match(/\d[\d,]*(?:\.\d+)?\s?(?:k|kay|m|mil|milla)?\b/i);
   if (numeric) {
-    const amount = parseAmountFromText(numeric[0]);
-    if (amount !== null && amount > 0) return { text: text.replace(numeric[0], " "), amount };
+    // Trimmed: the match may end in the space unglueing inserted, which the original text lacks.
+    const found = numeric[0].trim();
+    const amount = parseAmountFromText(found);
+    if (amount !== null && amount > 0) return { text: text.replace(found, " "), amount };
   }
   const words = text.split(/\s+/).filter((w) => NUMBER_WORDS.has(w.replace(/[^a-z]/gi, "").toLowerCase()));
   if (words.length) {

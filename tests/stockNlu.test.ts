@@ -26,8 +26,18 @@ describe("buying", () => {
     ["put 4000 into microstrategy", buy("microstrategy", 4000)],
     ["buy five thousand of tesla", buy("tesla", 5000)],
     ["buy 500 tzs of nvidia", buy("nvidia", 500, "TZS")],
+    ["Buy 40tsla", buy("tsla", 40)],
+    ["buy 40 TSLA", buy("tsla", 40)],
+    ["buy 0.5usd of tesla", buy("tesla", 0.5, "USD")],
   ])("%s", (text, expected) => {
     expect(parseStockRequest(text)).toEqual(expected);
+  });
+
+  it("reads an amount glued to the ticker but never a multiplier as one", () => {
+    expect(parseStockRequest("buy 2x tsla")).toBeNull(); // 2x leverage talk, not an order
+    expect(parseStockRequest("how much will 0.5usd get me")).toEqual({
+      intent: "research", question: "how much will 0.5usd get me", queries: [],
+    });
   });
 
   it("has nothing safe to propose without an amount", () => {
