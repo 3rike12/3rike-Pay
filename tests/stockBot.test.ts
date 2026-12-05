@@ -314,6 +314,18 @@ describe("buying: nothing is charged until they say yes", () => {
     expect(sent.join("\n")).not.toContain("Which stock should I price that in?");
   });
 
+  it("an amount alone after a stock came up is the answer to 'how much?'", async () => {
+    await bot.tryHandle(PHONE, NG, "I want to buy tsla");
+    await bot.tryHandle(PHONE, NG, "Okay fuck it lemme do one USD then");
+    expect(sent.join("\n")).not.toContain("Stocks you can buy");
+    expect(last()).toMatch(/TSLA|Tesla/);
+    expect(last()).toMatch(/YES|confirm/i);
+  });
+
+  it("an amount alone with no stock in mind is left alone", async () => {
+    expect(await bot.tryHandle(PHONE, NG, "lemme do 1 USD")).toBe(false);
+  });
+
   it("a conversion question with no context asks for the stock in its own terms", async () => {
     await bot.tryHandle(PHONE, NG, "how much will 5000 get me");
     expect(last()).toContain("Which stock should I price that in?");

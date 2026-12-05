@@ -1,4 +1,4 @@
-import { parseStockRequest, type StockRequest, type NamedCurrency } from "@/utils/stockNlu";
+import { parseStockRequest, parseBareAmount, type StockRequest, type NamedCurrency } from "@/utils/stockNlu";
 import { parseStockRequestSmart, looksLikeFollowUp, refersBack, isInterjection, mentionsStocks } from "@/nlp/stockIntents";
 import { findStock, knownStockWords, type StockToken } from "@/services/stocks";
 import { createLogger } from "@/utils/logger";
@@ -419,6 +419,16 @@ export function createStockBot(deps: StockBotDeps) {
   async function handleOne(phone: string, user: any, text: string): Promise<boolean> {
     let req = parseStockRequestSmart(text);
     // "Can it go up?" means nothing alone, but right after talking about a stock it is a question about that stock.
+    // "ok lemme do 1 USD": an amount alone, right after a stock came up, answers "how much?".
+    // It goes through the normal buy step, which shows the order and waits for YES.
+    if (!req && deps.recent.get(user.id)) {
+      const bare = parseBareAmount(text);
+      const addr = deps.recent.get(user.id);
+      if (bare && addr) {
+        const last = (await deps.stocks().catch(() => [] as StockToken[])).find((x) => x.address === addr);
+        if (last) req = { intent: "buy", query: last.ticker, amount: bare.amount, currency: bare.currency };
+      }
+    }
     if (!req && deps.recent.get(user.id) && looksLikeFollowUp(text)) req = { intent: "research", question: text, queries: [] };
     if (!req) {
       // A message about stocks that we could not read. Logged (the words only) so the phrasings people really use can be added.
