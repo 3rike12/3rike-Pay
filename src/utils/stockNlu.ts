@@ -68,6 +68,8 @@ export const FILLER = new Set([
   "stock", "stocks", "share", "shares", "worth", "now", "today", "balance", "using", "use", "it", "and", "then", "just",
   "can", "you", "could", "would", "want", "wanna", "need", "like", "lets", "let's", "us", "tokenized", "token",
   "current", "currently", "latest", "price", "prices", "quote", "about", "how",
+  // Money slang ("purse", "pocket"): what they hold, never a stock's name.
+  "purse", "pocket",
   // Chat and Pidgin: they are never part of a stock's name.
   "abeg", "wan", "wetin", "dey", "oya", "plz", "biko", "wey", "na", "sef", "chart", "charts", "graph", "be", "o",
   "make", "fit", "help", "comot", "una", "dem",
@@ -171,11 +173,14 @@ export function cleanQuery(text: string): string {
 
 /** Words that make a question a research question, and the words around a stock name that are not part of it. */
 const RESEARCH_RE = /\b(why (is|are|did|does|has|have|was|were)|explain|should i (buy|sell|hold|keep|get)|worth (buying|it|holding)|good (buy|investment|stock|time)|bad (buy|investment|stock)|how risky|risks?\b|risky|compare|versus|analy[sz]e|analysis|what do you think|is it (a )?(good|bad|safe)|is .{1,30} (a )?(good|bad|safe|worth))|\bvs\.?\b|\bwhich (one )?(is|are|looks) (better|best|stronger|safer)\b/i;
-const PLAN_RE = /\b(what|which|where)\b.{0,25}\bshould i (buy|invest|put|start|get)\b|\b(build|make|create|suggest|recommend|plan|draw up)\b.{0,25}\b(portfolio|plan)\b|\bi have (?:[$₦]|usd|ngn|kes|tzs)?\s?\d[\d,.]*\s?(k|m)?\b.{0,20}\b(a|per|each|every) (day|week|month)\b.{0,40}\b(buy|invest|put|stocks?)|\bwhat can i (buy|invest in) with\b/i;
+const PLAN_RE = /\b(what|which|where)\b.{0,25}\bshould i (buy|invest|put|start|get)\b|\b(build|make|create|suggest|recommend|plan|draw up)\b.{0,25}\b(portfolio|plan)\b|\bi have (?:[$₦]|usd|ngn|kes|tzs)?\s?\d[\d,.]*\s?(k|m)?\b.{0,20}\b(a|per|each|every) (day|week|month)\b.{0,40}\b(buy|invest|put|stocks?)|\bwhat can i (buy|invest in) with\b|\b(suggest\w*|recommend\w*)\b.{0,60}\b(stocks?|shares?|invest\w*)\b|\b(stocks?|shares?|invest\w*)\b.{0,80}\b(suggest\w*|recommend\w*)\b|\bhelp me (pick|choose)\b.{0,30}\b(stocks?|shares?)\b/i;
 export const RESEARCH_FILLER = new Set([
   "why", "is", "are", "did", "does", "has", "have", "was", "were", "up", "down", "going", "good", "bad", "worth", "buying", "holding", "hold", "keep", "buy", "sell",
   "get", "risk", "risks", "risky", "safe", "how", "compare", "versus", "vs", "explain", "analyze", "analyse", "analysis", "think", "about", "price", "prices", "time",
   "investment", "should", "what", "which", "one", "do", "you", "or", "than", "better", "best", "stronger", "move", "moved", "moving", "happening", "dropped", "fallen", "rising", "falling", "go", "went", "goes", "gone", "doing", "today", "lately", "so", "much", "wrong",
+  // Money slang and asking-for-advice words: never part of a stock's name.
+  "purse", "pocket", "wallet", "suggest", "suggests", "suggested", "suggesting", "suggestion", "suggestions",
+  "recommend", "recommends", "recommended", "recommending", "recommendation", "recommendations",
 ]);
 
 export function researchQueries(raw: string): string[] {
@@ -197,7 +202,7 @@ export function researchQueries(raw: string): string[] {
 /** Words for other parts of the app. "buy airtime for 500" is not a stock called airtime. */
 const NOT_A_STOCK = new Set([
   "airtime", "data", "bundle", "bundles", "electricity", "cable", "tv", "bill", "bills", "invoice", "invoices", "product", "products",
-  "customer", "customers", "wallet", "bank", "account", "cashout", "withdraw", "withdrawal", "money", "funds", "usdc", "usdt", "crypto", "eth", "btc", "bitcoin",
+  "customer", "customers", "wallet", "purse", "pocket", "bank", "account", "cashout", "withdraw", "withdrawal", "money", "funds", "usdc", "usdt", "crypto", "eth", "btc", "bitcoin",
 ]);
 const notAStock = (query: string) => query.split(" ").every((w) => NOT_A_STOCK.has(w));
 

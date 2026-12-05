@@ -152,12 +152,24 @@ describe("plans", () => {
     ["suggest a plan for 3000 daily", { budget: 3000, frequency: "daily" }],
     ["what can i buy with 2000", { budget: 2000 }],
     ["where should i put 5k", { budget: 5000 }],
+    ["suggest a stock to buy", {}],
+    ["recommend some stocks", {}],
+    ["which stock do you suggest i buy", {}],
+    ["help me pick stocks to buy", {}],
+    ["I need to buy a stock so I need you to analyze my purse and suggest", {}],
   ])("%s", (text, extra) => {
     expect(parseStockRequest(text)).toEqual({ intent: "plan", question: text, ...extra });
   });
 
-  it("a plan with no amount still asks, so the bot can say how much", () => {
+  it("a plan with no amount is still a plan, so the assistant can answer from their holdings", () => {
     expect(parseStockRequest("what should i buy")).toEqual({ intent: "plan", question: "what should i buy" });
+  });
+
+  it("money slang and advice words are never taken for a stock's name", () => {
+    expect((parseStockRequest("analyze my purse") as any)?.queries ?? null).toEqual([]);
+    expect((parseStockRequest("analyze my wallet") as any)?.queries ?? null).toEqual([]);
+    expect(parseStockRequest("i suggest you buy milk")).not.toMatchObject({ intent: "plan" });
+    expect(parseStockRequest("should i sell my purse")).not.toMatchObject({ intent: "sell" });
   });
 
   it("is not mistaken for a buy of a particular stock", () => {
