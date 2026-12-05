@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import QRCode from "qrcode";
 import { useConnect, useConnection, useDisconnect, useSendTransaction, useSwitchChain } from "wagmi";
 
@@ -8,6 +8,71 @@ type PayData = {
   expiresAt?: string; items?: Array<{ name: string; qty: number; unitPrice: number }>;
   merchantInfo?: Record<string, string>; issuedAt?: string; tokens?: Token[]; enabled: boolean;
   walletChainIds?: number[]; quote?: any; receipt?: any;
+  walletConnectProjectId?: string | null;
+};
+
+type WalletListing = { id: string; name: string; universal: string; image?: string };
+const explorerCache: Record<string, Promise<WalletListing[]>> = {};
+// Full wallet directory from WalletConnect's explorer: every wallet's
+// universal link plus its real logo. Pinned wallets cover entries the
+// directory misses or renames; a short hardcoded list remains as the
+// offline fallback when the explorer can't be reached.
+const pinnedWallets = [
+  { match: ["metamask"], name: "MetaMask", universal: "https://metamask.app.link" },
+  { match: ["trust wallet"], name: "Trust Wallet", universal: "https://link.trustwallet.com" },
+  { match: ["rainbow"], name: "Rainbow", universal: "https://rainbow.me" },
+  { match: ["coinbase", "base (formerly"], name: "Coinbase Wallet", universal: "https://go.cb-w.com" },
+  { match: ["okx"], name: "OKX Wallet", universal: "https://www.okx.com" },
+  { match: ["phantom"], name: "Phantom", universal: "https://phantom.app/ul" },
+];
+function fetchWalletList(projectId: string): Promise<WalletListing[]> {
+  if (!explorerCache[projectId]) {
+    explorerCache[projectId] = (async () => {
+      const pages = await Promise.all([1, 2].map(async (page) => {
+        const params = new URLSearchParams({ projectId, version: "2", entries: "100", page: String(page) });
+        const response = await fetch(`https://explorer-api.walletconnect.com/w3m/v1/getAllListings?${params}`);
+        if (!response.ok) throw new Error("wallet directory failed");
+        return response.json();
+      }));
+      const seen = new Set<string>();
+      const out: WalletListing[] = [];
+      for (const body of pages) {
+        for (const item of Object.values<any>(body.listings || {})) {
+          const name = String(item?.name || "Wallet");
+          const key = name.toLowerCase();
+          const universal = item?.mobile?.universal;
+          if (seen.has(key) || typeof universal !== "string" || !universal.startsWith("https://")) continue;
+          seen.add(key);
+          const imageId = item?.image_id;
+          out.push({
+            id: String(item.id || name),
+            name,
+            universal,
+            image: typeof imageId === "string" && imageId
+              ? `https://explorer-api.walletconnect.com/w3m/v1/getWalletImage/${imageId}?projectId=${projectId}`
+              : undefined,
+          });
+        }
+      }
+      for (const pinned of pinnedWallets) {
+        if ([...seen].some((name) => pinned.match.some((token) => name.includes(token)))) continue;
+        out.push({ id: pinned.name, name: pinned.name, universal: pinned.universal });
+      }
+      const top = ["metamask", "trust", "coinbase", "base (formerly", "rainbow", "phantom", "okx", "binance", "bybit", "bitget"];
+      const rank = (name: string) => { const i = top.findIndex((t) => name.toLowerCase().includes(t)); return i < 0 ? top.length : i; };
+      out.sort((a, b) => rank(a.name) - rank(b.name) || a.name.localeCompare(b.name));
+      return out;
+    })();
+    explorerCache[projectId].catch(() => { delete explorerCache[projectId]; });
+  }
+  return explorerCache[projectId];
+}
+// Some directory links already end in /wc (e.g. https://my.tt/wc/); most are a
+// bare host needing /wc appended. Both feed the wallet the same pairing URI.
+const wcLink = (universal: string, uri: string) => {
+  const base = universal.replace(/\/+$/, "");
+  const path = base.toLowerCase().endsWith("/wc") ? "" : "/wc";
+  return `${base}${path}?uri=${encodeURIComponent(uri)}`;
 };
 
 const chainIds: Record<string, number> = {
@@ -36,6 +101,11 @@ export default function PayPage({ initial }: { initial: PayData }) {
   const [modal, setModal] = useState<"wallet" | "paywith" | null>(null);
   const [wcUri, setWcUri] = useState<string | null>(null);
   const [wcQr, setWcQr] = useState<string | null>(null);
+  const [walletList, setWalletList] = useState<WalletListing[] | null>(null);
+  const [walletQuery, setWalletQuery] = useState("");
+  const [wcConnector, setWcConnector] = useState<(typeof connectors)[number] | null>(null);
+  const [pairingStale, setPairingStale] = useState(false);
+  const pairingRef = useRef(0);
   const [showItems, setShowItems] = useState(false);
   const [showMerchant, setShowMerchant] = useState(false);
   const [left, setLeft] = useState(0);
@@ -70,16 +140,16 @@ export default function PayPage({ initial }: { initial: PayData }) {
   const hasInjected = typeof window !== "undefined" && !!(window as any).ethereum;
   const availableConnectors = connectors.filter((item) => item.type !== "injected" || item.id !== "injected" || hasInjected || !phone);
   const refundFor = address;
-  // Brand badges for the mobile wallet list: offline letter marks in each
-  // wallet's brand color (no external icon assets to fetch on a phone).
-  const walletApps = (uri: string) => [
-    { name: "MetaMask", href: `https://metamask.app.link/wc?uri=${encodeURIComponent(uri)}`, letter: "M", color: "#F6851B" },
-    { name: "Trust Wallet", href: `https://link.trustwallet.com/wc?uri=${encodeURIComponent(uri)}`, letter: "T", color: "#3375BB" },
-    { name: "Rainbow", href: `https://rainbow.me/wc?uri=${encodeURIComponent(uri)}`, letter: "R", color: "#001AFF" },
-    { name: "Coinbase Wallet", href: `https://go.cb-w.com/wc?uri=${encodeURIComponent(uri)}`, letter: "C", color: "#0052FF" },
-    { name: "OKX Wallet", href: `https://www.okx.com/wc?uri=${encodeURIComponent(uri)}`, letter: "O", color: "#121212" },
-    { name: "Phantom", href: `https://phantom.app/ul/wc?uri=${encodeURIComponent(uri)}`, letter: "P", color: "#AB9FF2" },
-  ];
+  // Offline fallback when the wallet directory can't be reached: letter marks
+  // in each wallet's brand color, same universal links as the pinned entries.
+  const fallbackColors: Record<string, [string, string]> = {
+    "MetaMask": ["M", "#F6851B"], "Trust Wallet": ["T", "#3375BB"], "Rainbow": ["R", "#001AFF"],
+    "Coinbase Wallet": ["C", "#0052FF"], "OKX Wallet": ["O", "#121212"], "Phantom": ["P", "#AB9FF2"],
+  };
+  const walletApps = (uri: string) => pinnedWallets.map((p) => ({
+    name: p.name, href: wcLink(p.universal, uri),
+    letter: fallbackColors[p.name]?.[0] || p.name.slice(0, 1), color: fallbackColors[p.name]?.[1] || "#333",
+  }));
 
   const connectWallet = async (item: (typeof connectors)[number]) => {
     setError("");
@@ -96,10 +166,29 @@ export default function PayPage({ initial }: { initial: PayData }) {
       }
       if (item.type === "walletConnect") {
         // Own pairing sheet: on a phone the person picks a wallet app they already have; on a computer they scan.
-        const onMessage = ({ type, data }: { type: string; data?: unknown }) => { if (type === "display_uri" && typeof data === "string") setWcUri(data); };
+        // A pairing id guards every late event: if the person restarts pairing,
+        // the old attempt's approval, timeout and errors are ignored.
+        const id = ++pairingRef.current;
+        setWcConnector(item); setPairingStale(false);
+        const onMessage = ({ type, data }: { type: string; data?: unknown }) => {
+          if (type === "display_uri" && typeof data === "string" && pairingRef.current === id) setWcUri(data);
+        };
         item.emitter.on("message", onMessage);
-        try { await connectAsync({ connector: item }); }
-        finally { item.emitter.off("message", onMessage); setWcUri(null); }
+        const staleTimer = window.setTimeout(() => { if (pairingRef.current === id) setPairingStale(true); }, 90000);
+        try {
+          await connectAsync({ connector: item });
+        } catch (cause: any) {
+          if (pairingRef.current !== id) return;
+          console.error("Wagmi wallet connection failed", cause);
+          setError(cause?.shortMessage || cause?.message || "Could not connect wallet. Open this link in your wallet app or try WalletConnect.");
+          return;
+        } finally {
+          window.clearTimeout(staleTimer);
+          item.emitter.off("message", onMessage);
+          if (pairingRef.current === id) { setWcUri(null); setPairingStale(false); }
+        }
+        if (pairingRef.current !== id) return;
+        setWcConnector(null);
         setModal(null);
         return;
       }
@@ -111,12 +200,33 @@ export default function PayPage({ initial }: { initial: PayData }) {
     }
   };
 
+  // Abandon a stuck pairing and start a fresh one with a new code.
+  const restartPairing = () => {
+    const item = wcConnector;
+    pairingRef.current++;
+    setWcUri(null); setPairingStale(false); setError("");
+    void disconnectAsync().catch(() => { /* nothing paired yet */ }).finally(() => { if (item) void connectWallet(item); });
+  };
+
   useEffect(() => {
     if (!wcUri) { setWcQr(null); return; }
     let live = true;
     QRCode.toString(wcUri, { type: "svg", margin: 1, errorCorrectionLevel: "M" }).then((out) => live && setWcQr(out)).catch(() => live && setWcQr(null));
     return () => { live = false; };
   }, [wcUri]);
+
+  // Load the full wallet directory once a pairing code exists, so the sheet
+  // lists every wallet (with its real logo) instead of a hardcoded few.
+  const projectId = initial.walletConnectProjectId || null;
+  useEffect(() => {
+    if (!wcUri || !phone || !projectId || walletList) return;
+    let live = true;
+    fetchWalletList(projectId).then((list) => { if (live && list.length) setWalletList(list); }).catch(() => { /* fallback list below */ });
+    return () => { live = false; };
+  }, [wcUri, phone, projectId, walletList]);
+  const walletMatches = (walletQuery.trim()
+    ? (walletList || []).filter((w) => w.name.toLowerCase().includes(walletQuery.trim().toLowerCase()))
+    : (walletList || []));
 
   const refreshQuote = useCallback(async (symbol: string, chain: string, refundTo?: string) => {
     setBusy(true); setError(""); setQuote(null);
@@ -234,15 +344,21 @@ export default function PayPage({ initial }: { initial: PayData }) {
             scheme, so tapping it does nothing. Always go through each wallet's
             universal link with the pairing URI embedded as ?uri=. Same-tab
             navigation (no target="_blank") lets the wallet return to this page. */}
-        {walletApps(wcUri).map((app) => <a className="item" key={app.name} href={app.href}><span className="wicon" style={{ background: app.color }} aria-hidden="true">{app.letter}</span><span className="t"><b>{app.name}</b><small>Opens the {app.name} app</small></span></a>)}
+        {walletList ? <>
+          <input className="wsearch" type="search" placeholder="Search wallets" aria-label="Search wallets" value={walletQuery} onChange={(event) => setWalletQuery(event.target.value)} />
+          {walletMatches.map((w) => <a className="item" key={w.id} href={wcLink(w.universal, wcUri)}>{w.image ? <img className="wicon" src={w.image} alt="" loading="lazy" /> : <span className="wicon" aria-hidden="true">{w.name.slice(0, 1).toUpperCase()}</span>}<span className="t"><b>{w.name}</b><small>Opens the {w.name} app</small></span></a>)}
+          {!walletMatches.length && <div className="hint">No wallet matches “{walletQuery.trim()}”. Copy the link below and paste it in your wallet app.</div>}
+        </> : walletApps(wcUri).map((app) => <a className="item" key={app.name} href={app.href}><span className="wicon" style={{ background: app.color }} aria-hidden="true">{app.letter}</span><span className="t"><b>{app.name}</b><small>Opens the {app.name} app</small></span></a>)}
         <div className="hint">Tapping a wallet opens its app. Approve the connection there, then return here.</div>
+        {pairingStale && <><div className="hint">Still waiting? Open your wallet app and approve the request. If nothing is showing there, start over for a fresh code.</div><button className="small-btn" onClick={restartPairing}>Start over</button></>}
         <details><summary>On another device?</summary>{wcQr && <div aria-label="WalletConnect QR code" role="img" dangerouslySetInnerHTML={{ __html: wcQr }} />}</details>
       </> : <>
         <div className="field-label">Scan with your wallet app</div>
         {wcQr ? <div aria-label="WalletConnect QR code" role="img" style={{ background: "#fff", padding: 8, borderRadius: 12 }} dangerouslySetInnerHTML={{ __html: wcQr }} /> : <small>Preparing the code…</small>}
       </>}
         <button className="item" onClick={() => void navigator.clipboard?.writeText(wcUri)}><span className="t"><b>Copy connection link</b></span></button>
-        <small>Waiting for your wallet to approve…</small></div>
+        <small>Waiting for your wallet to approve…</small>
+        {pairingStale && <><div className="hint">Still waiting? If nothing is showing in your wallet, start over for a fresh code.</div><button className="small-btn" onClick={restartPairing}>Start over</button></>}</div>
       : modal === "wallet" ? <div className="list">{error && <div className="msg bad" role="alert">{error}</div>}{availableConnectors.map((item) => <button className="item" key={item.uid} onClick={() => void connectWallet(item)}><span className="wicon" style={item.type === "walletConnect" ? { background: "#3b99fc" } : { background: "var(--accent)" }} aria-hidden="true">{item.name.slice(0, 1).toUpperCase()}</span><span className="t"><b>{item.name}</b><small>{item.type === "walletConnect" ? (phone ? "Open a wallet app on this phone" : "Scan with a mobile wallet") : "Detected in this browser"}</small></span></button>)}{connectError && <div className="msg bad">{connectError.message}</div>}</div> : <><div className="field-label">Network</div><div className="scroll-row">{chains.map((chain) => <button className="net" aria-checked={chain === selected.chain} key={chain} onClick={() => setSelection({ ...selected, chain })}>{displayChain(chain)}</button>)}</div><div className="field-label">Token on {displayChain(selected.chain)}</div><div className="list">{ordered(symbols, ["USDC", "USDT", "ETH"]).map((symbol) => { const ok = valid(selected.chain, symbol); return <button className="item" disabled={!ok} aria-checked={ok && symbol === selected.symbol} key={symbol} onClick={() => { setSelection({ chain: selected.chain, symbol }); setModal(null); }}><span className="ico">{symbol.slice(0, 1)}</span><span className="t"><b>{symbol}</b><small>{ok ? tokenNames[symbol] || symbol : `Not available on ${displayChain(selected.chain)}`}</small></span></button>; })}</div></>}
     </div></div>}
   </main>;

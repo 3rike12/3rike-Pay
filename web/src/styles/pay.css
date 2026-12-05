@@ -134,4 +134,5 @@
   .item .t b { font-size: 16px; } .item .t small { font-size: 13px; color: var(--muted); }
   .item .tick { margin-left: auto; color: var(--accent); font-weight: 700; }
   .wicon { width: 32px; height: 32px; border-radius: 9px; background: var(--card); border: 1px solid var(--line); object-fit: cover; flex: none; display: grid; place-items: center; font-weight: 700; font-size: 16px; color: #fff; }
+  .wsearch { width: 100%; box-sizing: border-box; padding: 10px 14px; border-radius: 12px; border: 1.5px solid var(--line); background: var(--card); color: inherit; font-size: 15px; }
   .wc-mark { width: 32px; height: 32px; border-radius: 9px; background: #3b99fc; display: grid; place-items: center; flex: none; }
