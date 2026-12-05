@@ -70,6 +70,16 @@ export default function PayPage({ initial }: { initial: PayData }) {
   const hasInjected = typeof window !== "undefined" && !!(window as any).ethereum;
   const availableConnectors = connectors.filter((item) => item.type !== "injected" || item.id !== "injected" || hasInjected || !phone);
   const refundFor = address;
+  // Brand badges for the mobile wallet list: offline letter marks in each
+  // wallet's brand color (no external icon assets to fetch on a phone).
+  const walletApps = (uri: string) => [
+    { name: "MetaMask", href: `https://metamask.app.link/wc?uri=${encodeURIComponent(uri)}`, letter: "M", color: "#F6851B" },
+    { name: "Trust Wallet", href: `https://link.trustwallet.com/wc?uri=${encodeURIComponent(uri)}`, letter: "T", color: "#3375BB" },
+    { name: "Rainbow", href: `https://rainbow.me/wc?uri=${encodeURIComponent(uri)}`, letter: "R", color: "#001AFF" },
+    { name: "Coinbase Wallet", href: `https://go.cb-w.com/wc?uri=${encodeURIComponent(uri)}`, letter: "C", color: "#0052FF" },
+    { name: "OKX Wallet", href: `https://www.okx.com/wc?uri=${encodeURIComponent(uri)}`, letter: "O", color: "#121212" },
+    { name: "Phantom", href: `https://phantom.app/ul/wc?uri=${encodeURIComponent(uri)}`, letter: "P", color: "#AB9FF2" },
+  ];
 
   const connectWallet = async (item: (typeof connectors)[number]) => {
     setError("");
@@ -224,14 +234,7 @@ export default function PayPage({ initial }: { initial: PayData }) {
             scheme, so tapping it does nothing. Always go through each wallet's
             universal link with the pairing URI embedded as ?uri=. Same-tab
             navigation (no target="_blank") lets the wallet return to this page. */}
-        {[
-          ["MetaMask", `https://metamask.app.link/wc?uri=${encodeURIComponent(wcUri)}`],
-          ["Trust Wallet", `https://link.trustwallet.com/wc?uri=${encodeURIComponent(wcUri)}`],
-          ["Rainbow", `https://rainbow.me/wc?uri=${encodeURIComponent(wcUri)}`],
-          ["Coinbase Wallet", `https://go.cb-w.com/wc?uri=${encodeURIComponent(wcUri)}`],
-          ["OKX Wallet", `https://www.okx.com/wc?uri=${encodeURIComponent(wcUri)}`],
-          ["Phantom", `https://phantom.app/ul/wc?uri=${encodeURIComponent(wcUri)}`],
-        ].map(([name, href]) => <a className="item" key={name} href={href}><span className="wicon" /><span className="t"><b>{name}</b><small>Opens the {name} app</small></span></a>)}
+        {walletApps(wcUri).map((app) => <a className="item" key={app.name} href={app.href}><span className="wicon" style={{ background: app.color }} aria-hidden="true">{app.letter}</span><span className="t"><b>{app.name}</b><small>Opens the {app.name} app</small></span></a>)}
         <div className="hint">Tapping a wallet opens its app. Approve the connection there, then return here.</div>
         <details><summary>On another device?</summary>{wcQr && <div aria-label="WalletConnect QR code" role="img" dangerouslySetInnerHTML={{ __html: wcQr }} />}</details>
       </> : <>
@@ -240,7 +243,7 @@ export default function PayPage({ initial }: { initial: PayData }) {
       </>}
         <button className="item" onClick={() => void navigator.clipboard?.writeText(wcUri)}><span className="t"><b>Copy connection link</b></span></button>
         <small>Waiting for your wallet to approve…</small></div>
-      : modal === "wallet" ? <div className="list">{error && <div className="msg bad" role="alert">{error}</div>}{availableConnectors.map((item) => <button className="item" key={item.uid} onClick={() => void connectWallet(item)}><span className="wicon" /><span className="t"><b>{item.name}</b><small>{item.type === "walletConnect" ? (phone ? "Open a wallet app on this phone" : "Scan with a mobile wallet") : "Detected in this browser"}</small></span></button>)}{connectError && <div className="msg bad">{connectError.message}</div>}</div> : <><div className="field-label">Network</div><div className="scroll-row">{chains.map((chain) => <button className="net" aria-checked={chain === selected.chain} key={chain} onClick={() => setSelection({ ...selected, chain })}>{displayChain(chain)}</button>)}</div><div className="field-label">Token on {displayChain(selected.chain)}</div><div className="list">{ordered(symbols, ["USDC", "USDT", "ETH"]).map((symbol) => { const ok = valid(selected.chain, symbol); return <button className="item" disabled={!ok} aria-checked={ok && symbol === selected.symbol} key={symbol} onClick={() => { setSelection({ chain: selected.chain, symbol }); setModal(null); }}><span className="ico">{symbol.slice(0, 1)}</span><span className="t"><b>{symbol}</b><small>{ok ? tokenNames[symbol] || symbol : `Not available on ${displayChain(selected.chain)}`}</small></span></button>; })}</div></>}
+      : modal === "wallet" ? <div className="list">{error && <div className="msg bad" role="alert">{error}</div>}{availableConnectors.map((item) => <button className="item" key={item.uid} onClick={() => void connectWallet(item)}><span className="wicon" style={item.type === "walletConnect" ? { background: "#3b99fc" } : { background: "var(--accent)" }} aria-hidden="true">{item.name.slice(0, 1).toUpperCase()}</span><span className="t"><b>{item.name}</b><small>{item.type === "walletConnect" ? (phone ? "Open a wallet app on this phone" : "Scan with a mobile wallet") : "Detected in this browser"}</small></span></button>)}{connectError && <div className="msg bad">{connectError.message}</div>}</div> : <><div className="field-label">Network</div><div className="scroll-row">{chains.map((chain) => <button className="net" aria-checked={chain === selected.chain} key={chain} onClick={() => setSelection({ ...selected, chain })}>{displayChain(chain)}</button>)}</div><div className="field-label">Token on {displayChain(selected.chain)}</div><div className="list">{ordered(symbols, ["USDC", "USDT", "ETH"]).map((symbol) => { const ok = valid(selected.chain, symbol); return <button className="item" disabled={!ok} aria-checked={ok && symbol === selected.symbol} key={symbol} onClick={() => { setSelection({ chain: selected.chain, symbol }); setModal(null); }}><span className="ico">{symbol.slice(0, 1)}</span><span className="t"><b>{symbol}</b><small>{ok ? tokenNames[symbol] || symbol : `Not available on ${displayChain(selected.chain)}`}</small></span></button>; })}</div></>}
     </div></div>}
   </main>;
 }
