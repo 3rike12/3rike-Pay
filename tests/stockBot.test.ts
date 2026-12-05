@@ -315,6 +315,20 @@ describe("the research assistant", () => {
     expect(last()).toBe("Tesla is up 6% recently.");
   });
 
+  it("a suggestion with no budget still goes to the assistant, which can see their holdings", async () => {
+    await bot.tryHandle(PHONE, NG, "I need to buy a stock so I need you to analyze my purse and suggest");
+    expect(asked).toHaveLength(1);
+    expect(asked[0].budget).toBeUndefined();
+    expect(asked[0].stocks.map((s: StockToken) => s.ticker)).toEqual(["TSLA", "NVDA", "MSFT", "MSTR"]);
+    expect(last()).toBe("Tesla is up 6% recently.");
+  });
+
+  it("a suggestion with a budget sends the budget along", async () => {
+    await bot.tryHandle(PHONE, NG, "I have 5000 a week, what should I buy");
+    expect(asked[0].budget).toMatchObject({ amount: 5000, currency: "NGN", frequency: "weekly" });
+    expect(last()).toBe("Tesla is up 6% recently.");
+  });
+
   it("says kindly when the assistant is off or the allowance is used", async () => {
     researchReply = { kind: "off" };
     await bot.tryHandle(PHONE, NG, "why is tesla up?");

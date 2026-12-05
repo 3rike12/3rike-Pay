@@ -497,13 +497,15 @@ export function createStockBot(deps: StockBotDeps) {
         return true;
       }
       case "plan": {
-        if (req.budget === undefined) {
-          await say(phone, "How much can you put in, and how often? For example: *I have 5000 a week, what should I buy?*");
-          return true;
-        }
+        // With no budget ("analyze my purse and suggest") the question still goes to the
+        // assistant: it can see their portfolio and talk through options. It can only
+        // propose a concrete order when a budget was stated, so nothing here can suggest
+        // amounts out of thin air.
         const currency = deps.currencyFor(user);
-        const amount = inUserCurrency(req.budget, req.currency, currency);
-        await ask(phone, user, req.question, stocks.slice(0, 5), { amount, currency, frequency: req.frequency });
+        const budget = req.budget === undefined
+          ? undefined
+          : { amount: inUserCurrency(req.budget, req.currency, currency), currency, frequency: req.frequency };
+        await ask(phone, user, req.question, stocks.slice(0, 5), budget);
         return true;
       }
       case "stocks_help":
