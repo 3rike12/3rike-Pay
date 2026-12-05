@@ -56,7 +56,9 @@ export type StockRequest =
   | { intent: "watchlist" }
   /** "send me a morning brief" / "stop my morning brief". */
   | { intent: "brief"; on: boolean }
-  | { intent: "list" };
+  | { intent: "list" }
+  /** A short question back to the person, written by the intent engine, when it cannot go on without an answer. */
+  | { intent: "say"; text: string };
 
 const WEEKDAYS: Record<string, number> = {
   sun: 0, mon: 1, tue: 2, wed: 3, thu: 4, fri: 5, sat: 6,

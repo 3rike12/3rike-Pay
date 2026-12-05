@@ -43,6 +43,7 @@ import { getStocks, type StockToken } from "@/services/stocks";
 import { positions } from "@/services/positions";
 import * as stockOrders from "@/services/stockOrders";
 import { createConfiguredLlm } from "@/services/llm";
+import { createIntentEngine } from "@/services/stockIntentModel";
 import { renderResearch } from "@/services/stockResearch";
 import { statsFor } from "@/services/priceHistory";
 import { buildPortfolioFacts } from "@/services/portfolioContext";
@@ -102,6 +103,9 @@ export function startAgentMemoryMaintenance(): () => void {
 const newsSource = (config as any).research?.newsApiKey
   ? createFinnhubSource({ apiKey: (config as any).research.newsApiKey, baseUrl: (config as any).research.newsBaseUrl })
   : null;
+// Reading what people mean costs a model call per message, so it has its own generous daily cap per person.
+const intentLimiter = createDailyLimiter(500, { name: "intent" });
+const intentEngine = createIntentEngine(researchModel);
 const researchLimiter = createDailyLimiter(config.llm?.dailyLimit ?? 20, { name: "research" });
 
 /** The stock each person last talked about, for half an hour: "why is it up?" needs to know which. */
@@ -161,6 +165,8 @@ function toolDepsFor(userId: string, currency: string): ToolDeps {
 
 // Stocks: plain-language buying, selling and looking, with a confirm step before anything is charged.
 const stockBot = createStockBot({
+  // Over the cap the pattern parser takes over (undefined = "could not decide").
+  understand: intentEngine ? async (text, ctx) => ((await intentLimiter.allow(ctx.userId)) ? intentEngine(text, ctx) : undefined) : null,
   send: (phone, text) => whatsapp.sendTextMessage(phone, text),
   stocks: () => getStocks(),
   setSession: (userId, data) => updateSession(userId, SESSION_STATE.STOCK_CONFIRM, data),

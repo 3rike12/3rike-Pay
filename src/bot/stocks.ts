@@ -1,3 +1,4 @@
+import type { IntentEngine, Turn } from "@/services/stockIntentModel";
 import { parseStockRequest, parseBareAmount, type StockRequest, type NamedCurrency } from "@/utils/stockNlu";
 import { parseStockRequestSmart, looksLikeFollowUp, refersBack, isInterjection, mentionsStocks } from "@/nlp/stockIntents";
 import { findStock, knownStockWords, type StockToken } from "@/services/stocks";
@@ -62,6 +63,8 @@ export interface PendingStockOrder {
 
 export interface StockBotDeps {
   send(phone: string, text: string): Promise<unknown>;
+  /** Reads what a message means with a model. Absent, or undefined in reply: the pattern parser decides. */
+  understand?: IntentEngine | null;
   stocks(): Promise<StockToken[]>;
   setSession(userId: string, data: Record<string, unknown>): Promise<unknown>;
   resetSession(userId: string): Promise<unknown>;
@@ -144,7 +147,23 @@ const label = (t: StockToken) => `${t.name} (${t.ticker})`;
 const FINE_PRINT = "_Tokenized stock: an onchain certificate that tracks the share, not the share itself._";
 
 export function createStockBot(deps: StockBotDeps) {
-  const say = (phone: string, text: string) => deps.send(phone, text);
+  // The last few messages each person exchanged with us, so the intent engine can read short replies.
+  const HISTORY_TTL_MS = 30 * 60_000;
+  const history = new Map<string, { at: number; turns: Turn[] }>();
+  const turnsFor = (phone: string): Turn[] => {
+    const h = history.get(phone);
+    return h && Date.now() - h.at < HISTORY_TTL_MS ? h.turns : [];
+  };
+  const remember = (phone: string, role: Turn["role"], text: string) => {
+    if (!deps.understand) return;
+    const turns = [...turnsFor(phone), { role, text: text.slice(0, 400) }].slice(-8);
+    history.set(phone, { at: Date.now(), turns });
+    if (history.size > 2000) history.delete(history.keys().next().value as string);
+  };
+  const say = (phone: string, text: string) => {
+    remember(phone, "bot", text);
+    return deps.send(phone, text);
+  };
 
   /** The person's amount, in their own balance currency. */
   const inUserCurrency = (amount: number, named: NamedCurrency | undefined, userCurrency: string) =>
@@ -400,6 +419,8 @@ export function createStockBot(deps: StockBotDeps) {
    * cut up or claimed.
    */
   async function tryHandle(phone: string, user: any, text: string): Promise<boolean> {
+    // With the intent engine the whole message is read at once, in context: no splitting into lines.
+    if (deps.understand) return handleOne(phone, user, text.trim());
     // Reactions on their own line ("Hmmmm") say nothing about a stock: set them aside.
     const said = text.split(/\n+/).map((l) => l.trim()).filter(Boolean);
     const lines = said.filter((l) => !isInterjection(l));
@@ -416,20 +437,43 @@ export function createStockBot(deps: StockBotDeps) {
     return handleOne(phone, user, text.trim());
   }
 
-  async function handleOne(phone: string, user: any, text: string): Promise<boolean> {
+  /** The pattern parser, used when there is no intent engine or it could not decide. */
+  async function readByPatterns(user: any, text: string): Promise<StockRequest | null> {
     let req = parseStockRequestSmart(text);
-    // "Can it go up?" means nothing alone, but right after talking about a stock it is a question about that stock.
     // "ok lemme do 1 USD": an amount alone, right after a stock came up, answers "how much?".
     // It goes through the normal buy step, which shows the order and waits for YES.
-    if (!req && deps.recent.get(user.id)) {
+    const addr = deps.recent.get(user.id);
+    if (!req && addr) {
       const bare = parseBareAmount(text);
-      const addr = deps.recent.get(user.id);
-      if (bare && addr) {
+      if (bare) {
         const last = (await deps.stocks().catch(() => [] as StockToken[])).find((x) => x.address === addr);
-        if (last) req = { intent: "buy", query: last.ticker, amount: bare.amount, currency: bare.currency };
+        if (last) return { intent: "buy", query: last.ticker, amount: bare.amount, currency: bare.currency };
       }
     }
+    // "Can it go up?" means nothing alone, but right after talking about a stock it is a question about that stock.
     if (!req && deps.recent.get(user.id) && looksLikeFollowUp(text)) req = { intent: "research", question: text, queries: [] };
+    return req;
+  }
+
+  async function handleOne(phone: string, user: any, text: string): Promise<boolean> {
+    let req: StockRequest | null | undefined;
+    if (deps.understand && text) {
+      const addr = deps.recent.get(user.id);
+      const held = await deps.positions.list(user.id).catch(() => [] as Array<{ tokenAddress: string }>);
+      // The catalogue is only needed to name what they hold or just discussed.
+      const all = addr || held.length ? await deps.stocks().catch(() => [] as StockToken[]) : [];
+      const tickerOf = (a: string | null | undefined) => (a ? all.find((x) => x.address === a)?.ticker : undefined);
+      req = await deps.understand(text, {
+        userId: user.id,
+        lastTicker: tickerOf(addr),
+        held: held.map((h) => tickerOf(h.tokenAddress)).filter(Boolean) as string[],
+        turns: turnsFor(phone),
+        currency: deps.currencyFor(user),
+      });
+      remember(phone, "user", text);
+      if (req === null) return false; // not about stocks: the rest of the app takes it
+    }
+    if (req === undefined) req = await readByPatterns(user, text);
     if (!req) {
       // A message about stocks that we could not read. Logged (the words only) so the phrasings people really use can be added.
       if (mentionsStocks(text, knownStockWords())) logger.info("Stock message not understood", { text: text.slice(0, 120) });
@@ -530,6 +574,9 @@ export function createStockBot(deps: StockBotDeps) {
         if (stocks.length) deps.recent.set(user.id, stocks[0].address);
         return true;
       }
+      case "say":
+        await say(phone, req.text);
+        return true;
       case "stocks_help":
         await say(phone, STOCKS_HELP);
         return true;
