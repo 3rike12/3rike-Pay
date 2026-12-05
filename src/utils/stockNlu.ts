@@ -68,6 +68,8 @@ export const FILLER = new Set([
   "stock", "stocks", "share", "shares", "worth", "now", "today", "balance", "using", "use", "it", "and", "then", "just",
   "can", "you", "could", "would", "want", "wanna", "need", "like", "lets", "let's", "us", "tokenized", "token",
   "current", "currently", "latest", "price", "prices", "quote", "about", "how",
+  // Question scaffolding ("how much will X get me"): never a stock's name.
+  "will", "much", "many",
   // Money slang ("purse", "pocket"): what they hold, never a stock's name.
   "purse", "pocket",
   // Chat and Pidgin: they are never part of a stock's name.
@@ -288,6 +290,19 @@ export function parseStockRequest(input: string): StockRequest | null {
     if (!query || notAStock(query)) return null;
     if (fraction === undefined && amount === undefined) return { intent: "sell", query }; // asks how much
     return { intent: "sell", query, ...(amount !== undefined ? { amount, ...(currency ? { currency } : {}) } : {}), ...(fraction !== undefined ? { fraction } : {}) };
+  }
+
+  // "how much will 5000 get me in tesla": a conversion question (how many
+  // shares would that buy), never an order — even though "get me" is a buy
+  // phrase. With no stock named the handler answers from recent context.
+  const getMe = lower.match(/\b(?:how\s+(?:much|many)|what)\b(.+?)\bget\s+me\b(.*)$/);
+  if (getMe) {
+    const { text: noCurr } = takeCurrency(`${getMe[1]} ${getMe[2]}`);
+    const { text: rest, amount } = takeAmount(noCurr);
+    const query = cleanQuery(rest);
+    if (amount !== undefined && amount > 0 && (!query || !notAStock(query))) {
+      return { intent: "research", question: text, queries: query ? [query] : [] };
+    }
   }
 
   // Buying, once or on a schedule.

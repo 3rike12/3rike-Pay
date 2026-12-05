@@ -320,12 +320,31 @@ describe("the research assistant", () => {
     expect(asked).toHaveLength(1);
     expect(asked[0].budget).toBeUndefined();
     expect(asked[0].stocks.map((s: StockToken) => s.ticker)).toEqual(["TSLA", "NVDA", "MSFT", "MSTR"]);
+    expect(asked[0].named).toBe(false);
     expect(last()).toBe("Tesla is up 6% recently.");
   });
 
   it("a suggestion with a budget sends the budget along", async () => {
     await bot.tryHandle(PHONE, NG, "I have 5000 a week, what should I buy");
     expect(asked[0].budget).toMatchObject({ amount: 5000, currency: "NGN", frequency: "weekly" });
+    expect(asked[0].named).toBe(false);
+    expect(last()).toBe("Tesla is up 6% recently.");
+  });
+
+  it("how much an amount gets you is answered from the stock just discussed, never as a missing stock", async () => {
+    remembered.set("u1", TSLA.address);
+    await bot.tryHandle(PHONE, NG, "How much will 0.5 USD get me");
+    expect(asked).toHaveLength(1);
+    expect(asked[0].stocks.map((s: StockToken) => s.ticker)).toEqual(["TSLA"]);
+    expect(asked[0].named).toBe(true);
+    expect(sent.join("\n")).not.toContain("couldn't find a stock");
+    expect(last()).toBe("Tesla is up 6% recently.");
+  });
+
+  it("how much an amount gets you in a named stock asks about that stock", async () => {
+    await bot.tryHandle(PHONE, NG, "how much tesla will 5000 get me");
+    expect(asked).toHaveLength(1);
+    expect(asked[0].stocks.map((s: StockToken) => s.ticker)).toEqual(["TSLA"]);
     expect(last()).toBe("Tesla is up 6% recently.");
   });
 
