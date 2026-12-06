@@ -57,6 +57,12 @@ export type StockRequest =
   /** "send me a morning brief" / "stop my morning brief". */
   | { intent: "brief"; on: boolean }
   | { intent: "list" }
+  /** "how much is in my stocks wallet": the balance, and how to add to it. */
+  | { intent: "wallet" }
+  /** "move 5000 to my stocks wallet": convert from the business balance into the (USD) stocks wallet. */
+  | { intent: "fund"; amount?: number; currency?: NamedCurrency }
+  /** "add $20 to my stocks wallet": pay dollars in directly (a top-up that lands in the stocks wallet). */
+  | { intent: "deposit"; amount?: number; currency?: NamedCurrency }
   /** A short question back to the person, written by the intent engine, when it cannot go on without an answer. */
   | { intent: "say"; text: string };
 
@@ -263,6 +269,11 @@ export function parseStockRequest(input: string): StockRequest | null {
   }
 
   // A budget and a question about what to buy: a plan, not an order.
+  if (!PLAN_RE.test(lower)) {
+    // The stocks wallet: its balance, moving money into it from the business balance, or paying dollars in.
+    const wallet = parseWalletRequest(text, lower);
+    if (wallet) return wallet;
+  }
   if (PLAN_RE.test(lower)) {
     const { text: noCurrency, currency } = takeCurrency(text);
     const { amount } = takeAmount(noCurrency);
@@ -351,6 +362,27 @@ export function parseStockRequest(input: string): StockRequest | null {
     return { intent: "list" };
   }
   return null;
+}
+
+const WALLET_NAME = /\b(?:stocks?|invest(?:ing|ments?)?)\s+(?:wallet|balance|account|money|funds?)\b/;
+const MOVE_VERB = /\b(move|moving|transfer|send|convert|shift|swap)\b/;
+const ADD_VERB = /\b(add|adding|fund|funding|top ?up|topup|deposit|depositing|load|put|pay)\b/;
+
+/** Messages about the stocks wallet. Only fires when the wallet (or "to stocks") is named, so other money talk is left alone. */
+function parseWalletRequest(text: string, lower: string): StockRequest | null {
+  if (lower.length > 120) return null;
+  const toStocks = /\b(?:to|into|in)\s+(?:my\s+)?(?:stocks?|invest(?:ing|ments?)?)(?:\s+(?:wallet|balance|account))?\s*[.!?]*$/.test(lower);
+  const named = WALLET_NAME.test(lower);
+  if (!named && !(toStocks && (MOVE_VERB.test(lower) || /\b(add|adding|fund|funding|top ?up|topup|deposit|depositing|load)\b/.test(lower)))) return null;
+  // A buy/sell of a named company ("buy 5000 of tesla with my stock balance") is an order, not a wallet message.
+  if (/\b(buy|sell|invest in|purchase)\b/.test(lower) && !MOVE_VERB.test(lower) && !ADD_VERB.test(lower)) return null;
+  const { text: noCurrency, currency } = takeCurrency(text);
+  const { amount } = takeAmount(noCurrency.replace(WALLET_NAME, " "));
+  const extra = { ...(amount !== undefined ? { amount } : {}), ...(currency ? { currency } : {}) };
+  const fromBalance = /\bfrom (?:my )?(?:wallet|balance|business|naira|ngn|kes|tzs|rwf|invoices?)\b/.test(lower);
+  if (MOVE_VERB.test(lower) || fromBalance) return { intent: "fund", ...extra };
+  if (ADD_VERB.test(lower)) return { intent: "deposit", ...extra };
+  return { intent: "wallet" };
 }
 
 const BARE_AMOUNT_FILLER = new Set(["ok", "okay", "ok.", "so", "then", "well", "just", "fine", "fuck", "fucking", "it", "lemme", "let", "me", "i", "ill", "i'll", "do", "try", "use", "go", "with", "about", "how", "what", "for", "make", "its", "it's", "say", "like", "maybe", "only", "of", "the", "a", "an", "please", "pls", "then.", "is", "ill", "i'd", "id", "can", "could", "we", "my", "to", "put", "in", "on", "that", "this", "one"]);

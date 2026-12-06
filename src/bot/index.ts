@@ -42,6 +42,7 @@ import { prismaBriefStore } from "@/services/stockBrief";
 import { getStocks, type StockToken } from "@/services/stocks";
 import { positions } from "@/services/positions";
 import * as stockOrders from "@/services/stockOrders";
+import { STOCK_CURRENCY, previewFund, fundStockWallet } from "@/services/stockWallet";
 import { createConfiguredLlm } from "@/services/llm";
 import { createIntentEngine } from "@/services/stockIntentModel";
 import { renderResearch } from "@/services/stockResearch";
@@ -171,10 +172,14 @@ const stockBot = createStockBot({
   stocks: () => getStocks(),
   setSession: (userId, data) => updateSession(userId, SESSION_STATE.STOCK_CONFIRM, data),
   resetSession: (userId) => resetSession(userId),
-  currencyFor: (user) => merchantCurrency(user),
-  money: (amount, currency) => formatCurrency(amount, currency),
+  // Stocks have their own wallet, in dollars. The business wallet (invoices, top-ups) stays in the person's own currency.
+  currencyFor: () => STOCK_CURRENCY,
+  businessCurrencyFor: (user) => merchantCurrency(user),
+  money: (amount, currency) => (currency === "USD" ? `$${amount.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}` : formatCurrency(amount, currency)),
   convert: (amount, from, to) => fromUsd(toUsd(amount, from), to),
   balanceOf: (userId, currency) => ledger.getBalance(userId, currency),
+  wallet: { previewFund, fund: fundStockWallet },
+  deposit: (phone, user, usd) => issueTopUp(phone, user, usd, STOCK_CURRENCY),
   orders: stockOrders,
   positions,
   recent: {
@@ -1048,8 +1053,8 @@ async function handleTopUpAmount(phone: string, user: any, text: string) {
   return issueTopUp(phone, user, amount);
 }
 
-async function issueTopUp(phone: string, user: any, amount: number) {
-  const currency = merchantCurrency(user);
+/** `currency` defaults to the person's business wallet; "USD" pays dollars straight into their stocks wallet. */
+async function issueTopUp(phone: string, user: any, amount: number, currency: string = merchantCurrency(user)) {
   try {
     const usd = toUsd(amount, currency);
     if (!(usd > 0)) {
@@ -1095,8 +1100,8 @@ async function issueTopUp(phone: string, user: any, amount: number) {
     const payUrl = `${config.app.baseUrl}/pay/${issued.reference}`;
     const sent = await whatsapp.sendTextMessage(
       phone,
-      `*Add ${formatCurrency(amount, currency)}*\n\nOpen this link and pay from any wallet, on any chain:\n${payUrl}\n\n` +
-        `The link expires soon. We'll message you the moment your balance is credited.`
+      `*Add ${currency === STOCK_CURRENCY ? `$${amount.toFixed(2)} to your stocks wallet` : formatCurrency(amount, currency)}*\n\nOpen this link and pay from any wallet, on any chain:\n${payUrl}\n\n` +
+        `The link expires soon. We'll message you the moment your ${currency === STOCK_CURRENCY ? "stocks wallet" : "balance"} is credited.`
     );
     try {
       const png = await paymentQrPng(payUrl);

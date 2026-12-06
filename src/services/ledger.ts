@@ -446,6 +446,36 @@ export class LedgerService {
   }
 
   /**
+   * Convert money between two of one person's wallets (say NGN to USD): ONE journal, so both sides
+   * happen or neither does. Each currency balances against the foreign-exchange clearing account,
+   * so every currency still adds up to zero. With an idempotencyKey it happens at most once.
+   */
+  async convert(params: {
+    userId: string;
+    from: { currency: string; amount: number };
+    to: { currency: string; amount: number };
+    reference: string;
+    description?: string;
+    metadata?: Record<string, unknown>;
+    idempotencyKey?: string;
+  }) {
+    if (params.from.currency === params.to.currency) throw new Error("Nothing to convert: both wallets are in the same currency");
+    const clearing = await this.counterFor(SYSTEM_ACCOUNTS.fxClearing, params.userId);
+    return this.post({
+      reference: params.reference,
+      description: params.description,
+      metadata: params.metadata,
+      idempotencyKey: params.idempotencyKey,
+      lines: [
+        { userId: params.userId, currency: params.from.currency, direction: "debit", amount: params.from.amount },
+        { userId: clearing, currency: params.from.currency, direction: "credit", amount: params.from.amount, system: true },
+        { userId: clearing, currency: params.to.currency, direction: "debit", amount: params.to.amount, system: true },
+        { userId: params.userId, currency: params.to.currency, direction: "credit", amount: params.to.amount },
+      ],
+    });
+  }
+
+  /**
    * Move funds between two users' wallets (internal transfer): one journal, both
    * lines or neither. With an idempotencyKey it happens at most once.
    */

@@ -32,9 +32,12 @@ import { DEFAULT_THRESHOLD_PCT, MAX_WATCHES, MIN_THRESHOLD_PCT, MAX_THRESHOLD_PC
 /** What people can say. Shown by /stocks, "how do stocks work", and the menu. */
 export const STOCKS_HELP = [
   "*Stocks*",
-  "Buy tokenized stocks from your balance, in your own words:",
+  "Buy tokenized stocks from your *stocks wallet* (dollars), in your own words:",
   "",
-  "• *buy 5000 of Nvidia*: buy with ₦5,000",
+  "• *my stocks wallet*: your dollar balance for stocks, and how to add to it",
+  "• *move 5000 to my stocks wallet*: from your business balance, converted to dollars",
+  "• *add $20 to my stocks wallet*: pay dollars in from any wallet or chain",
+  "• *buy $20 of Nvidia*: buy with $20 (or *buy 5000 naira of Nvidia*)",
   "• *price of Tesla*: price, chart and the month's move",
   "• *my stocks*: what you hold, and what it's worth",
   "• *sell half my Tesla*",
@@ -61,6 +64,18 @@ export interface PendingStockOrder {
   expiresAt: number;
 }
 
+/** Waiting for YES: moving money from a business wallet into the stocks wallet. */
+export interface PendingFund {
+  id: string;
+  kind: "fund";
+  fromCurrency: string;
+  /** What leaves the business wallet, in its own currency. */
+  sourceAmount: number;
+  /** What arrives in the stocks wallet, in dollars. */
+  usd: number;
+  expiresAt: number;
+}
+
 export interface StockBotDeps {
   send(phone: string, text: string): Promise<unknown>;
   /** Reads what a message means with a model. Absent, or undefined in reply: the pattern parser decides. */
@@ -72,6 +87,15 @@ export interface StockBotDeps {
   money(amount: number, currency: string): string;
   convert(amount: number, from: string, to: string): number;
   balanceOf(userId: string, currency: string): Promise<number>;
+  /** The currency of their business wallet (invoices and top-ups): where stocks money comes from. */
+  businessCurrencyFor(user: any): string;
+  /** The stocks wallet is dollars, kept apart from the business wallet. */
+  wallet: {
+    previewFund(p: { fromCurrency: string; amount: number }): { fromCurrency: string; sourceAmount: number; usd: number };
+    fund(p: { reference: string; userId: string; fromCurrency: string; amount: number }): Promise<{ usd: number; balance: number; fromCurrency: string; sourceAmount: number }>;
+  };
+  /** Start paying dollars straight into the stocks wallet: sends a payment link. */
+  deposit(phone: string, user: any, usd: number): Promise<unknown>;
   orders: {
     previewBuy(p: { token: StockToken; cashAmount: number; currency: string }): Promise<BuyPreview>;
     previewSell(p: { token: StockToken; units: bigint; currency: string }): Promise<SellPreview>;
@@ -143,6 +167,7 @@ const sharesText = (units: bigint, t: Pick<StockToken, "decimals" | "multiplier"
   const n = (Number(units) / 10 ** t.decimals) * t.multiplier;
   return n >= 100 ? n.toFixed(2) : n.toFixed(4).replace(/\.?0+$/, "") || "0";
 };
+const exampleAmount = (currency: string) => (currency === "NGN" ? "5000" : currency === "KES" ? "1000" : currency === "TZS" ? "10000" : "20");
 const label = (t: StockToken) => `${t.name} (${t.ticker})`;
 const FINE_PRINT = "_Tokenized stock: an onchain certificate that tracks the share, not the share itself._";
 
@@ -200,7 +225,9 @@ export function createStockBot(deps: StockBotDeps) {
     return say(phone, `*Stocks you can buy*\n\n${shown}${more}\n\nTry: *buy 5000 of ${stocks[0].ticker}*, or ask *how is ${stocks[0].ticker} doing*.`);
   }
 
-  const signed = (n: number, currency: string) => `${n >= 0 ? "+" : "-"}${deps.money(Math.abs(Math.round(n)), currency)}`;
+  // Dollars keep their cents; other currencies are shown in whole units.
+  const rnd = (n: number, currency: string) => (currency === "USD" ? Math.round(n * 100) / 100 : Math.round(n));
+  const signed = (n: number, currency: string) => `${n >= 0 ? "+" : "-"}${deps.money(Math.abs(rnd(n, currency)), currency)}`;
 
   async function holdings(phone: string, user: any, stocks: StockToken[]) {
     const held = await deps.positions.list(user.id);
@@ -235,15 +262,15 @@ export function createStockBot(deps: StockBotDeps) {
         totalCost += cost;
         const gain = worth - cost;
         anyGain = true;
-        lines.push(`• *${s.ticker}*: ${sharesText(h.units, s)} shares, about ${deps.money(Math.round(worth), currency)}\n   ${gain >= 0 ? "▲" : "▼"} ${signed(gain, currency)} (${gain >= 0 ? "+" : ""}${((gain / cost) * 100).toFixed(1)}%) on ${deps.money(Math.round(cost), currency)} paid`);
+        lines.push(`• *${s.ticker}*: ${sharesText(h.units, s)} shares, about ${deps.money(rnd(worth, currency), currency)}\n   ${gain >= 0 ? "▲" : "▼"} ${signed(gain, currency)} (${gain >= 0 ? "+" : ""}${((gain / cost) * 100).toFixed(1)}%) on ${deps.money(rnd(cost, currency), currency)} paid`);
       } else {
         allCosts = false;
-        lines.push(`• *${s.ticker}*: ${sharesText(h.units, s)} shares, about ${deps.money(Math.round(worth), currency)}`);
+        lines.push(`• *${s.ticker}*: ${sharesText(h.units, s)} shares, about ${deps.money(rnd(worth, currency), currency)}`);
       }
     }
     let foot = "";
     if (priced) {
-      foot = `\n\n*Total: about ${deps.money(Math.round(total), currency)}*`;
+      foot = `\n\n*Total: about ${deps.money(rnd(total, currency), currency)}*`;
       if (allCosts && totalCost > 0) {
         const gain = total - totalCost;
         foot += `\n${gain >= 0 ? "▲" : "▼"} ${signed(gain, currency)} (${gain >= 0 ? "+" : ""}${((gain / totalCost) * 100).toFixed(1)}%) overall`;
@@ -278,7 +305,7 @@ export function createStockBot(deps: StockBotDeps) {
   function costLine(p: { platformFee?: number; priceImpactBps: number }, cash: number, currency: string): string {
     const fee = deps.money(p.platformFee ?? 0, currency);
     const impactPct = p.priceImpactBps / 100;
-    const impactCash = Math.round((cash * p.priceImpactBps) / 10_000);
+    const impactCash = rnd((cash * p.priceImpactBps) / 10_000, currency);
     const rate = currency === "USD" ? "" : ` · rate ${deps.money(Math.round(deps.convert(1, "USD", currency)), currency)} = $1`;
     return `Included: our fee ${fee} · price impact about ${impactPct.toFixed(2)}% (${deps.money(impactCash, currency)})${rate}`;
   }
@@ -295,7 +322,9 @@ export function createStockBot(deps: StockBotDeps) {
     const balance = await deps.balanceOf(user.id, currency);
     if (balance < cashAmount) {
       const short = cashAmount - balance;
-      return say(phone, `You have ${deps.money(balance, currency)} and this needs ${deps.money(cashAmount, currency)}, so you're ${deps.money(Math.ceil(short), currency)} short.\n\nAdd money with */topup*, then send the same request again.`);
+      const biz = deps.businessCurrencyFor(user);
+      const fromBiz = biz === currency ? "" : `\n• *move ${exampleAmount(biz)} to my stocks wallet*: from your ${biz} balance`;
+      return say(phone, `Your stocks wallet has ${deps.money(balance, currency)} and this needs ${deps.money(cashAmount, currency)}, so you're ${deps.money(Math.ceil(short * 100) / 100, currency)} short.\n\nAdd money:${fromBiz}\n• *add $${Math.max(5, Math.ceil(short))} to my stocks wallet*: pay dollars in from any wallet or chain\n\nThen send the same request again.`);
     }
     const perShare = Number(preview.estimatedTokenUnits) > 0 ? preview.usd / ((Number(preview.estimatedTokenUnits) / 10 ** token.decimals) * token.multiplier) : null;
     return propose(
@@ -311,6 +340,69 @@ export function createStockBot(deps: StockBotDeps) {
         `Balance after: ${deps.money(Math.max(0, balance - cashAmount), currency)}`,
       ].join("\n")
     );
+  }
+
+  // ----- the stocks wallet -----
+
+  /** Their balance, and the two ways to add to it. */
+  async function walletInfo(phone: string, user: any) {
+    const currency = deps.currencyFor(user);
+    const biz = deps.businessCurrencyFor(user);
+    const have = await deps.balanceOf(user.id, currency).catch(() => null);
+    const bizBal = biz === currency ? null : await deps.balanceOf(user.id, biz).catch(() => null);
+    return say(phone, [
+      "*Your stocks wallet*",
+      have === null ? "" : `Balance: *${deps.money(have, currency)}*`,
+      "",
+      "Add money:",
+      `• *add $20 to my stocks wallet*: pay dollars in from any wallet or chain`,
+      biz === currency ? "" : `• *move ${exampleAmount(biz)} to my stocks wallet*: from your business balance${bizBal === null ? "" : ` (${deps.money(bizBal, biz)})`}`,
+      "",
+      "Then buy: *buy $10 of Tesla*.",
+    ].filter((l, i, a) => l !== "" || a[i - 1] !== "").join("\n"));
+  }
+
+  /** Move money from the business wallet into the stocks wallet (asks for YES first). */
+  async function fund(phone: string, user: any, req: Extract<StockRequest, { intent: "fund" }>) {
+    const biz = deps.businessCurrencyFor(user);
+    const from = req.currency && req.currency !== "USD" ? req.currency : biz;
+    const bizBal = await deps.balanceOf(user.id, from).catch(() => 0);
+    if (req.amount === undefined) {
+      return say(phone, `How much would you like to move to your stocks wallet? You have ${deps.money(bizBal, from)} in your ${from} balance.\n\nFor example: *move ${exampleAmount(from)} to my stocks wallet*.`);
+    }
+    // "move $20": the person means dollars arriving, so work out what that costs in their balance currency.
+    const amount = req.currency === "USD" ? Math.ceil(deps.convert(req.amount, "USD", from)) : req.amount;
+    let preview: { fromCurrency: string; sourceAmount: number; usd: number };
+    try {
+      preview = deps.wallet.previewFund({ fromCurrency: from, amount });
+    } catch (error) {
+      return say(phone, userSafe(error, GENERIC_PRICE_ERROR));
+    }
+    if (bizBal < preview.sourceAmount) {
+      return say(phone, `You have ${deps.money(bizBal, from)} in your ${from} balance and this needs ${deps.money(preview.sourceAmount, from)}.\n\nSend a smaller amount, or add money to your balance with */topup*.`);
+    }
+    const have = await deps.balanceOf(user.id, deps.currencyFor(user)).catch(() => 0);
+    const pending: PendingFund = { id: deps.newId(), kind: "fund", fromCurrency: preview.fromCurrency, sourceAmount: preview.sourceAmount, usd: preview.usd, expiresAt: deps.now() + CONFIRM_TTL_MS };
+    await deps.setSession(user.id, { ...pending });
+    return say(phone, [
+      "*Move to your stocks wallet*",
+      "",
+      `You move: *${deps.money(preview.sourceAmount, preview.fromCurrency)}* from your ${preview.fromCurrency} balance`,
+      `You get: *${deps.money(preview.usd, "USD")}* in your stocks wallet`,
+      `Rate: ${deps.money(Math.round(deps.convert(1, "USD", preview.fromCurrency)), preview.fromCurrency)} = $1`,
+      `Stocks wallet after: ${deps.money(have + preview.usd, "USD")}`,
+      "",
+      "Reply *YES* to confirm or *NO* to cancel. This rate is good for 5 minutes.",
+    ].join("\n"));
+  }
+
+  /** Pay dollars straight into the stocks wallet: a payment link, like a top-up. */
+  async function deposit(phone: string, user: any, req: Extract<StockRequest, { intent: "deposit" }>) {
+    if (req.amount === undefined) {
+      return say(phone, "How much would you like to add, in dollars? For example: *add $20 to my stocks wallet*.\n\nYou'll get a link to pay from any wallet, on any chain.");
+    }
+    const usd = req.currency && req.currency !== "USD" ? deps.convert(req.amount, req.currency, "USD") : req.amount;
+    return deps.deposit(phone, user, Math.round(usd * 100) / 100);
   }
 
   async function sell(phone: string, user: any, token: StockToken, req: Extract<StockRequest, { intent: "sell" }>) {
@@ -580,6 +672,15 @@ export function createStockBot(deps: StockBotDeps) {
       case "stocks_help":
         await say(phone, STOCKS_HELP);
         return true;
+      case "wallet":
+        await walletInfo(phone, user);
+        return true;
+      case "fund":
+        await fund(phone, user, req);
+        return true;
+      case "deposit":
+        await deposit(phone, user, req);
+        return true;
       case "buy_hint": {
         // They want to buy but did not say how much: show how, never guess an order.
         // Name their wallet balance: "buy from my wallet balance" is exactly this question.
@@ -589,7 +690,7 @@ export function createStockBot(deps: StockBotDeps) {
         if (t) deps.recent.set(user.id, t.address);
         const currency = deps.currencyFor(user);
         const bal = await deps.balanceOf(user.id, currency).catch(() => null);
-        const have = bal === null ? "" : bal > 0 ? ` You have ${deps.money(bal, currency)} in your wallet.` : " Your wallet is empty right now — add money with */topup* first.";
+        const have = bal === null ? "" : bal > 0 ? ` Your stocks wallet has ${deps.money(bal, currency)}.` : " Your stocks wallet is empty right now. Add money first: *add $20 to my stocks wallet*.";
         await say(phone, t ? `How much ${t.name} (${t.ticker}) would you like to buy? For example: *buy 5000 of ${t.ticker}*.${have}` : `Which stock, and how much? For example: *buy 5000 of Nvidia*. Send *stocks* to see how it works.${have}`);
         return true;
       }
@@ -629,8 +730,9 @@ export function createStockBot(deps: StockBotDeps) {
 
   /** The person is answering a pending order. */
   async function handleConfirm(phone: string, user: any, flowData: Record<string, unknown>, text: string): Promise<unknown> {
-    const pending = flowData as unknown as PendingStockOrder;
     const answer = (text || "").trim();
+    if ((flowData as { kind?: string })?.kind === "fund") return handleFundConfirm(phone, user, flowData as unknown as PendingFund, answer);
+    const pending = flowData as unknown as PendingStockOrder;
 
     if (!pending?.id || !pending.token) {
       await deps.resetSession(user.id);
@@ -668,6 +770,33 @@ export function createStockBot(deps: StockBotDeps) {
       return say(phone, await outcomeMessage(order, pending, user.id));
     } catch (error) {
       return say(phone, userSafe(error, GENERIC_PLACE_ERROR));
+    }
+  }
+
+  async function handleFundConfirm(phone: string, user: any, pending: PendingFund, answer: string): Promise<unknown> {
+    if (NO.test(answer)) {
+      await deps.resetSession(user.id);
+      return say(phone, "Cancelled. Nothing was moved.");
+    }
+    if (!YES.test(answer)) {
+      if (parseStockRequest(answer)) {
+        await deps.resetSession(user.id);
+        if (await tryHandle(phone, user, answer)) return;
+      }
+      return say(phone, "Reply *YES* to confirm or *NO* to cancel.");
+    }
+    if (deps.now() > pending.expiresAt) {
+      await deps.resetSession(user.id);
+      return say(phone, "That rate has expired. Send your request again for a fresh one.");
+    }
+    // One fixed reference per confirmation: a second yes finds the move already done.
+    const reference = `stkfund:${pending.id}`;
+    await deps.resetSession(user.id);
+    try {
+      const r = await deps.wallet.fund({ reference, userId: user.id, fromCurrency: pending.fromCurrency, amount: pending.sourceAmount });
+      return say(phone, `*Moved* ✓\n\n${deps.money(r.sourceAmount, r.fromCurrency)} → *${deps.money(r.usd, "USD")}*\nStocks wallet: ${deps.money(r.balance, "USD")}\n\nNow buy something: *buy $10 of Tesla*.`);
+    } catch (error) {
+      return say(phone, userSafe(error, "Something went wrong moving that money. If your balance changed, it will be sorted automatically. Send *my stocks wallet* to check."));
     }
   }
 
