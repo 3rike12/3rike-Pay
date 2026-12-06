@@ -61,6 +61,33 @@ function wagmiConfig(data: PayData) {
   });
 }
 
+function Top() {
+  return <header className="top"><a className="brand" href="/pay"><img src="/mark.png" alt="" /><span>3rike Pay</span></a></header>;
+}
+
+// The page's own shape while the invoice loads, so nothing jumps when it arrives.
+function Loading() {
+  return <div className="page"><Top />
+    <div className="boot" aria-busy="true" aria-label="Loading invoice">
+      <div className="slip-wrap"><div className="slip"><span className="bar w40" /><span className="bar w60" /><span className="bar w40" /><span className="bar" /></div></div>
+      <div className="dock"><span className="bar w40" /><span className="bar w60" /><span className="bar" /></div>
+    </div>
+  </div>;
+}
+
+function Oops({ message }: { message: string }) {
+  const notFound = /not found/i.test(message);
+  return <div className="page"><Top />
+    <div className="boot">
+      <div className="slip-wrap"><section className="slip oops">
+        <h1>{notFound ? "We couldn't find this invoice" : "This invoice didn't load"}</h1>
+        <p>{notFound ? "The link may be mistyped or the invoice was removed. Check the link you were sent, or enter its payment reference." : message}</p>
+        {notFound ? <a className="cta" href="/pay">Enter a payment reference</a> : <button className="cta" onClick={() => location.reload()}>Try again</button>}
+      </section></div>
+    </div>
+  </div>;
+}
+
 function Bootstrap() {
   const [data, setData] = useState<PayData | null>(null);
   const [error, setError] = useState("");
@@ -76,10 +103,11 @@ function Bootstrap() {
     }).catch((cause: unknown) => setError(cause instanceof Error ? cause.message : "We couldn't load this invoice."));
   }, []);
 
-  if (!data) return <main><section className="card"><div className="mname">{error || "Loading invoice…"}</div></section></main>;
+  if (error) return <Oops message={error} />;
+  if (!data) return <Loading />;
   let config;
   try { config = wagmiConfig(data); }
-  catch (cause) { return <main><section className="card"><div className="mname">{cause instanceof Error ? cause.message : "Wallet setup failed."}</div></section></main>; }
+  catch (cause) { return <Oops message={cause instanceof Error ? cause.message : "Wallet setup failed."} />; }
 
   return <WagmiProvider config={config}>
     <QueryClientProvider client={queryClient}>
