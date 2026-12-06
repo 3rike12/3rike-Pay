@@ -145,9 +145,12 @@ export default function PayPage({ initial }: { initial: PayData }) {
   const [invoice, setInvoice] = useState(initial);
   const [selection, setSelection] = useState<{ chain: string; symbol: string } | null>(null);
   const [quote, setQuote] = useState<any>(initial.quote?.depositAddress ? initial.quote : null);
-  const [busy, setBusy] = useState(false);
+  // Getting a price and paying are separate, so a price arriving mid-payment can't reset the pay button.
+  const [quoting, setQuoting] = useState(false);
+  const [paying, setPaying] = useState(false);
   const [locked, setLocked] = useState(false);
   const [error, setError] = useState("");
+  const [quoteError, setQuoteError] = useState("");
   const [modal, setModal] = useState<"wallet" | "paywith" | null>(null);
   const [tab, setTab] = useState<"wallet" | "manual">("wallet");
   const [wcUri, setWcUri] = useState<string | null>(null);
@@ -239,7 +242,7 @@ export default function PayPage({ initial }: { initial: PayData }) {
   }, [wcUri]);
 
   const refreshQuote = useCallback(async (symbol: string, chain: string, refundTo?: string) => {
-    setBusy(true); setError(""); setQuote(null);
+    setQuoting(true); setQuoteError(""); setQuote(null);
     try {
       const response = await fetch(`${api(invoice.reference)}/quote`, {
         method: "POST", headers: { "Content-Type": "application/json" },
@@ -248,8 +251,8 @@ export default function PayPage({ initial }: { initial: PayData }) {
       const body = await response.json();
       if (!response.ok) throw new Error(body.error || "Could not prepare this payment.");
       setQuote(body.quote);
-    } catch (cause) { setError(cause instanceof Error ? cause.message : "Could not prepare this payment."); }
-    finally { setBusy(false); }
+    } catch (cause) { setQuoteError(cause instanceof Error ? cause.message : "Could not prepare this payment."); }
+    finally { setQuoting(false); }
   }, [invoice.reference]);
 
   useEffect(() => {
@@ -292,7 +295,7 @@ export default function PayPage({ initial }: { initial: PayData }) {
 
   const pay = async () => {
     if (!quote?.origin || !address) return;
-    setBusy(true); setError("");
+    setPaying(true); setError("");
     const origin = quote.origin;
     const chainId = Number(origin.chainId || chainIds[origin.chain] || chainIds[selected.chain]);
     try {
@@ -309,7 +312,7 @@ export default function PayPage({ initial }: { initial: PayData }) {
       void poll();
     } catch (cause: any) {
       setError(cause?.code === 4001 || cause?.cause?.code === 4001 ? "You cancelled the payment in your wallet." : cause?.shortMessage || cause?.message || "The wallet could not send the payment.");
-    } finally { setBusy(false); }
+    } finally { setPaying(false); }
   };
 
   const merchantInfo = invoice.merchantInfo || {};
@@ -424,8 +427,8 @@ export default function PayPage({ initial }: { initial: PayData }) {
             <span className="pk-change">Change<Icon name="chev" /></span>
           </button>
 
-          {(tab === "wallet" || !quote) && <div className="send" aria-live="polite" aria-busy={busy}>
-            {busy || (!quote && !error) ? <>
+          {(tab === "wallet" || !quote) && <div className="send" aria-live="polite" aria-busy={quoting}>
+            {quoting || (!quote && !quoteError) ? <>
               <span className="send-label">Getting your price…</span>
               <span className="bar w60" /><span className="bar w40" />
             </> : quote ? <>
@@ -433,16 +436,20 @@ export default function PayPage({ initial }: { initial: PayData }) {
               <span className="send-amount"><Exact value={sendAmount} symbol={symbol} /></span>
               <span className="send-note">= <Money amount={invoice.amount} currency={invoice.currency} />{rate > 0 && <> · 1 {symbol} ≈ {money(rate, invoice.currency)}</>}</span>
             </> : <>
-              <span className="send-label">No price yet</span>
-              <button className="text-btn on-dark" onClick={() => void refreshQuote(selected.symbol, selected.chain, refundFor)}>Try again</button>
+              <span className="send-label">We couldn't get a price for {selected.symbol} on {displayChain(selected.chain)}</span>
+              <span className="send-problem" role="alert">{quoteError}</span>
+              <span className="send-actions">
+                <button className="text-btn on-dark" onClick={() => void refreshQuote(selected.symbol, selected.chain, refundFor)}>Try again</button>
+                <button className="text-btn on-dark" onClick={() => setModal("paywith")}>Pick another token</button>
+              </span>
             </>}
           </div>}
 
           {error && <div className="alert" role="alert"><Icon name="alert" /><span>{error}</span></div>}
 
           {tab === "wallet" ? <>
-            {quote && <button className="cta" onClick={() => address ? void pay() : setModal("wallet")} disabled={busy}>
-              {busy && address ? <><span className="spin dark" />Confirm in {walletName}</> : address ? <>Pay <Exact value={sendAmount} symbol={symbol} /></> : <>Connect a wallet</>}
+            {quote && <button className="cta" onClick={() => address ? void pay() : setModal("wallet")} disabled={paying || quoting}>
+              {paying && address ? <><span className="spin dark" />Confirm in {walletName}</> : address ? <>Pay <Exact value={sendAmount} symbol={symbol} /></> : <>Connect a wallet</>}
             </button>}
             {address ? <div className="wallet-chip">
               <WalletMark name={connector?.name || "Wallet"} icon={connector?.icon} size={28} />

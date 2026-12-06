@@ -148,6 +148,8 @@ h1, h2 { margin: 0; font-weight: 600; }
 .send-amount { font: 700 clamp(34px, 10vw, 44px)/1.05 var(--serif); letter-spacing: -0.025em; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
 .send-note { font-size: 13.5px; color: var(--n-mute); font-variant-numeric: tabular-nums; }
 .send .text-btn { justify-self: start; }
+.send-problem { color: #ffb4ab; font-size: 14.5px; line-height: 1.5; }
+.send-actions { display: flex; flex-wrap: wrap; gap: 18px; margin-top: 4px; }
 .exact .tail { opacity: 0.42; }
 .exact .sym { margin-left: 0.35em; font: 600 0.4em/1 var(--sans); letter-spacing: 0.03em; color: var(--n-mute); vertical-align: 0.12em; }
 .bar { display: block; height: 12px; border-radius: 8px; background: linear-gradient(90deg, var(--n-line), rgba(226, 244, 144, 0.18), var(--n-line)); background-size: 200% 100%; animation: shimmer 1.3s linear infinite; }
@@ -287,14 +289,30 @@ h1, h2 { margin: 0; font-weight: 600; }
 
 /* ---------- loading and not found ---------- */
 .ghost-slip { height: 300px; }
-.boot { max-width: 460px; margin: 0 auto; padding: 18px 14px 40px; }
-.boot .slip { padding-bottom: 40px; }
-.boot .bar { background: linear-gradient(90deg, var(--s-line), var(--s-soft), var(--s-line)); background-size: 200% 100%; margin-top: 12px; }
-.boot .bar.w60 { height: 52px; margin-top: 30px; }
-.boot .dock { min-height: 260px; }
-.boot .dock .bar { background: linear-gradient(90deg, var(--n-line), rgba(226, 244, 144, 0.18), var(--n-line)); background-size: 200% 100%; }
+.boot { width: 100%; max-width: 460px; margin: 0 auto; padding: 18px 14px 40px; }
+/* Loading: the slip and dock drawn as soft shapes that shimmer, in the same places the real ones land. */
+.sk { display: block; height: 11px; margin-top: 12px; border-radius: 7px; background: linear-gradient(90deg, var(--s-line) 0 35%, var(--s-soft) 50%, var(--s-line) 65% 100%); background-size: 250% 100%; animation: shimmer 1.5s ease-in-out infinite; }
+.sk-slip { padding-bottom: 44px; }
+.sk-head { display: flex; align-items: center; gap: 14px; }
+.sk-head .sk { margin-top: 0; }
+.sk-col { flex: 1; display: grid; gap: 10px; }
+.sk-avatar { width: 46px; height: 46px; border-radius: 14px; flex: none; }
+.sk-title { height: 18px; border-radius: 9px; }
+.sk-label { margin-top: 30px; }
+.sk-amount { height: 50px; border-radius: 14px; }
+.sk-rule { display: block; margin: 26px 0 8px; border-top: 1px dashed var(--s-line); }
+.sk-dock { display: grid; align-content: start; }
+.sk-dock .sk { background: linear-gradient(90deg, var(--n-line) 0 35%, rgba(226, 244, 144, 0.16) 50%, var(--n-line) 65% 100%); background-size: 250% 100%; }
+.sk-dock .sk-title { margin-top: 2px; }
+.sk-picker { height: 66px; border-radius: 18px; margin-top: 20px; }
+.sk-box { height: 124px; border-radius: 18px; }
+.sk-note { display: inline-flex; align-items: center; justify-content: center; gap: 10px; margin-top: 20px; color: var(--n-mute); font-size: 14px; }
+/* Load problems: one slip, an icon, what happened and the one thing to do next. */
+.oops-icon { width: 52px; height: 52px; border-radius: 50%; display: grid; place-items: center; background: color-mix(in srgb, var(--amber) 14%, transparent); color: var(--amber); }
+.oops-notfound .oops-icon { background: var(--lime); color: var(--green-ink); }
+.oops-icon svg { width: 26px; height: 26px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
 .oops h1 { font: 600 24px/1.2 var(--serif); margin: 18px 0 8px; }
-.oops p { margin: 0 0 18px; color: var(--s-mute); line-height: 1.55; }
+.oops p { margin: 0 0 22px; color: var(--s-mute); line-height: 1.55; }
 .oops .cta { text-decoration: none; }
 
 /* ---------- wide screens: slip and dock side by side ---------- */
@@ -318,11 +336,13 @@ h1, h2 { margin: 0; font-weight: 600; }
   .qr { width: 160px; height: 160px; }
   .boot { max-width: 1040px; display: grid; grid-template-columns: 420px 500px; justify-content: center; gap: 36px; padding-top: 40px; }
   .boot .slip-wrap { margin: 0; }
+  .boot.solo { grid-template-columns: minmax(0, 460px); }
 }
 
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation-duration: 0.001ms !important; animation-iteration-count: 1 !important; transition: none !important; }
   .spin { animation: none; border-top-color: rgba(1, 194, 89, 0.25); }
+  .sk { animation: none; }
 }
 
 @media print {
