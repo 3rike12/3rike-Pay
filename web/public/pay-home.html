@@ -5,54 +5,61 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="color-scheme" content="light dark">
 <meta name="robots" content="noindex">
+<meta name="theme-color" content="#f0f0e9" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#050c08" media="(prefers-color-scheme: dark)">
 <link rel="icon" type="image/png" href="/mark.png">
 <link rel="apple-touch-icon" href="/mark.png">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Hepta+Slab:wght@600;700&family=Poppins:wght@400;500;600&display=swap">
 <title>Pay an invoice · 3rike Pay</title>
 <style>
   :root {
-    --bg: #f3f5f2; --bg2: #e9efe9; --card: #ffffff; --text: #101a14; --muted: #5d6c63; --line: #e2e8e2;
-    --soft: #f5f8f5; --accent: #0a7d4d; --accent-2: #0c9a60; --accent-text: #ffffff; --bad: #b3261e;
-    --shadow: 0 1px 2px rgba(16,26,20,.05), 0 8px 24px rgba(16,26,20,.06);
+    --page: #f0f0e9; --s-bg: #fdfdf9; --s-ink: #1a1a1a; --s-mute: #686c65; --s-line: #e1e1d7; --s-soft: rgba(26,26,26,.04);
+    --green: #01c259; --green-hover: #14d06a; --green-ink: #03351d; --lime: #e2f490; --bad: #b3261e;
+    --serif: "Hepta Slab", ui-serif, Georgia, serif; --sans: "Poppins", ui-sans-serif, system-ui, -apple-system, sans-serif;
   }
   @media (prefers-color-scheme: dark) {
-    :root { --bg: #0b110e; --bg2: #101a15; --card: #141d18; --text: #e9f0ea; --muted: #8fa196; --line: #243029;
-            --soft: #0f1712; --accent: #3ddc97; --accent-2: #2fc384; --accent-text: #05221a; --bad: #ff8a80;
-            --shadow: 0 1px 2px rgba(0,0,0,.3), 0 10px 30px rgba(0,0,0,.35); }
+    :root { --page: #050c08; --s-bg: #13271b; --s-ink: #eef3ec; --s-mute: #93a597; --s-line: rgba(233,248,238,.12); --s-soft: rgba(233,248,238,.06); --bad: #ff8a80; }
   }
   * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
-  html { background: var(--bg); }
-  body { margin: 0; min-height: 100vh; color: var(--text); font: 16px/1.5 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
-         background: radial-gradient(900px 420px at 50% -120px, var(--bg2), transparent 70%), var(--bg); }
-  main { max-width: 460px; margin: 0 auto; padding: 48px 16px calc(40px + env(safe-area-inset-bottom)); }
-  .brand { display: flex; align-items: center; gap: 12px; margin-bottom: 20px; }
-  .brand img { width: 40px; height: 40px; border-radius: 12px; }
-  .brand b { font-size: 18px; }
-  .card { background: var(--card); border: 1px solid var(--line); border-radius: 20px; padding: 22px; box-shadow: var(--shadow); }
-  h1 { font-size: 22px; line-height: 1.25; margin: 0 0 6px; }
-  p { margin: 0 0 16px; color: var(--muted); font-size: 15px; }
-  label { display: block; font-size: 13px; color: var(--muted); margin-bottom: 8px; }
-  input { width: 100%; font: inherit; color: var(--text); padding: 13px 14px; border-radius: 14px; border: 1.5px solid var(--line);
-          background: var(--soft); }
-  input:focus { outline: none; border-color: var(--accent); }
-  button { width: 100%; margin-top: 14px; font: inherit; font-weight: 600; cursor: pointer; padding: 13px 14px; border: 0; border-radius: 14px;
-           background: var(--accent); color: var(--accent-text); }
-  button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  html, body { background: var(--page); }
+  body { margin: 0; min-height: 100vh; min-height: 100dvh; color: var(--s-ink); font: 400 15px/1.5 var(--sans); -webkit-font-smoothing: antialiased; }
+  main { max-width: 460px; margin: 0 auto; padding: 22px 16px calc(40px + env(safe-area-inset-bottom)); }
+  .brand { display: inline-flex; align-items: center; gap: 10px; font: 600 16px/1 var(--serif); }
+  .brand img { width: 30px; height: 30px; border-radius: 9px; }
+  .wrap { margin-top: 15vh; filter: drop-shadow(0 1px 1px rgba(26,26,26,.06)) drop-shadow(0 18px 28px rgba(26,26,26,.08)); }
+  .slip { background: var(--s-bg); border-radius: 22px 22px 0 0; padding: 28px 24px 40px;
+    -webkit-mask: linear-gradient(#000 0 0) top / 100% calc(100% - 9px) no-repeat, radial-gradient(circle at 50% 100%, transparent 5.5px, #000 6px) bottom / 16px 9px repeat-x;
+    mask: linear-gradient(#000 0 0) top / 100% calc(100% - 9px) no-repeat, radial-gradient(circle at 50% 100%, transparent 5.5px, #000 6px) bottom / 16px 9px repeat-x; }
+  h1 { font: 600 26px/1.15 var(--serif); letter-spacing: -.01em; margin: 0 0 8px; }
+  p { margin: 0 0 22px; color: var(--s-mute); }
+  label { display: block; font-size: 13px; color: var(--s-mute); margin-bottom: 8px; }
+  input { width: 100%; font: 500 16px/1 ui-monospace, SFMono-Regular, Menlo, monospace; letter-spacing: .02em; color: var(--s-ink); padding: 15px 16px; border-radius: 14px; border: 1.5px dashed var(--s-line); background: var(--s-soft); }
+  input::placeholder { color: var(--s-mute); opacity: .6; }
+  input:focus { outline: none; border-style: solid; border-color: var(--green); }
+  button { width: 100%; min-height: 56px; margin-top: 16px; font: 600 16px/1 var(--sans); cursor: pointer; border: 0; border-radius: 16px; background: var(--green); color: var(--green-ink);
+    box-shadow: inset 0 1px 0 rgba(255,255,255,.35), 0 14px 30px -14px rgba(1,194,89,.75); }
+  button:hover { background: var(--green-hover); }
+  :focus-visible { outline: 2px solid var(--green); outline-offset: 2px; }
   .err { color: var(--bad); font-size: 14px; margin: 10px 0 0; min-height: 1.2em; }
-  .foot { margin-top: 16px; text-align: center; font-size: 13px; color: var(--muted); }
+  .foot { margin-top: 20px; text-align: center; font-size: 13px; color: var(--s-mute); }
 </style>
 </head>
 <body>
   <main>
-    <div class="brand"><img src="/mark.png" alt=""><b>3rike Pay</b></div>
-    <form class="card" id="f" novalidate>
+    <div class="brand"><img src="/mark.png" alt=""><span>3rike Pay</span></div>
+    <div class="wrap">
+    <form class="slip" id="f" novalidate>
       <h1>Pay an invoice</h1>
-      <p>Open the link you were sent, or enter the payment reference from it.</p>
+      <p>Open the link you were sent, or paste its payment reference here.</p>
       <label for="ref">Payment reference or link</label>
-      <input id="ref" name="ref" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="3RIKE-20261114-ABC123" autofocus>
+      <input id="ref" name="ref" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="3RIKE-20261206-ABC123" autofocus>
       <div class="err" id="err" role="alert"></div>
-      <button type="submit">Continue</button>
+      <button type="submit">Open invoice</button>
     </form>
-    <div class="foot">Pay from any wallet, on any chain.</div>
+    </div>
+    <div class="foot">Pay with crypto from any wallet.</div>
   </main>
 <script>
   // Accepts a bare reference or a whole pay link; sends the person to /pay/<reference>.
