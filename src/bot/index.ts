@@ -57,7 +57,7 @@ import { createChatModel } from "@/services/agent/chatModel";
 import { createAgentMemory, type AgentMemory } from "@/services/agent/memory";
 import { resolveAgentEngine } from "@/services/agent/engine";
 import type { ToolDeps } from "@/services/agent/stockTools";
-import { createFinnhubSource } from "@/services/researchSources";
+import { combineSources, createFinnhubSource, createGoogleNewsSource, createYahooFinanceSource } from "@/services/researchSources";
 import { incomingMessageFields } from "@/utils/requestLog";
 import { createDailyLimiter } from "@/services/dailyLimit";
 import { paymentQrPng } from "@/utils/qr";
@@ -100,10 +100,11 @@ export function startAgentMemoryMaintenance(): () => void {
   return () => clearInterval(timer);
 }
 
-// Recent news and earnings. Off without STOCKS_NEWS_API_KEY.
-const newsSource = (config as any).research?.newsApiKey
-  ? createFinnhubSource({ apiKey: (config as any).research.newsApiKey, baseUrl: (config as any).research.newsBaseUrl })
-  : null;
+// Recent news and earnings, from several publishers: Finnhub (needs STOCKS_NEWS_API_KEY) plus free feeds (off with STOCKS_NEWS_FEEDS=false).
+const newsSource = combineSources([
+  ...((config as any).research?.newsApiKey ? [createFinnhubSource({ apiKey: (config as any).research.newsApiKey, baseUrl: (config as any).research.newsBaseUrl })] : []),
+  ...((config as any).research?.newsFeeds === true ? [createYahooFinanceSource(), createGoogleNewsSource()] : []),
+]);
 // Reading what people mean costs a model call per message, so it has its own generous daily cap per person.
 const intentLimiter = createDailyLimiter(500, { name: "intent" });
 const intentEngine = createIntentEngine(researchModel);

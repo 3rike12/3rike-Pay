@@ -169,3 +169,143 @@ export async function gatherSources(source: ResearchSource | null, tickers: stri
   const lists = await Promise.all(tickers.slice(0, 3).map((t) => source.forTicker(t).catch(() => [] as SourceItem[])));
   return lists.flat();
 }
+
+// ============================================
+// More sources: free news feeds, and one source made of several
+// ============================================
+
+const decodeEntities = (s: string) =>
+  s
+    .replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g, "$1")
+    .replace(/&lt;/g, "<")
+    .replace(/&gt;/g, ">")
+    .replace(/&quot;/g, '"')
+    .replace(/&#0?39;|&apos;/g, "'")
+    .replace(/&amp;/g, "&");
+
+const tagText = (block: string, tag: string): string => {
+  const m = block.match(new RegExp(`<${tag}(?:\\s[^>]*)?>([\\s\\S]*?)</${tag}>`, "i"));
+  return m ? decodeEntities(m[1]) : "";
+};
+
+type TextFetch = (url: string, init?: any) => Promise<{ ok: boolean; status: number; text: () => Promise<string> }>;
+
+/** Reads the items out of an RSS feed. Tolerant: anything it cannot read is skipped. */
+export function parseRss(xml: string): Array<{ title: string; date: number; source: string; summary: string }> {
+  const out: Array<{ title: string; date: number; source: string; summary: string }> = [];
+  for (const m of String(xml || "").matchAll(/<item[\s>][\s\S]*?<\/item>/gi)) {
+    const block = m[0];
+    const date = Date.parse(tagText(block, "pubDate"));
+    let title = tagText(block, "title");
+    let source = tagText(block, "source");
+    // Google News ends titles with " - Publisher".
+    const tail = title.match(/^(.*\S)\s+-\s+([^-]{2,40})$/);
+    if (tail && (!source || tail[2].trim() === source.trim())) {
+      title = tail[1];
+      source = source || tail[2];
+    }
+    if (title && Number.isFinite(date)) out.push({ title, date, source, summary: tagText(block, "description") });
+  }
+  return out;
+}
+
+/**
+ * A keyless news feed. `urlFor` builds the feed address for a ticker; `label` names
+ * the publisher when the feed does not say. Failures give an empty list.
+ */
+export function createRssSource(cfg: { id: string; label: string; urlFor: (ticker: string) => string; fetchImpl?: TextFetch; now?: () => number; cacheMs?: number }): ResearchSource {
+  const doFetch: TextFetch = cfg.fetchImpl ?? ((url, init) => fetch(url, init));
+  const now = cfg.now ?? Date.now;
+  const cacheMs = cfg.cacheMs ?? 15 * 60_000;
+  const cache = new Map<string, { at: number; items: SourceItem[] }>();
+  return {
+    id: cfg.id,
+    async forTicker(rawTicker) {
+      const symbol = String(rawTicker || "").toUpperCase().replace(/[^A-Z0-9.]/g, "");
+      if (!symbol) return [];
+      const t = now();
+      const hit = cache.get(symbol);
+      if (hit && t - hit.at < cacheMs) return hit.items;
+      const res = await doFetch(cfg.urlFor(symbol), { headers: { "User-Agent": "Mozilla/5.0 (compatible; news-reader)", Accept: "application/rss+xml, application/xml, text/xml" }, signal: AbortSignal.timeout(6_000) });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const seen = new Set<string>();
+      const items = parseRss(await res.text())
+        .filter((r) => r.date <= t + DAY && r.date >= t - 7 * DAY)
+        .sort((a, b) => b.date - a.date)
+        .flatMap((r): SourceItem[] => {
+          const headline = clean(r.title, HEADLINE_MAX);
+          const key = headline.toLowerCase();
+          if (!headline || seen.has(key)) return [];
+          seen.add(key);
+          const summary = clean(r.summary, SUMMARY_MAX);
+          // A summary that only repeats the headline adds nothing.
+          const useful = summary && !summary.toLowerCase().startsWith(key.slice(0, 40));
+          return [{ kind: "news", ticker: symbol, date: iso(r.date), source: clean(r.source, 40) || cfg.label, headline, ...(useful ? { summary } : {}) }];
+        })
+        .slice(0, MAX_NEWS);
+      cache.set(symbol, { at: t, items });
+      return items;
+    },
+  };
+}
+
+export const createYahooFinanceSource = (cfg: { fetchImpl?: TextFetch; now?: () => number } = {}) =>
+  createRssSource({ ...cfg, id: "yahoo-finance", label: "Yahoo Finance", urlFor: (t) => `https://feeds.finance.yahoo.com/rss/2.0/headline?s=${encodeURIComponent(t)}&region=US&lang=en-US` });
+
+export const createGoogleNewsSource = (cfg: { fetchImpl?: TextFetch; now?: () => number } = {}) =>
+  createRssSource({ ...cfg, id: "google-news", label: "Google News", urlFor: (t) => `https://news.google.com/rss/search?q=${encodeURIComponent(`${t} stock when:7d`)}&hl=en-US&gl=US&ceid=US:en` });
+
+/** The meaningful words of a headline, for telling whether two are about the same story. */
+const words = (headline: string) =>
+  new Set(headline.toLowerCase().replace(/[^a-z0-9 ]+/g, " ").split(/\s+/).filter((w) => w.length > 2));
+const sameStory = (a: Set<string>, b: Set<string>) => {
+  if (!a.size || !b.size) return false;
+  let shared = 0;
+  for (const w of a) if (b.has(w)) shared++;
+  return shared / Math.min(a.size, b.size) >= 0.6;
+};
+
+const MAX_COMBINED_NEWS = 8;
+
+/**
+ * Several sources behind one. News from all of them is merged, de-duplicated by story,
+ * newest first, and no single publisher fills the list. Earnings entries are kept.
+ * One source failing never takes the others down.
+ */
+export function combineSources(sources: ResearchSource[]): ResearchSource | null {
+  const list = sources.filter(Boolean);
+  if (!list.length) return null;
+  if (list.length === 1) return list[0];
+  return {
+    id: list.map((s) => s.id).join("+"),
+    async forTicker(ticker) {
+      const lists = await Promise.all(list.map((s) => s.forTicker(ticker).catch((err) => (logger.warn("A news source failed", { source: s.id, error: err?.message }), [] as SourceItem[]))));
+      const all = lists.flat();
+      const earnings = all.filter((i) => i.kind === "earnings");
+      const kept: Array<Set<string>> = [];
+      const perPublisher = new Map<string, number>();
+      const news = all
+        .filter((i) => i.kind === "news")
+        .sort((a, b) => b.date.localeCompare(a.date))
+        .filter((i) => {
+          const w = words(i.headline);
+          if (!w.size || kept.some((k) => sameStory(k, w))) return false;
+          const n = perPublisher.get(i.source) ?? 0;
+          if (n >= 3) return false; // a mix of publishers reads as more reliable than one
+          kept.push(w);
+          perPublisher.set(i.source, n + 1);
+          return true;
+        })
+        .slice(0, MAX_COMBINED_NEWS);
+      return [...news, ...earnings];
+    },
+    async quote(ticker) {
+      for (const s of list) {
+        if (!s.quote) continue;
+        const q = await s.quote(ticker).catch(() => null);
+        if (q) return q;
+      }
+      return null;
+    },
+  };
+}
