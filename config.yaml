@@ -56,3 +56,5 @@ app:
   # APP_NAME: 3rike Pay
   # APP_CURRENCY: NGN
   LOG_LEVEL: debug
+  # json: one object per line for a log service to search; pretty: a readable line. Unset: json in production, pretty otherwise.
+  # LOG_FORMAT: json

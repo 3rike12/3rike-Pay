@@ -1,0 +1,133 @@
+// ============================================
+// Metrics: counts and timings, kept in memory and read by a scraper at GET /metrics (Prometheus text format).
+//
+// Rules that keep this safe and cheap:
+//   - Labels are a SMALL fixed set of words (a state, a result, an intent name). Never an id, a phone number, an
+//     amount or any text a person wrote: every distinct label value is a series that lives for the life of the process.
+//   - Recording a metric never throws and never waits, so it can sit on any code path.
+// ============================================
+
+type Labels = Record<string, string>;
+
+const labelKey = (labels: Labels = {}) =>
+  Object.keys(labels).sort().map((k) => `${k}="${String(labels[k]).replace(/\\/g, "\\\\").replace(/"/g, '\\"').replace(/\n/g, " ").slice(0, 60)}"`).join(",");
+
+/** More than this many label sets on one metric means a label is being fed something unbounded: drop new ones. */
+const MAX_SERIES = 200;
+
+interface Counter {
+  inc(labels?: Labels, by?: number): void;
+}
+interface Histogram {
+  observe(labels: Labels | undefined, value: number): void;
+  /** Time `fn` and record how long it took, whether it returns or throws. */
+  time<T>(labels: Labels | undefined, fn: () => Promise<T>): Promise<T>;
+}
+
+const counters = new Map<string, { help: string; series: Map<string, number> }>();
+const histograms = new Map<string, { help: string; buckets: number[]; series: Map<string, { counts: number[]; sum: number; count: number }> }>();
+
+const prefixed = (name: string) => `threerike_${name}`;
+
+export function counter(name: string, help: string): Counter {
+  const n = prefixed(name);
+  if (!counters.has(n)) counters.set(n, { help, series: new Map() });
+  const m = counters.get(n)!;
+  return {
+    inc(labels, by = 1) {
+      try {
+        const k = labelKey(labels);
+        if (!m.series.has(k) && m.series.size >= MAX_SERIES) return;
+        m.series.set(k, (m.series.get(k) ?? 0) + by);
+      } catch {
+        /* a metric must never break the work it measures */
+      }
+    },
+  };
+}
+
+export const SECONDS_BUCKETS = [0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10, 30, 60];
+
+export function histogram(name: string, help: string, buckets: number[] = SECONDS_BUCKETS): Histogram {
+  const n = prefixed(name);
+  if (!histograms.has(n)) histograms.set(n, { help, buckets, series: new Map() });
+  const m = histograms.get(n)!;
+  const observe = (labels: Labels | undefined, value: number) => {
+    try {
+      const k = labelKey(labels);
+      let s = m.series.get(k);
+      if (!s) {
+        if (m.series.size >= MAX_SERIES) return;
+        s = { counts: new Array(m.buckets.length).fill(0), sum: 0, count: 0 };
+        m.series.set(k, s);
+      }
+      m.buckets.forEach((b, i) => {
+        if (value <= b) s!.counts[i]++;
+      });
+      s.sum += value;
+      s.count++;
+    } catch {
+      /* see above */
+    }
+  };
+  return {
+    observe,
+    async time(labels, fn) {
+      const start = process.hrtime.bigint();
+      try {
+        return await fn();
+      } finally {
+        observe(labels, Number(process.hrtime.bigint() - start) / 1e9);
+      }
+    },
+  };
+}
+
+const withLabels = (k: string, extra = "") => {
+  const all = [k, extra].filter(Boolean).join(",");
+  return all ? `{${all}}` : "";
+};
+
+/** Everything recorded so far, in the Prometheus text format, plus a few process gauges. */
+export function renderMetrics(): string {
+  const out: string[] = [];
+  for (const [name, m] of counters) {
+    out.push(`# HELP ${name} ${m.help}`, `# TYPE ${name} counter`);
+    if (m.series.size === 0) out.push(`${name} 0`);
+    for (const [k, v] of m.series) out.push(`${name}${withLabels(k)} ${v}`);
+  }
+  for (const [name, m] of histograms) {
+    out.push(`# HELP ${name} ${m.help}`, `# TYPE ${name} histogram`);
+    for (const [k, s] of m.series) {
+      m.buckets.forEach((b, i) => out.push(`${name}_bucket${withLabels(k, `le="${b}"`)} ${s.counts[i]}`));
+      out.push(`${name}_bucket${withLabels(k, 'le="+Inf"')} ${s.count}`, `${name}_sum${withLabels(k)} ${s.sum}`, `${name}_count${withLabels(k)} ${s.count}`);
+    }
+  }
+  const mem = process.memoryUsage();
+  out.push(
+    "# TYPE threerike_process_uptime_seconds gauge", `threerike_process_uptime_seconds ${Math.round(process.uptime())}`,
+    "# TYPE threerike_process_resident_memory_bytes gauge", `threerike_process_resident_memory_bytes ${mem.rss}`,
+  );
+  return out.join("\n") + "\n";
+}
+
+/** Test hook: forget everything recorded. */
+export function resetMetrics() {
+  for (const m of counters.values()) m.series.clear();
+  for (const m of histograms.values()) m.series.clear();
+}
+
+// ---- The metrics the app records. Defined once, here, so the names are in one place. ----
+export const metrics = {
+  messages: counter("messages_total", "WhatsApp messages handled, by outcome (ok or error)."),
+  messageSeconds: histogram("message_seconds", "Time to handle one WhatsApp message."),
+  intent: counter("intent_total", "How the intent engine read a stock message: understood, not_stocks, undecided (fell back to patterns), error."),
+  intentSeconds: histogram("intent_seconds", "Time the intent model took to answer."),
+  llm: counter("llm_requests_total", "Language-model requests, by result (ok or error)."),
+  llmSeconds: histogram("llm_seconds", "Language-model request time."),
+  stockOrders: counter("stock_orders_total", "Stock orders that reached a final state, by side and state."),
+  stockRefusals: counter("stock_refusals_total", "Stock orders or wallet moves refused before any money moved, by reason."),
+  walletFunds: counter("stock_wallet_funds_total", "Moves from a business wallet into the stocks wallet, by result."),
+  walletFundedUsd: counter("stock_wallet_funded_usd_total", "Dollars moved into stock wallets."),
+  webhooks: counter("webhooks_total", "Incoming webhooks, by provider."),
+};

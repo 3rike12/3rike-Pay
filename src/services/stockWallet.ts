@@ -4,6 +4,7 @@ import { liabilities, onChainBalanceUsd, toUsd } from "@/services/treasury";
 import { OrderRefused } from "@/services/orderErrors";
 import { fromMinor, toMinor } from "@/utils/money";
 import { createLogger } from "@/utils/logger";
+import { metrics } from "@/utils/metrics";
 
 const logger = createLogger("stock-wallet");
 
@@ -74,7 +75,10 @@ export async function fundStockWallet(p: { reference: string; userId: string; fr
   } catch (error: any) {
     logger.error("Could not read the treasury; refusing a stock wallet top-up", { error: error?.message });
   }
-  if (!covered) throw new OrderRefused("Moving money to your stocks wallet is temporarily unavailable. Please try again shortly.");
+  if (!covered) {
+    metrics.walletFunds.inc({ result: "treasury_cannot_back" });
+    throw new OrderRefused("Moving money to your stocks wallet is temporarily unavailable. Please try again shortly.");
+  }
 
   try {
     await ledger.convert({
@@ -88,9 +92,14 @@ export async function fundStockWallet(p: { reference: string; userId: string; fr
     });
   } catch (error: any) {
     if (/Insufficient/i.test(String(error?.message))) {
+      metrics.walletFunds.inc({ result: "insufficient_balance" });
       throw new OrderRefused(`You don't have enough in your ${preview.fromCurrency} balance for that.`);
     }
+    metrics.walletFunds.inc({ result: "error" });
     throw error;
   }
+  metrics.walletFunds.inc({ result: "ok" });
+  metrics.walletFundedUsd.inc({}, preview.usd);
+  logger.info("Moved money into a stocks wallet", { from: preview.fromCurrency, usd: preview.usd, reference: p.reference });
   return { ...preview, balance: await stockBalance(p.userId) };
 }

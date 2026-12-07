@@ -1,5 +1,6 @@
 import { config } from "@/config";
 import { createLogger } from "@/utils/logger";
+import { metrics } from "@/utils/metrics";
 
 const logger = createLogger("llm");
 
@@ -202,12 +203,25 @@ export function createOpenAiCompatibleClient(o: OpenAiCompatibleOptions): LlmCli
     return json?.choices?.[0];
   }
 
+  /** One model request, counted and timed (never what was asked or answered). */
+  const measured = <T,>(fn: () => Promise<T>): Promise<T> =>
+    metrics.llmSeconds.time({ model: o.model }, async () => {
+      try {
+        const r = await fn();
+        metrics.llm.inc({ result: "ok" });
+        return r;
+      } catch (error: any) {
+        metrics.llm.inc({ result: "error", status: String(error?.status ?? "none") });
+        throw error;
+      }
+    });
+
   const outOfTokens = (choice: any) =>
     new LlmError(choice?.finish_reason === "length" ? "Model ran out of tokens before answering (raise the limit or lower the reasoning effort)" : "Model reply had no text");
 
   return {
     async complete(messages, options = {}) {
-      const choice = await request(messages, options.maxTokens ?? 2000);
+      const choice = await measured(() => request(messages, options.maxTokens ?? 2000));
       const text = choice?.message?.content;
       // A reasoning model spends its token budget thinking first; running out leaves no answer at all.
       if (typeof text !== "string" || !text.trim()) throw outOfTokens(choice);
@@ -215,7 +229,7 @@ export function createOpenAiCompatibleClient(o: OpenAiCompatibleOptions): LlmCli
     },
 
     async chat(messages, options = {}) {
-      const choice = await request(messages.map(toWire), options.maxTokens ?? 3000, options.tools);
+      const choice = await measured(() => request(messages.map(toWire), options.maxTokens ?? 3000, options.tools));
       const message = choice?.message;
       const calls: ToolCall[] = (Array.isArray(message?.tool_calls) ? message.tool_calls : [])
         .filter((c: any) => c?.type === "function" && typeof c?.function?.name === "string")

@@ -15,6 +15,7 @@ import morgan from "morgan";
 import { skipFromAccessLog } from "@/utils/requestLog";
 import { config } from "@/config";
 import { createLogger } from "@/utils/logger";
+import { renderMetrics } from "@/utils/metrics";
 
 const logger = createLogger("server");
 import webhooksRouter from "@/api/webhooks";
@@ -69,6 +70,16 @@ app.get("/health", (_req: express.Request, res: express.Response) => {
     timestamp: new Date().toISOString(),
     uptime: process.uptime(),
   });
+});
+
+// ============================================
+// Metrics: counts and timings for a scraper. Off unless METRICS_TOKEN is set; then it needs that token.
+// ============================================
+app.get("/metrics", (req: express.Request, res: express.Response) => {
+  const token = (config as any).metricsToken as string;
+  if (!token) return res.status(404).json({ error: "Not found" });
+  if (req.headers.authorization !== `Bearer ${token}`) return res.status(401).json({ error: "Unauthorized" });
+  res.type("text/plain; version=0.0.4").send(renderMetrics());
 });
 
 // ============================================

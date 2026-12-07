@@ -10,6 +10,7 @@ import { OrderRefused } from "@/services/orderErrors";
 import { STOCK_CURRENCY } from "@/services/stockWallet";
 import { minorExponent, toMinor } from "@/utils/money";
 import { createLogger } from "@/utils/logger";
+import { metrics } from "@/utils/metrics";
 
 const logger = createLogger("stock-orders");
 
@@ -126,12 +127,19 @@ async function load(reference: string): Promise<StockOrderRow | null> {
 /** The guarded state change. True only if this caller made it: the order was still in `from`. */
 async function transition(reference: string, from: OrderState, to: OrderState, extra: Record<string, unknown> = {}): Promise<boolean> {
   const { count } = await orders().updateMany({ where: { reference, state: from }, data: { state: to, ...extra } });
+  if (count === 1) {
+    logger.info("Stock order moved", { reference, from, to, ...(extra.failure ? { failure: String(extra.failure).slice(0, 200) } : {}) });
+    if (TERMINAL.includes(to)) metrics.stockOrders.inc({ state: to });
+  }
   return count === 1;
 }
 
 function requireVenue(): StockVenue {
   const v = getStockVenue();
-  if (!v) throw new OrderRefused("Buying and selling stocks isn't available yet.");
+  if (!v) {
+    metrics.stockRefusals.inc({ reason: "venue_off" });
+    throw new OrderRefused("Buying and selling stocks isn't available yet.");
+  }
   return v;
 }
 
@@ -173,6 +181,7 @@ async function checkTreasury(usd: number) {
   const [assets, owed] = await Promise.all([onChainBalanceUsd(), liabilities({ currency: STOCK_CURRENCY })]);
   if (assets < usd || assets < owed.totalUsd) {
     logger.error("Treasury cannot cover a stock order", { assets, liabilities: owed.totalUsd, usd });
+    metrics.stockRefusals.inc({ reason: "treasury" });
     throw new OrderRefused("Stocks are temporarily unavailable. Please try again shortly.");
   }
 }
@@ -434,6 +443,7 @@ async function submit(o: StockOrderRow): Promise<StockOrderRow> {
   } catch (error: any) {
     // The trade may or may not have happened. Do not refund: reconcile asks the venue later.
     logger.warn("Venue call failed with an unknown outcome; leaving the order submitted", { reference: o.reference, error: error?.message });
+    metrics.stockRefusals.inc({ reason: "venue_unknown_outcome" });
     return (await load(o.reference))!;
   }
   return settle(o, result);

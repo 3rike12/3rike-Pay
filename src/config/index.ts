@@ -418,6 +418,10 @@ export const config = {
   },
 
   logLevel: process.env.LOG_LEVEL || "debug",
+  /** "json" (one object per line, for a log service) or "pretty" (a readable line). JSON by default in production. */
+  logFormat: process.env.LOG_FORMAT || (process.env.NODE_ENV === "production" ? "json" : "pretty"),
+  /** A scraper reads GET /metrics with this as a bearer token. Unset: the endpoint is off. A secret: env only. */
+  metricsToken: process.env.METRICS_TOKEN || "",
   /** Include what people type in the "Incoming message" log line. Off by default: it is their financial questions. */
   logMessageText: process.env.LOG_MESSAGE_TEXT === "true",
 } as const;

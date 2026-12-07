@@ -1,6 +1,7 @@
 import type { LlmClient } from "@/services/llm";
 import { takeAmount, type NamedCurrency, type Schedule, type StockRequest } from "@/utils/stockNlu";
 import { createLogger } from "@/utils/logger";
+import { metrics } from "@/utils/metrics";
 
 const logger = createLogger("stock-intent");
 
@@ -190,17 +191,26 @@ export function intentUserMessage(text: string, ctx: IntentContext): string {
 export function createIntentEngine(llm: LlmClient | null): IntentEngine | null {
   if (!llm) return null;
   return async (text, ctx) => {
-    try {
-      const reply = await llm.complete(
-        [{ role: "system", content: INTENT_PROMPT }, { role: "user", content: intentUserMessage(text, ctx) }],
-        // A reasoning model spends tokens thinking before the answer, and they count against the limit: 300 ran out before any JSON.
-        // So leave room for the thinking as well as the short JSON answer.
-        { maxTokens: 2000 }
-      );
-      return toRequest(extractJson(reply), text, ctx);
-    } catch (error: any) {
-      logger.warn("Intent model failed; using the pattern parser", { error: error?.message });
-      return undefined;
-    }
+    const stop = metrics.intentSeconds;
+    return stop.time({}, async () => {
+      try {
+        const reply = await llm.complete(
+          [{ role: "system", content: INTENT_PROMPT }, { role: "user", content: intentUserMessage(text, ctx) }],
+          // A reasoning model spends tokens thinking before the answer, and they count against the limit: 300 ran out before any JSON.
+          // So leave room for the thinking as well as the short JSON answer.
+          { maxTokens: 2000 }
+        );
+        const understood = toRequest(extractJson(reply), text, ctx);
+        // Only the intent's NAME is recorded, never the words: what people ask about their money stays theirs.
+        const result = understood === undefined ? "undecided" : understood === null ? "not_stocks" : "understood";
+        metrics.intent.inc({ result, ...(understood ? { intent: understood.intent } : {}) });
+        logger.debug("Intent read", { result, intent: understood?.intent });
+        return understood;
+      } catch (error: any) {
+        metrics.intent.inc({ result: "error" });
+        logger.warn("Intent model failed; using the pattern parser", { error: error?.message });
+        return undefined;
+      }
+    });
   };
 }
