@@ -314,7 +314,8 @@ export function createStockBot(deps: StockBotDeps) {
     }
     if (venue) lines.push(`You'd pay about $${venue.usdPerShare.toFixed(2)} per share to buy here right now.`);
     if (token.multiplier !== 1) lines.push(`1 token = ${token.multiplier.toFixed(4)} shares (this changes with dividends).`);
-    lines.push("", `To buy: *buy 5000 of ${token.ticker}*`, `To see why it moved: *why is ${token.ticker} up?*`);
+    // Only a short pointer, and only when the picture did not already say it all.
+    lines.push("", `Buy: *buy 5000 of ${token.ticker}*`);
     return say(phone, lines.join("\n"));
   }
 
