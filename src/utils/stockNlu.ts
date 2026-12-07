@@ -350,6 +350,13 @@ export function parseStockRequest(input: string): StockRequest | null {
     return null;
   }
 
+  // "How is Rocket looking / doing?" wants the full picture (price, what analysts think, news), not just a price.
+  const looking = lower.match(/\bhow(?:'s| is| are| has| have)\s+(.+?)\s+(?:looking|doing|performing|holding up|trading|going|been doing)\b/);
+  if (looking) {
+    const query = cleanQuery(looking[1].replace(/\b(the|my|stock|stocks|shares?|share price|price)\b/g, " "));
+    if (query && !notAStock(query)) return { intent: "research", question: text, queries: [query] };
+  }
+
   // Asking about a stock.
   const ask = lower.match(/\b(?:price (?:of|for)|how(?:'s| is| are| has| have)|what(?:'s| is) (?:the )?(?:price (?:of|for)|happening with|going on with)|tell me about|news (?:on|about)|update (?:on|about)|analy[sz]e|analysis (?:of|on)|thoughts on|is .+ (?:up|down))\b(.*)$/);
   if (ask) {

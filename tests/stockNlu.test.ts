@@ -164,7 +164,7 @@ describe("research questions", () => {
     expect(parseStockRequest("buy 5000 of tesla")).toMatchObject({ intent: "buy" });
     expect(parseStockRequest("sell half my nvda")).toMatchObject({ intent: "sell" });
     expect(parseStockRequest("price of tesla")).toEqual({ intent: "quote", query: "tesla" });
-    expect(parseStockRequest("how is apple doing")).toEqual({ intent: "quote", query: "apple" });
+    expect(parseStockRequest("how is apple doing")).toMatchObject({ intent: "research", queries: ["apple"] });
     expect(parseStockRequest("my stocks")).toEqual({ intent: "holdings" });
     expect(parseStockRequest("what stocks can i buy")).toEqual({ intent: "list" });
     expect(parseStockRequest("buy 2000 of apple every friday")).toMatchObject({ intent: "recurring_buy" });
@@ -217,10 +217,17 @@ describe("looking", () => {
   });
 
   it.each([
-    ["price of tesla", "tesla"],
-    ["what is the price of nvda", "nvda"],
+    ["how are the rkt stocks looking", "rkt"],
     ["how is apple doing", "apple"],
     ["how's msft doing today", "msft"],
+    ["how has nvidia been doing", "nvidia"],
+  ])("%s gets the full picture, not just a price", (text, query) => {
+    expect(parseStockRequest(text)).toMatchObject({ intent: "research", queries: [query] });
+  });
+
+  it.each([
+    ["price of tesla", "tesla"],
+    ["what is the price of nvda", "nvda"],
     ["tell me about amazon", "amazon"],
     ["news on tesla", "tesla"],
     ["what's happening with meta", "meta"],
