@@ -239,6 +239,8 @@ export const config = {
   research: {
     newsApiKey: process.env.STOCKS_NEWS_API_KEY || "",
     newsBaseUrl: (process.env.STOCKS_NEWS_BASE_URL || "https://finnhub.io/api/v1").replace(/\/$/, ""),
+    /** Free news feeds (Yahoo Finance, Google News) read alongside Finnhub, so the assistant sees more than one publisher. On unless STOCKS_NEWS_FEEDS=false. */
+    newsFeeds: (process.env.STOCKS_NEWS_FEEDS || "true").toLowerCase() !== "false",
   },
 
   stocks: {

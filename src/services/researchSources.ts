@@ -40,11 +40,34 @@ export interface Quote {
   asOf: string;
 }
 
+/** What professional analysts currently recommend, from the latest monthly tally. */
+export interface Sentiment {
+  ticker: string;
+  /** YYYY-MM-DD the tally is for. */
+  asOf: string;
+  strongBuy: number;
+  buy: number;
+  hold: number;
+  sell: number;
+  strongSell: number;
+  /** Analysts counted. */
+  total: number;
+  /** Share leaning buy and sell, in percent, so the answer never has to do the sums. */
+  buyPercent: number;
+  sellPercent: number;
+  /** The read in one word, from those shares. */
+  lean: "bullish" | "bearish" | "mixed";
+  /** The buy share a month earlier, when known, to say whether the mood is improving. */
+  buyPercentBefore?: number;
+}
+
 export interface ResearchSource {
   id: string;
   forTicker(ticker: string): Promise<SourceItem[]>;
   /** The current quote, or null when the provider has none for this ticker. */
   quote?(ticker: string): Promise<Quote | null>;
+  /** What analysts recommend, or null when the provider has no tally for this ticker. */
+  sentiment?(ticker: string): Promise<Sentiment | null>;
 }
 
 const DAY = 24 * 3600_000;
@@ -68,6 +91,37 @@ export function clean(text: unknown, max: number): string {
 const iso = (ms: number) => new Date(ms).toISOString().slice(0, 10);
 
 type Fetch = (url: string, init?: any) => Promise<{ ok: boolean; status: number; json: () => Promise<any> }>;
+
+const count = (v: unknown) => (Number.isFinite(Number(v)) && Number(v) > 0 ? Math.floor(Number(v)) : 0);
+
+/** Turns Finnhub's monthly analyst tallies into one read. Null when there are no analysts to count. */
+export function toSentiment(symbol: string, body: unknown): Sentiment | null {
+  if (!Array.isArray(body)) return null;
+  const rows = body
+    .filter((r) => r && typeof r.period === "string" && /^\d{4}-\d{2}-\d{2}$/.test(r.period))
+    .sort((a, b) => b.period.localeCompare(a.period));
+  const share = (r: any) => {
+    const total = count(r.strongBuy) + count(r.buy) + count(r.hold) + count(r.sell) + count(r.strongSell);
+    return { total, buy: total ? ((count(r.strongBuy) + count(r.buy)) / total) * 100 : 0, sell: total ? ((count(r.sell) + count(r.strongSell)) / total) * 100 : 0 };
+  };
+  const latest = rows[0];
+  if (!latest) return null;
+  const now = share(latest);
+  if (now.total === 0) return null;
+  const before = rows[1] ? share(rows[1]) : null;
+  const buyPercent = Math.round(now.buy);
+  const sellPercent = Math.round(now.sell);
+  return {
+    ticker: symbol,
+    asOf: latest.period,
+    strongBuy: count(latest.strongBuy), buy: count(latest.buy), hold: count(latest.hold), sell: count(latest.sell), strongSell: count(latest.strongSell),
+    total: now.total,
+    buyPercent,
+    sellPercent,
+    lean: buyPercent >= 60 && buyPercent - sellPercent >= 30 ? "bullish" : sellPercent >= 40 && sellPercent > buyPercent ? "bearish" : "mixed",
+    ...(before && before.total > 0 ? { buyPercentBefore: Math.round(before.buy) } : {}),
+  };
+}
 
 export function createFinnhubSource(cfg: { apiKey: string; baseUrl?: string; fetchImpl?: Fetch; now?: () => number; cacheMs?: number }): ResearchSource {
   const base = (cfg.baseUrl ?? "https://finnhub.io/api/v1").replace(/\/$/, "");
@@ -127,9 +181,20 @@ export function createFinnhubSource(cfg: { apiKey: string; baseUrl?: string; fet
   }
 
   const quotes = new Map<string, { at: number; quote: Quote | null }>();
+  const moods = new Map<string, { at: number; mood: Sentiment | null }>();
 
   return {
     id: "finnhub",
+    async sentiment(rawTicker) {
+      const symbol = String(rawTicker || "").toUpperCase().replace(/[^A-Z0-9.]/g, "");
+      if (!symbol) return null;
+      const t = now();
+      const hit = moods.get(symbol);
+      if (hit && t - hit.at < 6 * 3600_000) return hit.mood;
+      const mood = toSentiment(symbol, await get("/stock/recommendation", { symbol }));
+      moods.set(symbol, { at: t, mood });
+      return mood;
+    },
     async quote(rawTicker) {
       const symbol = String(rawTicker || "").toUpperCase().replace(/[^A-Z0-9.]/g, "");
       if (!symbol) return null;
@@ -168,4 +233,152 @@ export async function gatherSources(source: ResearchSource | null, tickers: stri
   if (!source) return [];
   const lists = await Promise.all(tickers.slice(0, 3).map((t) => source.forTicker(t).catch(() => [] as SourceItem[])));
   return lists.flat();
+}
+
+// ============================================
+// More sources: free news feeds, and one source made of several
+// ============================================
+
+const decodeEntities = (s: string) =>
+  s
+    .replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g, "$1")
+    .replace(/&lt;/g, "<")
+    .replace(/&gt;/g, ">")
+    .replace(/&quot;/g, '"')
+    .replace(/&#0?39;|&apos;/g, "'")
+    .replace(/&amp;/g, "&");
+
+const tagText = (block: string, tag: string): string => {
+  const m = block.match(new RegExp(`<${tag}(?:\\s[^>]*)?>([\\s\\S]*?)</${tag}>`, "i"));
+  return m ? decodeEntities(m[1]) : "";
+};
+
+type TextFetch = (url: string, init?: any) => Promise<{ ok: boolean; status: number; text: () => Promise<string> }>;
+
+/** Reads the items out of an RSS feed. Tolerant: anything it cannot read is skipped. */
+export function parseRss(xml: string): Array<{ title: string; date: number; source: string; summary: string }> {
+  const out: Array<{ title: string; date: number; source: string; summary: string }> = [];
+  for (const m of String(xml || "").matchAll(/<item[\s>][\s\S]*?<\/item>/gi)) {
+    const block = m[0];
+    const date = Date.parse(tagText(block, "pubDate"));
+    let title = tagText(block, "title");
+    let source = tagText(block, "source");
+    // Google News ends titles with " - Publisher".
+    const tail = title.match(/^(.*\S)\s+-\s+([^-]{2,40})$/);
+    if (tail && (!source || tail[2].trim() === source.trim())) {
+      title = tail[1];
+      source = source || tail[2];
+    }
+    if (title && Number.isFinite(date)) out.push({ title, date, source, summary: tagText(block, "description") });
+  }
+  return out;
+}
+
+/**
+ * A keyless news feed. `urlFor` builds the feed address for a ticker; `label` names
+ * the publisher when the feed does not say. Failures give an empty list.
+ */
+export function createRssSource(cfg: { id: string; label: string; urlFor: (ticker: string) => string; fetchImpl?: TextFetch; now?: () => number; cacheMs?: number }): ResearchSource {
+  const doFetch: TextFetch = cfg.fetchImpl ?? ((url, init) => fetch(url, init));
+  const now = cfg.now ?? Date.now;
+  const cacheMs = cfg.cacheMs ?? 15 * 60_000;
+  const cache = new Map<string, { at: number; items: SourceItem[] }>();
+  return {
+    id: cfg.id,
+    async forTicker(rawTicker) {
+      const symbol = String(rawTicker || "").toUpperCase().replace(/[^A-Z0-9.]/g, "");
+      if (!symbol) return [];
+      const t = now();
+      const hit = cache.get(symbol);
+      if (hit && t - hit.at < cacheMs) return hit.items;
+      const res = await doFetch(cfg.urlFor(symbol), { headers: { "User-Agent": "Mozilla/5.0 (compatible; news-reader)", Accept: "application/rss+xml, application/xml, text/xml" }, signal: AbortSignal.timeout(6_000) });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const seen = new Set<string>();
+      const items = parseRss(await res.text())
+        .filter((r) => r.date <= t + DAY && r.date >= t - 7 * DAY)
+        .sort((a, b) => b.date - a.date)
+        .flatMap((r): SourceItem[] => {
+          const headline = clean(r.title, HEADLINE_MAX);
+          const key = headline.toLowerCase();
+          if (!headline || seen.has(key)) return [];
+          seen.add(key);
+          const summary = clean(r.summary, SUMMARY_MAX);
+          // A summary that only repeats the headline adds nothing.
+          const useful = summary && !summary.toLowerCase().startsWith(key.slice(0, 40));
+          return [{ kind: "news", ticker: symbol, date: iso(r.date), source: clean(r.source, 40) || cfg.label, headline, ...(useful ? { summary } : {}) }];
+        })
+        .slice(0, MAX_NEWS);
+      cache.set(symbol, { at: t, items });
+      return items;
+    },
+  };
+}
+
+export const createYahooFinanceSource = (cfg: { fetchImpl?: TextFetch; now?: () => number } = {}) =>
+  createRssSource({ ...cfg, id: "yahoo-finance", label: "Yahoo Finance", urlFor: (t) => `https://feeds.finance.yahoo.com/rss/2.0/headline?s=${encodeURIComponent(t)}&region=US&lang=en-US` });
+
+export const createGoogleNewsSource = (cfg: { fetchImpl?: TextFetch; now?: () => number } = {}) =>
+  createRssSource({ ...cfg, id: "google-news", label: "Google News", urlFor: (t) => `https://news.google.com/rss/search?q=${encodeURIComponent(`${t} stock when:7d`)}&hl=en-US&gl=US&ceid=US:en` });
+
+/** The meaningful words of a headline, for telling whether two are about the same story. */
+const words = (headline: string) =>
+  new Set(headline.toLowerCase().replace(/[^a-z0-9 ]+/g, " ").split(/\s+/).filter((w) => w.length > 2));
+const sameStory = (a: Set<string>, b: Set<string>) => {
+  if (!a.size || !b.size) return false;
+  let shared = 0;
+  for (const w of a) if (b.has(w)) shared++;
+  return shared / Math.min(a.size, b.size) >= 0.6;
+};
+
+const MAX_COMBINED_NEWS = 8;
+
+/**
+ * Several sources behind one. News from all of them is merged, de-duplicated by story,
+ * newest first, and no single publisher fills the list. Earnings entries are kept.
+ * One source failing never takes the others down.
+ */
+export function combineSources(sources: ResearchSource[]): ResearchSource | null {
+  const list = sources.filter(Boolean);
+  if (!list.length) return null;
+  if (list.length === 1) return list[0];
+  return {
+    id: list.map((s) => s.id).join("+"),
+    async forTicker(ticker) {
+      const lists = await Promise.all(list.map((s) => s.forTicker(ticker).catch((err) => (logger.warn("A news source failed", { source: s.id, error: err?.message }), [] as SourceItem[]))));
+      const all = lists.flat();
+      const earnings = all.filter((i) => i.kind === "earnings");
+      const kept: Array<Set<string>> = [];
+      const perPublisher = new Map<string, number>();
+      const news = all
+        .filter((i) => i.kind === "news")
+        .sort((a, b) => b.date.localeCompare(a.date))
+        .filter((i) => {
+          const w = words(i.headline);
+          if (!w.size || kept.some((k) => sameStory(k, w))) return false;
+          const n = perPublisher.get(i.source) ?? 0;
+          if (n >= 3) return false; // a mix of publishers reads as more reliable than one
+          kept.push(w);
+          perPublisher.set(i.source, n + 1);
+          return true;
+        })
+        .slice(0, MAX_COMBINED_NEWS);
+      return [...news, ...earnings];
+    },
+    async sentiment(ticker) {
+      for (const s of list) {
+        if (!s.sentiment) continue;
+        const m = await s.sentiment(ticker).catch(() => null);
+        if (m) return m;
+      }
+      return null;
+    },
+    async quote(ticker) {
+      for (const s of list) {
+        if (!s.quote) continue;
+        const q = await s.quote(ticker).catch(() => null);
+        if (q) return q;
+      }
+      return null;
+    },
+  };
 }
