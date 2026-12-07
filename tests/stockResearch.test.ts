@@ -195,3 +195,16 @@ describe("lengths of time are not invented numbers", () => {
     expect(unknownNumbers("It is up 45 days from now at 300.", [])).toEqual([300]);
   });
 });
+
+describe("tidy: formatting for WhatsApp", () => {
+  it("turns double asterisks into WhatsApp bold, dashes into bullets, and collapses blank lines", async () => {
+    const { tidy } = await import("@/services/stockResearch");
+    const out = tidy("## Summary\n\n\n\n- **RKT** $15.22 (up 2.1%): a calm day.\n* *FUN* $12.10: steady.  \n\nWant the news?");
+    expect(out).toBe("Summary\n\n• *RKT* $15.22 (up 2.1%): a calm day.\n• *FUN* $12.10: steady.\n\nWant the news?");
+  });
+  it("keeps line breaks when it has to shorten a long answer", async () => {
+    const { cut } = await import("@/services/stockResearch");
+    const text = `Opening line.\n\n• *A* one.\n• *B* two.\n\n${"x ".repeat(600)}`;
+    expect(cut(text, 40).endsWith("two.")).toBe(true);
+  });
+});

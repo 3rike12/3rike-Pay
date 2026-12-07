@@ -951,7 +951,15 @@ describe("add money (top-up)", () => {
     expect(await say("/topup 100")).toContain("minimum top-up"); // the rail's floor
     expect(await say("/topup 99999999")).toContain("maximum top-up");
     await say("/topup");
-    expect(await say("lots")).toContain("doesn't look like an amount");
+    expect(await say("0")).toContain("doesn't look like an amount");
+    expect(h.createDraftInvoice).not.toHaveBeenCalled();
+  });
+
+  it("lets go of the amount prompt when they say something else, instead of repeating itself", async () => {
+    await say("/topup");
+    const reply = await say("lots");
+    expect(reply).not.toContain("doesn't look like an amount");
+    expect(h.session.state).not.toBe(SESSION_STATE.TOPUP_AMOUNT);
     expect(h.createDraftInvoice).not.toHaveBeenCalled();
   });
 

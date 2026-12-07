@@ -1048,6 +1048,12 @@ async function askTopUpAmount(phone: string, user: any) {
 async function handleTopUpAmount(phone: string, user: any, text: string) {
   const amount = Number(String(text).replace(/[^0-9.]/g, ""));
   if (!Number.isFinite(amount) || amount <= 0) {
+    // No number at all means they have moved on to something else: let go of the prompt and handle what they said,
+    // instead of repeating "that's not an amount" until they find /cancel.
+    if (!/\d/.test(String(text))) {
+      await resetSession(user.id);
+      return handleIdle(phone, user, undefined, text);
+    }
     return whatsapp.sendTextMessage(phone, "That doesn't look like an amount. Reply with a number, e.g. *5000*, or /cancel.");
   }
   return issueTopUp(phone, user, amount);
