@@ -169,6 +169,7 @@ const stockBot = createStockBot({
   // Over the cap the pattern parser takes over (undefined = "could not decide").
   understand: intentEngine ? async (text, ctx) => ((await intentLimiter.allow(ctx.userId)) ? intentEngine(text, ctx) : undefined) : null,
   send: (phone, text) => whatsapp.sendTextMessage(phone, text),
+  sendButtons: (phone, body, buttons) => whatsapp.sendButtonsMessage(phone, body, buttons),
   stocks: () => getStocks(),
   setSession: (userId, data) => updateSession(userId, SESSION_STATE.STOCK_CONFIRM, data),
   resetSession: (userId) => resetSession(userId),
@@ -1541,7 +1542,7 @@ export async function handleMessage(
       case SESSION_STATE.CASHOUT_CONFIRM:
         return await handleCashoutConfirm(phone, user, flowData, action, messageText);
       case SESSION_STATE.STOCK_CONFIRM:
-        return await stockBot.handleConfirm(phone, user, flowData, messageText || "");
+        return await stockBot.handleConfirm(phone, user, flowData, messageText || "", action);
       case SESSION_STATE.KYC_FLOW:
         // Form is open on the user's phone; the Flow endpoint owns the steps.
         // If they are already verified, the session is stale (form completed but
@@ -1577,6 +1578,11 @@ async function handleIdle(phone: string, user: any, action?: string, text?: stri
   // Stocks come first among the free-text handlers: it recognises only messages that are
   // clearly about stocks and returns false for everything else, so nothing below is hijacked.
   if (text && !action && (await stockBot.tryHandle(phone, user, text))) return true;
+
+  // The same for a stock confirmation: the order was already placed, cancelled or expired. Say so; never open the menu.
+  if (action?.startsWith("stk_")) {
+    return whatsapp.sendTextMessage(phone, "That one has already been dealt with or has expired. Send *my stocks* to see where things stand, or send your request again.");
+  }
 
   // A retried confirmation tap can arrive after the invoice flow completed and
   // its session was cleared. Ignore that stale tap instead of opening the menu.

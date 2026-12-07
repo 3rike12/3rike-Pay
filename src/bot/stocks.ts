@@ -78,6 +78,8 @@ export interface PendingFund {
 
 export interface StockBotDeps {
   send(phone: string, text: string): Promise<unknown>;
+  /** Text with tap-to-reply buttons. Resolves true when sent; anything else and the typed YES/NO prompt is used instead. */
+  sendButtons?(phone: string, body: string, buttons: Array<{ id: string; title: string }>): Promise<unknown>;
   /** Reads what a message means with a model. Absent, or undefined in reply: the pattern parser decides. */
   understand?: IntentEngine | null;
   stocks(): Promise<StockToken[]>;
@@ -169,7 +171,7 @@ const sharesText = (units: bigint, t: Pick<StockToken, "decimals" | "multiplier"
 };
 const exampleAmount = (currency: string) => (currency === "NGN" ? "5000" : currency === "KES" ? "1000" : currency === "TZS" ? "10000" : "20");
 const label = (t: StockToken) => `${t.name} (${t.ticker})`;
-const FINE_PRINT = "_Tokenized stock: an onchain certificate that tracks the share, not the share itself._";
+const FINE_PRINT = "_A tokenized stock follows the real share's price. It isn't the share itself._";
 
 export function createStockBot(deps: StockBotDeps) {
   // The last few messages each person exchanged with us, so the intent engine can read short replies.
@@ -211,9 +213,26 @@ export function createStockBot(deps: StockBotDeps) {
     return null;
   }
 
+  /**
+   * Ask for the go-ahead. The buttons carry THIS quote's id, so a tap on an old message can never confirm a newer quote, and
+   * the order's own reference is fixed per quote, so a second tap of the same button cannot place a second order. If buttons
+   * cannot be sent the person can still type YES or NO.
+   */
+  async function askToConfirm(phone: string, id: string, body: string, yesTitle: string) {
+    remember(phone, "bot", body);
+    if (deps.sendButtons) {
+      const sent = await deps.sendButtons(phone, `${body}\n\n_Good for 5 minutes._`, [
+        { id: `stk_yes:${id}`, title: yesTitle },
+        { id: `stk_no:${id}`, title: "No, cancel" }, // not just "Cancel": that word is the app-wide cancel command
+      ]).catch(() => false);
+      if (sent === true) return sent;
+    }
+    return deps.send(phone, `${body}\n\nReply *YES* to confirm or *NO* to cancel. Good for 5 minutes.`);
+  }
+
   async function propose(phone: string, user: any, pending: PendingStockOrder, body: string) {
     await deps.setSession(user.id, { ...pending });
-    return say(phone, `${body}\n\n${FINE_PRINT}\n\nReply *YES* to confirm or *NO* to cancel. This quote is good for 5 minutes.`);
+    return askToConfirm(phone, pending.id, `${body}\n\n${FINE_PRINT}`, pending.kind === "buy" ? "Yes, buy" : "Yes, sell");
   }
 
   // ----- reading -----
@@ -302,12 +321,11 @@ export function createStockBot(deps: StockBotDeps) {
   // ----- buying and selling -----
 
   /** Every cost in one line, so nothing is hidden: our fee, the price impact, and the exchange rate used. */
-  function costLine(p: { platformFee?: number; priceImpactBps: number }, cash: number, currency: string): string {
+  function costLine(p: { platformFee?: number; priceImpactBps: number }, _cash: number, currency: string): string {
     const fee = deps.money(p.platformFee ?? 0, currency);
     const impactPct = p.priceImpactBps / 100;
-    const impactCash = rnd((cash * p.priceImpactBps) / 10_000, currency);
     const rate = currency === "USD" ? "" : ` · rate ${deps.money(Math.round(deps.convert(1, "USD", currency)), currency)} = $1`;
-    return `Included: our fee ${fee} · price impact about ${impactPct.toFixed(2)}% (${deps.money(impactCash, currency)})${rate}`;
+    return `Fee ${fee} · price impact about ${impactPct.toFixed(2)}%${rate}`;
   }
 
   async function buy(phone: string, user: any, token: StockToken, amount: number, named?: NamedCurrency) {
@@ -333,11 +351,11 @@ export function createStockBot(deps: StockBotDeps) {
       [
         `*Buy ${label(token)}*`,
         "",
-        `Total cost: *${deps.money(cashAmount, currency)}* (about $${preview.usd.toFixed(2)}), all in`,
-        costLine(preview, cashAmount, currency),
+        `You pay: *${deps.money(cashAmount, currency)}*${currency === "USD" ? "" : ` (about $${preview.usd.toFixed(2)})`}`,
         `You get: about *${sharesText(preview.estimatedTokenUnits, token)} shares*${perShare ? ` at $${perShare.toFixed(2)} each` : ""}`,
-        `At worst: ${sharesText(preview.minTokenUnits, token)} shares if the price moves`,
-        `Balance after: ${deps.money(Math.max(0, balance - cashAmount), currency)}`,
+        `Worst case: ${sharesText(preview.minTokenUnits, token)} shares if the price moves`,
+        costLine(preview, cashAmount, currency),
+        `${currency === "USD" ? "Wallet" : "Balance"} after: ${deps.money(Math.max(0, balance - cashAmount), currency)}`,
       ].join("\n")
     );
   }
@@ -384,16 +402,14 @@ export function createStockBot(deps: StockBotDeps) {
     const have = await deps.balanceOf(user.id, deps.currencyFor(user)).catch(() => 0);
     const pending: PendingFund = { id: deps.newId(), kind: "fund", fromCurrency: preview.fromCurrency, sourceAmount: preview.sourceAmount, usd: preview.usd, expiresAt: deps.now() + CONFIRM_TTL_MS };
     await deps.setSession(user.id, { ...pending });
-    return say(phone, [
+    return askToConfirm(phone, pending.id, [
       "*Move to your stocks wallet*",
       "",
       `You move: *${deps.money(preview.sourceAmount, preview.fromCurrency)}* from your ${preview.fromCurrency} balance`,
       `You get: *${deps.money(preview.usd, "USD")}* in your stocks wallet`,
       `Rate: ${deps.money(Math.round(deps.convert(1, "USD", preview.fromCurrency)), preview.fromCurrency)} = $1`,
       `Stocks wallet after: ${deps.money(have + preview.usd, "USD")}`,
-      "",
-      "Reply *YES* to confirm or *NO* to cancel. This rate is good for 5 minutes.",
-    ].join("\n"));
+    ].join("\n"), "Yes, move it");
   }
 
   /** Pay dollars straight into the stocks wallet: a payment link, like a top-up. */
@@ -437,7 +453,7 @@ export function createStockBot(deps: StockBotDeps) {
     return propose(
       phone, user,
       { id: deps.newId(), kind: "sell", token, currency, units: units.toString(), expiresAt: deps.now() + CONFIRM_TTL_MS },
-      `*Sell ${label(token)}*\n\nYou sell: about ${sharesText(units, token)} shares\nYou get: about *${deps.money(preview.estimatedCash, currency)}*, all in\n${costLine(preview, preview.estimatedCash, currency)}\nAt worst: about ${atLeast} (if the price moves)${note}`
+      `*Sell ${label(token)}*\n\nYou sell: about ${sharesText(units, token)} shares\nYou get: about *${deps.money(preview.estimatedCash, currency)}*\nWorst case: about ${atLeast} if the price moves\n${costLine(preview, preview.estimatedCash, currency)}${note}`
     );
   }
 
@@ -741,8 +757,17 @@ export function createStockBot(deps: StockBotDeps) {
   }
 
   /** The person is answering a pending order. */
-  async function handleConfirm(phone: string, user: any, flowData: Record<string, unknown>, text: string): Promise<unknown> {
-    const answer = (text || "").trim();
+  async function handleConfirm(phone: string, user: any, flowData: Record<string, unknown>, text: string, action?: string): Promise<unknown> {
+    let answer = (text || "").trim();
+    // A tap on a button. It only counts for the quote it was sent with: a tap on an older message is told so, and the
+    // quote waiting now is left exactly as it is.
+    const tap = /^stk_(yes|no):(.+)$/.exec(action ?? "");
+    if (tap) {
+      if (!(flowData as { id?: string })?.id || tap[2] !== (flowData as { id?: string }).id) {
+        return say(phone, "That was an older quote, so I haven't done anything with it. Send your request again for a fresh one.");
+      }
+      answer = tap[1] === "yes" ? "yes" : "no";
+    }
     if ((flowData as { kind?: string })?.kind === "fund") return handleFundConfirm(phone, user, flowData as unknown as PendingFund, answer);
     const pending = flowData as unknown as PendingStockOrder;
 

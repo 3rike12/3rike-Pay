@@ -226,10 +226,10 @@ describe("buying: nothing is charged until they say yes", () => {
     await bot.tryHandle(PHONE, NG, "buy 6000 of tesla");
     const m = last();
     expect(m).toContain("*Buy Tesla, Inc. (TSLA)*");
-    expect(m).toContain("Total cost: *NGN 6,000* (about $4.00), all in");
-    expect(m).toContain("Included: our fee NGN 0 · price impact about 0.10% (NGN 6) · rate NGN 1,500 = $1");
+    expect(m).toContain("You pay: *NGN 6,000* (about $4.00)");
+    expect(m).toContain("Fee NGN 0 · price impact about 0.10% · rate NGN 1,500 = $1");
     expect(m).toContain("shares* at $100.00 each");
-    expect(m).toContain("At worst");
+    expect(m).toContain("Worst case");
     expect(m).toContain("Balance after: NGN 94,000");
     expect(m).toContain("Reply *YES*");
     expect(placed).toEqual([]);
@@ -561,7 +561,7 @@ describe("the assistant prepares an order, the person decides", () => {
     researchReply = { kind: "text", text: "A small start in Nvidia fits.", suggestions: ["buy 2500 of NVDA"] };
     await bot.tryHandle(PHONE, NG, "I have 5000, what should I buy?");
     expect(last()).toContain("*Buy NVIDIA Corporation (NVDA)*");
-    expect(last()).toContain("Total cost: *NGN 2,500*");
+    expect(last()).toContain("You pay: *NGN 2,500*");
     expect(last()).toContain("Reply *YES*");
     expect(session?.kind).toBe("buy");
     expect(placed).toEqual([]);
@@ -703,5 +703,84 @@ describe("the stocks wallet", () => {
       expect(parseStockRequest(t)?.intent).not.toBe("deposit");
       expect(parseStockRequest(t)?.intent).not.toBe("fund");
     }
+  });
+});
+
+describe("confirming with buttons", () => {
+  const sentButtons: Array<{ body: string; buttons: Array<{ id: string; title: string }> }> = [];
+  let buttonsWork = true;
+  beforeEach(() => {
+    sentButtons.length = 0;
+    buttonsWork = true;
+    bot = makeBot({ sendButtons: async (_p, body, buttons) => (sentButtons.push({ body, buttons }), buttonsWork) });
+  });
+
+  it("asks with Yes and No buttons that carry this quote's id, and no typed-reply line", async () => {
+    await bot.tryHandle(PHONE, NG, "buy 6000 of tesla");
+    expect(sentButtons).toHaveLength(1);
+    expect(sentButtons[0].buttons).toEqual([
+      { id: `stk_yes:${session!.id}`, title: "Yes, buy" },
+      { id: `stk_no:${session!.id}`, title: "No, cancel" },
+    ]);
+    expect(sentButtons[0].body).toContain("You pay");
+    expect(sentButtons[0].body).not.toContain("Reply *YES*");
+    expect(sent).toEqual([]);
+  });
+
+  it("every button title fits WhatsApp's 20-character limit and none is the app-wide cancel word", async () => {
+    await bot.tryHandle(PHONE, NG, "buy 6000 of tesla");
+    for (const b of sentButtons[0].buttons) {
+      expect(b.title.length).toBeLessThanOrEqual(20);
+      expect(b.title.toLowerCase()).not.toBe("cancel");
+    }
+  });
+
+  it("falls back to the typed YES / NO prompt when the buttons cannot be sent", async () => {
+    buttonsWork = false;
+    await bot.tryHandle(PHONE, NG, "buy 6000 of tesla");
+    expect(last()).toContain("Reply *YES*");
+    expect(session?.kind).toBe("buy");
+  });
+
+  it("tapping Yes places the order once, and the same tap again does nothing more", async () => {
+    await bot.tryHandle(PHONE, NG, "buy 6000 of tesla");
+    const pending = session!;
+    await bot.handleConfirm(PHONE, NG, pending, "Yes, buy", `stk_yes:${pending.id}`);
+    expect(placed).toHaveLength(1);
+    expect(placed[0].reference).toBe(`stk:${pending.id}`);
+    expect(last()).toContain("Bought");
+    expect(session).toBeNull();
+    // A retried or double tap arrives with no quote waiting.
+    await bot.handleConfirm(PHONE, NG, {}, "Yes, buy", `stk_yes:${pending.id}`);
+    expect(placed).toHaveLength(1);
+  });
+
+  it("tapping No cancels and charges nothing", async () => {
+    await bot.tryHandle(PHONE, NG, "buy 6000 of tesla");
+    const pending = session!;
+    await bot.handleConfirm(PHONE, NG, pending, "No, cancel", `stk_no:${pending.id}`);
+    expect(placed).toEqual([]);
+    expect(last()).toContain("Cancelled");
+    expect(session).toBeNull();
+  });
+
+  it("a tap on an OLDER quote does nothing and leaves the new quote waiting", async () => {
+    await bot.tryHandle(PHONE, NG, "buy 6000 of tesla");
+    const older = session!.id;
+    await bot.tryHandle(PHONE, NG, "buy 3000 of nvidia");
+    const current = session!;
+    expect(current.id).not.toBe(older);
+    await bot.handleConfirm(PHONE, NG, current, "Yes, buy", `stk_yes:${older}`);
+    expect(placed).toEqual([]);
+    expect(last()).toContain("older quote");
+    expect(session).toBe(current); // still waiting, untouched
+  });
+
+  it("the wallet move uses the same buttons", async () => {
+    balance = 15_000;
+    await bot.tryHandle(PHONE, NG, "move 3000 to stocks");
+    expect(sentButtons[0].buttons.map((b) => b.title)).toEqual(["Yes, move it", "No, cancel"]);
+    await bot.handleConfirm(PHONE, NG, session!, "Yes, move it", sentButtons[0].buttons[0].id);
+    expect(funded).toHaveLength(1);
   });
 });

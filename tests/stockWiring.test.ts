@@ -121,7 +121,12 @@ import { handleMessage } from "@/bot";
 import { SESSION_STATE } from "@/config/constants";
 
 const PHONE = "250788000111";
-const lastText = () => String(h.send.mock.calls.at(-1)?.[1] ?? "");
+// The most recent thing the bot sent, as text or as a message with buttons (whichever came last).
+const lastText = () => {
+  const text = h.send.mock.calls.length ? { at: h.send.mock.invocationCallOrder.at(-1)!, body: String(h.send.mock.calls.at(-1)?.[1] ?? "") } : null;
+  const buttons = h.sendButtons.mock.calls.length ? { at: h.sendButtons.mock.invocationCallOrder.at(-1)!, body: String(h.sendButtons.mock.calls.at(-1)?.[1] ?? "") } : null;
+  return (text && buttons ? (text.at > buttons.at ? text : buttons) : text ?? buttons)?.body ?? "";
+};
 
 async function say(text: string, buttonId?: string) {
   await handleMessage(PHONE, "Test", text, buttonId ? { id: buttonId, title: "" } : undefined);
@@ -153,7 +158,9 @@ describe("stocks through the real bot", () => {
   it("free text reaches the stock handler, which asks for confirmation and charges nothing", async () => {
     const reply = await say("buy 13000 of tesla");
     expect(reply).toContain("Buy Tesla, Inc. (TSLA)");
-    expect(reply).toContain("YES");
+    // The go-ahead is asked with Yes / No buttons that carry this quote's id.
+    const buttons = h.sendButtons.mock.calls.at(-1)?.[2] as Array<{ id: string; title: string }>;
+    expect(buttons.map((b) => b.id)).toEqual([`stk_yes:${h.session.flowData.id}`, `stk_no:${h.session.flowData.id}`]);
     expect(h.session.state).toBe(SESSION_STATE.STOCK_CONFIRM);
     expect(h.placeBuy).not.toHaveBeenCalled();
   });
@@ -166,6 +173,28 @@ describe("stocks through the real bot", () => {
     expect(h.placeBuy).toHaveBeenCalledWith(expect.objectContaining({ userId: "user_1", cashAmount: 100, currency: "USD", reference: expect.stringMatching(/^stk:/) }));
     expect(reply).toContain("Bought");
     expect(h.session.state).toBe("idle");
+  });
+
+  it("tapping the Yes button through the real bot places the order once; the same tap again is told it is done", async () => {
+    await say("buy 100 of tesla");
+    const id = String(h.session.flowData.id);
+    const reply = await say("Yes, buy", `stk_yes:${id}`);
+    expect(reply).toContain("Bought");
+    expect(h.placeBuy).toHaveBeenCalledTimes(1);
+    const again = await say("Yes, buy", `stk_yes:${id}`);
+    expect(again).toContain("already been dealt with");
+    expect(h.placeBuy).toHaveBeenCalledTimes(1);
+  });
+
+  it("a tap on an old quote while another is waiting leaves the new one alone", async () => {
+    await say("buy 100 of tesla");
+    const older = String(h.session.flowData.id);
+    await say("buy 50 of tesla");
+    const current = String(h.session.flowData.id);
+    const reply = await say("Yes, buy", `stk_yes:${older}`);
+    expect(reply).toContain("older quote");
+    expect(h.placeBuy).not.toHaveBeenCalled();
+    expect(String(h.session.flowData.id)).toBe(current);
   });
 
   it("no cancels, and nothing is placed", async () => {
