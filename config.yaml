@@ -28,7 +28,7 @@ stocks:
 
 assistant:
   # The research assistant and the intent engine. The API key (STOCKS_LLM_API_KEY) stays in the environment.
-  STOCKS_LLM_PROVIDER: groq # meta | groq (groq: openai/gpt-oss-120b; needs GROQ_API_KEY or STOCKS_LLM_API_KEY)
+  STOCKS_LLM_PROVIDER: meta # meta | groq (groq: openai/gpt-oss-120b, needs GROQ_API_KEY or STOCKS_LLM_API_KEY)
   # STOCKS_LLM_MODEL: muse-spark-1.3
   # STOCKS_LLM_BASE_URL: https://api.meta.ai/v1
   # STOCKS_LLM_REASONING_EFFORT: low
