@@ -1108,19 +1108,18 @@ async function issueTopUp(phone: string, user: any, amount: number, currency: st
     }
 
     const payUrl = `${config.app.baseUrl}/pay/${issued.reference}`;
-    const sent = await whatsapp.sendTextMessage(
-      phone,
-      `*Add ${currency === STOCK_CURRENCY ? `$${amount.toFixed(2)} to your stocks wallet` : formatCurrency(amount, currency)}*\n\nOpen this link and pay from any wallet, on any chain:\n${payUrl}\n\n` +
-        `The link expires soon. We'll message you the moment your ${currency === STOCK_CURRENCY ? "stocks wallet" : "balance"} is credited.`
-    );
+    const title = `*Add ${currency === STOCK_CURRENCY ? `$${amount.toFixed(2)} to your stocks wallet` : formatCurrency(amount, currency)}*`;
+    const tail = `The link expires soon. We'll message you the moment your ${currency === STOCK_CURRENCY ? "stocks wallet" : "balance"} is credited.`;
+    // One message: the QR code with the text as its caption. Plain text if the picture can't be sent.
     try {
       const png = await paymentQrPng(payUrl);
       const mediaId = await whatsapp.uploadMedia(png, "image/png", `topup-${issued.reference}.png`);
-      await whatsapp.sendImageMessage(phone, mediaId, "Scan to add money");
+      const caption = `${title}\n\nScan the code, or open this link and pay from any wallet, on any chain:\n${payUrl}\n\n${tail}`;
+      if (await whatsapp.sendImageMessage(phone, mediaId, caption)) return true;
     } catch (error: any) {
       logger.warn("Could not send the top-up QR", { reference: issued.reference, error: error?.message });
     }
-    return sent;
+    return whatsapp.sendTextMessage(phone, `${title}\n\nOpen this link and pay from any wallet, on any chain:\n${payUrl}\n\n${tail}`);
   } catch (error: any) {
     logger.error("Top-up failed to start", { userId: user.id, error: error?.message });
     return whatsapp.sendTextMessage(phone, "I couldn't start that top-up. Please try again in a moment.");
