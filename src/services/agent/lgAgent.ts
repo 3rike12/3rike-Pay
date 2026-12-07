@@ -9,6 +9,7 @@ import { SYSTEM_PROMPT, finalizeAnswer, numbersIn, userMessage, type AgentAnswer
 import type { AgentMemory } from "@/services/agent/memory";
 import { SAFE_FALLBACK } from "@/services/stockResearch";
 import { createLogger } from "@/utils/logger";
+import { config } from "@/config";
 
 const logger = createLogger("stock-agent-lg");
 
@@ -100,7 +101,7 @@ export async function askAgentLangGraph(deps: { model: BaseChatModel | null; mem
     logger.info("Agent finished", { messages: messages.length, tools: runner.records.length, remembered: !!own });
     return finalizeAnswer({ text: text || null, req, records: runner.records, state, priorNumbers: priorNumbers(messages) });
   } catch (error: any) {
-    logger.warn("The agent could not complete", { error: error?.name === "GraphRecursionError" ? "too many steps" : error?.message });
+    logger.warn("The agent could not complete", { host: (() => { try { return new URL((config as any).llm?.baseUrl).host; } catch { return undefined; } })(), model: (config as any).llm?.model, error: error?.name === "GraphRecursionError" ? "too many steps" : error?.message });
     const toolsUsed = [...new Set(runner.records.map((r) => r.tool))];
     return error?.name === "GraphRecursionError"
       ? { kind: "fallback", text: SAFE_FALLBACK, news: [], toolsUsed }

@@ -289,18 +289,36 @@ export default function PayPage({ initial }: { initial: PayData }) {
     return false;
   }, [invoice.reference]);
 
-  // Relay sees a deposit by itself, wherever it was sent from, so watch the
-  // invoice whenever there is somewhere to pay: faster once a payment is on its way.
+  // Relay sees a deposit by itself, wherever it was sent from, so watch the invoice while there is
+  // somewhere to pay. Kept cheap: it slows down while nothing changes, sleeps in a background tab
+  // (and checks at once when the tab comes back), stops for good once the invoice is settled or
+  // has run out of time, and never runs longer than half an hour.
   useEffect(() => {
     if (!quote || CLOSED.includes(status)) return;
+    const urgent = locked || status === "processing"; // a payment is on its way: look often
+    const started = Date.now();
     let stopped = false;
-    const id = window.setInterval(() => {
-      // Nothing to watch in a background tab; the next visible tick catches up.
-      if (stopped || document.hidden) return;
-      void poll().then((done) => { if (done) { stopped = true; window.clearInterval(id); } });
-    }, locked || status === "processing" ? 4000 : 8000);
-    return () => { stopped = true; window.clearInterval(id); };
-  }, [quote, locked, status, poll]);
+    let timer = 0;
+    let delay = urgent ? 4000 : 8000;
+    const cap = urgent ? 8000 : 30000;
+
+    const tick = async () => {
+      if (stopped) return;
+      if (document.hidden) { timer = window.setTimeout(tick, 15000); return; }
+      const done = await poll();
+      if (done || stopped) return;
+      const expired = !!invoice.expiresAt && Date.now() > new Date(invoice.expiresAt).getTime() + 60_000;
+      // Past its time and nobody is paying: nothing can change, so stop asking.
+      if ((expired && !urgent) || Date.now() - started > 30 * 60_000) return;
+      delay = Math.min(Math.round(delay * 1.4), cap);
+      timer = window.setTimeout(tick, delay);
+    };
+    const onVisible = () => { if (!document.hidden && !stopped) { window.clearTimeout(timer); void tick(); } };
+
+    timer = window.setTimeout(tick, delay);
+    document.addEventListener("visibilitychange", onVisible);
+    return () => { stopped = true; window.clearTimeout(timer); document.removeEventListener("visibilitychange", onVisible); };
+  }, [quote, locked, status, poll, invoice.expiresAt]);
 
   const pay = async () => {
     if (!quote?.origin || !address) return;
