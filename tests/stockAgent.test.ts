@@ -180,6 +180,15 @@ describe("askAgent: the agent picks the tools", () => {
     expect(r.text).toContain("worth keeping an eye on");
   });
 
+  it("lists the non-news sources that really answered, and leaves out one that had nothing", async () => {
+    const mood = { ticker: "NVDA", asOf: "2026-12-01", strongBuy: 14, buy: 20, hold: 5, sell: 1, strongSell: 0, total: 40, buyPercent: 85, sellPercent: 3, lean: "bullish" as const };
+    const d = deps({ source: { id: "x", forTicker: async () => [], sentiment: async () => mood, buzz: async () => null } });
+    const { model } = play(asks(call("get_sentiment", { ticker: "NVDA" }), call("get_social_buzz", { ticker: "NVDA" })), final({ answer: "Analysts lean positive on NVDA, with 85% saying buy. Reddit is quiet on it right now." }));
+    const r: any = await ask(model, "what do people think of nvidia", d);
+    expect(r.kind).toBe("ok");
+    expect(r.cited).toEqual(["Finnhub analyst ratings"]);
+  });
+
   it("a number the person typed may be repeated, one the tools never returned may not", async () => {
     const { model } = play(final({ answer: "With 5000 a week you could spread it out." }));
     expect(await ask(model, "I have 5000 a week", deps(), { budget: { amount: 5000, currency: "KES", frequency: "weekly" } })).toMatchObject({ kind: "ok" });

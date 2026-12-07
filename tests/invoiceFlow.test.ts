@@ -168,6 +168,16 @@ async function say(text: string, buttonId?: string) {
   return textCalls.length ? String(textCalls[textCalls.length - 1][1]) : "";
 }
 
+/** The latest thing sent as plain text or as a picture's caption, whichever came last. */
+function lastSentBody(): string {
+  const text = h.sendTextMessage.mock;
+  const img = vi.mocked(whatsapp.sendImageMessage).mock;
+  const t = text.calls.length ? text.invocationCallOrder.at(-1)! : -1;
+  const i = img.calls.length ? img.invocationCallOrder.at(-1)! : -1;
+  if (i > t) return String(img.calls.at(-1)?.[2] ?? "");
+  return String(text.calls.at(-1)?.[1] ?? "");
+}
+
 function setSession(state: string, flowData: Record<string, unknown> = {}) {
   h.session = { state, flowData };
 }
@@ -882,7 +892,7 @@ describe("identity check before payouts", () => {
 });
 
 describe("add money (top-up)", () => {
-  const lastText = () => String(h.sendTextMessage.mock.calls.at(-1)?.[1] ?? "");
+  const lastText = () => lastSentBody();
 
   beforeEach(() => {
     (config as any).app = { baseUrl: "https://pay.example" };
@@ -940,6 +950,14 @@ describe("add money (top-up)", () => {
     expect(reply).toContain("KES 13,000");
     expect(reply).toContain("https://pay.example/pay/3RIKE-TOP-1");
     expect(h.session.state).toBe("idle");
+  });
+
+  it("falls back to one plain text message when the QR picture cannot be sent", async () => {
+    vi.mocked(whatsapp.sendImageMessage).mockResolvedValueOnce(false);
+    await say("/topup 13000");
+    const body = String(h.sendTextMessage.mock.calls.at(-1)?.[1]);
+    expect(body).toContain("https://pay.example/pay/3RIKE-TOP-1");
+    expect(body).not.toContain("Scan the code");
   });
 
   it("takes the amount inline: /topup 13000", async () => {
@@ -1010,8 +1028,9 @@ describe("a person without a shop (consumer path)", () => {
   });
 
   it("can add money without a shop", async () => {
-    await say("/topup 13000");
-    expect(String(h.sendTextMessage.mock.calls.at(-1)?.[1])).toContain("https://pay.example/pay/3RIKE-TOP-9");
+    // The pay link and the QR code arrive as one message: the picture, with the text as its caption.
+    expect(await say("/topup 13000")).toContain("https://pay.example/pay/3RIKE-TOP-9");
+    expect(whatsapp.sendImageMessage).toHaveBeenCalledTimes(1);
   });
 
   it("can start a cash-out without a shop", async () => {
@@ -1119,7 +1138,7 @@ describe("main menu", () => {
 });
 
 describe("invoicing is paused: only top-ups remain", () => {
-  const lastText = () => String(h.sendTextMessage.mock.calls.at(-1)?.[1] ?? "");
+  const lastText = () => lastSentBody();
   const rowsOfLastMenu = () => {
     const call = vi.mocked(whatsapp.sendListMessage).mock.calls.at(-1)!;
     return (call[3] as any[]).flatMap((sec) => sec.rows.map((r: any) => r.id));
@@ -1228,4 +1247,3 @@ describe("invoicing is paused: only top-ups remain", () => {
     expect(lastText()).toContain("/help");
   });
 });
-

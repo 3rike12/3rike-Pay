@@ -135,11 +135,12 @@ describe("the assistant with sources", () => {
 
   it("the credit line is written by us from the items we really fetched", () => {
     const text = renderResearch({ kind: "ok", text: "An answer.", suggestions: [] }, items);
-    expect(text).toContain("_News from: Reuters_");
-    expect(renderResearch({ kind: "ok", text: "An answer.", suggestions: [] })).not.toContain("News from");
+    expect(text).toContain("_Sources: Reuters_");
+    expect(renderResearch({ kind: "ok", text: "An answer.", suggestions: [] })).not.toContain("Sources");
+    expect(renderResearch({ kind: "ok", text: "An answer.", suggestions: [] }, items, ["Finnhub analyst ratings", "Reddit"])).toContain("_Sources: Reuters · Finnhub analyst ratings · Reddit_");
     // a model that tries to credit a source itself changes nothing: we only list what was fetched
     const spoof = renderResearch({ kind: "ok", text: "According to Bloomberg, it is great.", suggestions: [] }, items);
-    expect(spoof).toContain("_News from: Reuters_");
+    expect(spoof).toContain("_Sources: Reuters_");
   });
 
 });

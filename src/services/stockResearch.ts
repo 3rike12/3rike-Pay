@@ -209,10 +209,12 @@ export function planPhrases(planId: unknown, req: ResearchRequest): string[] {
 export const SAFE_FALLBACK = "I can't give you a reliable answer to that right now. I only have limited information about each stock, and I don't want to guess.";
 
 /** The message to send: the answer, any suggestions, and our own disclaimer. */
-export function renderResearch(result: Extract<ResearchResult, { kind: "ok" }>, sources: SourceItem[] = []): string {
-  // Attribution is added by us from the items we really fetched, so the model cannot invent a source.
+export function renderResearch(result: Extract<ResearchResult, { kind: "ok" }>, sources: SourceItem[] = [], cited: string[] = []): string {
+  // Attribution is added by us from what the tools really returned, so the model cannot invent a source.
+  // The answer itself stays free of "according to..." so it reads naturally; the sources sit underneath.
   const names = [...new Set(sources.filter((s) => s.kind === "news").map((s) => s.source))].slice(0, 4);
-  const credit = names.length ? `\n\n_News from: ${names.join(", ")}_` : "";
+  const parts = [...(names.length ? [names.join(", ")] : []), ...cited];
+  const credit = parts.length ? `\n\n_Sources: ${parts.join(" · ")}_` : "";
   const sug = result.suggestions.length
     ? `\n\nIf you'd like to act, send one of these (I'll show you the details first):\n${result.suggestions.map((s) => `• *${s}*`).join("\n")}`
     : "";
