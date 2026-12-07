@@ -258,11 +258,22 @@ export function createConfiguredLlm(): (LlmClient & ChatModel) | null {
  * not among them. Turns a puzzling 404 on the first question into a clear line at boot. Never throws and
  * never blocks startup; it logs the model name and host only, never the key.
  */
-export async function verifyConfiguredModel(fetchImpl: typeof fetch = fetch): Promise<"ok" | "missing" | "unchecked" | "off"> {
+export async function verifyConfiguredModel(fetchImpl: typeof fetch = fetch): Promise<"ok" | "missing" | "unchecked" | "rejected" | "off"> {
   const c = (config as any).llm ?? {};
   if (!c.apiKey) return "off";
   try {
     const res = await fetchImpl(`${c.baseUrl}/models`, { headers: { Authorization: `Bearer ${c.apiKey}` }, signal: AbortSignal.timeout(10_000) });
+    if (res.status === 401 || res.status === 403) {
+      // The most common slip: a key from one provider used against another (a Groq key with provider "meta", or the reverse).
+      logger.error("The research model's API key was rejected, so the research assistant will fail on every question", {
+        status: res.status,
+        host: safeHost(c.baseUrl),
+        provider: c.provider,
+        model: c.model,
+        hint: "Check STOCKS_LLM_PROVIDER matches the key: a key made on one provider is refused by another. Groq keys come from console.groq.com/keys.",
+      });
+      return "rejected";
+    }
     if (!res.ok) {
       logger.warn("Could not check the research model", { status: res.status, host: safeHost(c.baseUrl) });
       return "unchecked";

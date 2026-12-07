@@ -184,11 +184,19 @@ describe("verifyConfiguredModel", () => {
     expect(await verifyConfiguredModel(models(["a", "b"]))).toBe("missing");
   });
 
+  it("says 'rejected' when the provider refuses the key (a key from the wrong provider)", async () => {
+    const { verifyConfiguredModel } = await import("@/services/llm");
+    const { config } = await import("@/config");
+    (config as any).llm = { apiKey: "wrong", baseUrl: "https://api.test/v1", model: "m", provider: "meta" };
+    expect(await verifyConfiguredModel(models([], 401))).toBe("rejected");
+    expect(await verifyConfiguredModel(models([], 403))).toBe("rejected");
+  });
+
   it("never throws: an error status, an empty list or a network failure is just 'unchecked'", async () => {
     const { verifyConfiguredModel } = await import("@/services/llm");
     const { config } = await import("@/config");
     (config as any).llm = { apiKey: "k", baseUrl: "https://api.test/v1", model: "m" };
-    expect(await verifyConfiguredModel(models([], 403))).toBe("unchecked");
+    expect(await verifyConfiguredModel(models([], 500))).toBe("unchecked");
     expect(await verifyConfiguredModel(models([]))).toBe("unchecked");
     expect(await verifyConfiguredModel((async () => { throw new Error("net"); }) as any)).toBe("unchecked");
   });
