@@ -117,6 +117,38 @@ services:
       retries: 4
       start_period: 40s # `prisma db push` runs before the server starts
 
+  # The admin service: a login and a live metrics page, as its own container and its own address (ADMIN_DOMAIN).
+  # Not part of the API: the app serves no admin route at all. It runs the same image with a different command, reads
+  # the app's /metrics over the private network, and is given ONLY what it needs: none of the app's payment, WhatsApp
+  # or wallet keys. Start it with:  docker compose --profile admin --profile edge up -d
+  # Needs in .env: ADMIN_USERNAME, ADMIN_PASSWORD_HASH, ADMIN_SESSION_SECRET (make them with `npm run admin:hash`),
+  # METRICS_TOKEN (shared with the app), and a DNS record for ADMIN_DOMAIN pointing at this host. Left unset, the
+  # container exits at start with a log line naming what is missing (and the rest of the stack is unaffected).
+  admin:
+    build: .
+    profiles: ["admin"]
+    restart: unless-stopped
+    command: ["node", "dist/admin/main.js"]
+    depends_on:
+      app:
+        condition: service_healthy
+    expose:
+      - "4000"
+    environment:
+      NODE_ENV: production
+      ADMIN_PORT: 4000
+      ADMIN_METRICS_URL: http://app:3000/metrics
+      ADMIN_USERNAME: ${ADMIN_USERNAME:-}
+      ADMIN_PASSWORD_HASH: ${ADMIN_PASSWORD_HASH:-}
+      ADMIN_SESSION_SECRET: ${ADMIN_SESSION_SECRET:-}
+      METRICS_TOKEN: ${METRICS_TOKEN:-}
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:4000/health >/dev/null || exit 1"]
+      interval: 30s
+      timeout: 5s
+      retries: 4
+      start_period: 10s
+
   # EC2 ingress. Redis and both databases stay on the private Compose network.
   caddy:
     image: caddy:2-alpine
@@ -124,6 +156,7 @@ services:
     restart: unless-stopped
     environment:
       API_DOMAIN: ${API_DOMAIN:-api-pay.3rike.com}
+      ADMIN_DOMAIN: ${ADMIN_DOMAIN:-admin-pay.3rike.com}
     ports:
       - "80:80"
       - "443:443"
