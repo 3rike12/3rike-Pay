@@ -219,15 +219,18 @@ export const config = {
     //   groq            Groq's OpenAI-compatible API. gpt-oss is a reasoning model, so "low" effort keeps its thinking within the
     //                   token limit. Groq retires models often (Llama 3.3 70B went on 2026-08-16): if you see a 404 "does not
     //                   exist", set STOCKS_LLM_MODEL to one from the startup log's list of available models.
+    //   gemini          Google's Gemini API through its OpenAI-compatible endpoint. Has a FREE tier (aistudio.google.com/apikey), with
+    //                   much larger per-minute token limits than Groq's free plan, which matters for an agent that calls several tools.
     const presets: Record<string, { baseUrl: string; model: string; reasoningEffort: string }> = {
       meta: { baseUrl: "https://api.meta.ai/v1", model: "muse-spark-1.3", reasoningEffort: "low" },
       groq: { baseUrl: "https://api.groq.com/openai/v1", model: "openai/gpt-oss-120b", reasoningEffort: "low" },
+      gemini: { baseUrl: "https://generativelanguage.googleapis.com/v1beta/openai", model: "gemini-4-hydrogen", reasoningEffort: "" },
     };
     const provider = (process.env.STOCKS_LLM_PROVIDER || "meta").toLowerCase();
     const preset = presets[provider] ?? presets.meta;
     return {
       provider: presets[provider] ? provider : "meta",
-      apiKey: process.env.STOCKS_LLM_API_KEY || (provider === "groq" ? process.env.GROQ_API_KEY : "") || process.env.MODEL_API_KEY || "",
+      apiKey: process.env.STOCKS_LLM_API_KEY || (provider === "groq" ? process.env.GROQ_API_KEY : provider === "gemini" ? process.env.GEMINI_API_KEY : "") || process.env.MODEL_API_KEY || "",
       baseUrl: (process.env.STOCKS_LLM_BASE_URL || preset.baseUrl).replace(/\/$/, ""),
       model: process.env.STOCKS_LLM_MODEL || preset.model,
       reasoningEffort: process.env.STOCKS_LLM_REASONING_EFFORT ?? preset.reasoningEffort, // an explicit empty value turns it off

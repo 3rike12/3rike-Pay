@@ -33,7 +33,7 @@ export const RULES: Record<string, Rule> = {
   // Contracts the treasury may call or approve. Public addresses; changing them is a reviewed change.
   STOCKS_0X_ALLOWED_TARGETS: { t: "addresses" },
   // assistant
-  STOCKS_LLM_PROVIDER: e("meta", "groq"),
+  STOCKS_LLM_PROVIDER: e("meta", "groq", "gemini"),
   STOCKS_LLM_MODEL: { t: "string" },
   STOCKS_LLM_BASE_URL: { t: "url" },
   STOCKS_LLM_REASONING_EFFORT: e("", "minimal", "low", "medium", "high", "xhigh"),

@@ -270,7 +270,7 @@ export async function verifyConfiguredModel(fetchImpl: typeof fetch = fetch): Pr
         host: safeHost(c.baseUrl),
         provider: c.provider,
         model: c.model,
-        hint: "Check STOCKS_LLM_PROVIDER matches the key: a key made on one provider is refused by another. Groq keys come from console.groq.com/keys.",
+        hint: "Check STOCKS_LLM_PROVIDER matches the key: a key made on one provider is refused by another. Groq keys come from console.groq.com/keys, Gemini keys from aistudio.google.com/apikey.",
       });
       return "rejected";
     }
@@ -278,7 +278,8 @@ export async function verifyConfiguredModel(fetchImpl: typeof fetch = fetch): Pr
       logger.warn("Could not check the research model", { status: res.status, host: safeHost(c.baseUrl) });
       return "unchecked";
     }
-    const ids: string[] = ((await res.json()) as any)?.data?.map((m: any) => String(m?.id)) ?? [];
+    // Gemini lists models as "models/<id>".
+    const ids: string[] = ((await res.json()) as any)?.data?.map((m: any) => String(m?.id).replace(/^models\//, "")) ?? [];
     if (ids.length === 0) return "unchecked";
     if (!ids.includes(c.model)) {
       logger.error("The configured research model is not available to this API key", { model: c.model, host: safeHost(c.baseUrl), available: ids.slice(0, 12) });

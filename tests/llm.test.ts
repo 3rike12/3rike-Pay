@@ -184,6 +184,13 @@ describe("verifyConfiguredModel", () => {
     expect(await verifyConfiguredModel(models(["a", "b"]))).toBe("missing");
   });
 
+  it("finds a Gemini model, which the provider lists as models/<id>", async () => {
+    const { verifyConfiguredModel } = await import("@/services/llm");
+    const { config } = await import("@/config");
+    (config as any).llm = { apiKey: "k", baseUrl: "https://api.test/v1", model: "gemini-4-hydrogen", provider: "gemini" };
+    expect(await verifyConfiguredModel(models(["models/gemini-4-hydrogen", "models/other"]))).toBe("ok");
+  });
+
   it("says 'rejected' when the provider refuses the key (a key from the wrong provider)", async () => {
     const { verifyConfiguredModel } = await import("@/services/llm");
     const { config } = await import("@/config");
