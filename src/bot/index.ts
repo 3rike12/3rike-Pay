@@ -169,6 +169,7 @@ const stockBot = createStockBot({
   // Over the cap the pattern parser takes over (undefined = "could not decide").
   understand: intentEngine ? async (text, ctx) => ((await intentLimiter.allow(ctx.userId)) ? intentEngine(text, ctx) : undefined) : null,
   send: (phone, text) => whatsapp.sendTextMessage(phone, text),
+  sendButtons: (phone, body, buttons) => whatsapp.sendButtonsMessage(phone, body, buttons),
   stocks: () => getStocks(),
   setSession: (userId, data) => updateSession(userId, SESSION_STATE.STOCK_CONFIRM, data),
   resetSession: (userId) => resetSession(userId),
@@ -1541,7 +1542,7 @@ export async function handleMessage(
       case SESSION_STATE.CASHOUT_CONFIRM:
         return await handleCashoutConfirm(phone, user, flowData, action, messageText);
       case SESSION_STATE.STOCK_CONFIRM:
-        return await stockBot.handleConfirm(phone, user, flowData, messageText || "");
+        return await stockBot.handleConfirm(phone, user, flowData, messageText || "", action);
       case SESSION_STATE.KYC_FLOW:
         // Form is open on the user's phone; the Flow endpoint owns the steps.
         // If they are already verified, the session is stale (form completed but
@@ -1577,6 +1578,11 @@ async function handleIdle(phone: string, user: any, action?: string, text?: stri
   // Stocks come first among the free-text handlers: it recognises only messages that are
   // clearly about stocks and returns false for everything else, so nothing below is hijacked.
   if (text && !action && (await stockBot.tryHandle(phone, user, text))) return true;
+
+  // The same for a stock confirmation: the order was already placed, cancelled or expired. Say so; never open the menu.
+  if (action?.startsWith("stk_")) {
+    return whatsapp.sendTextMessage(phone, "That one has already been dealt with or has expired. Send *my stocks* to see where things stand, or send your request again.");
+  }
 
   // A retried confirmation tap can arrive after the invoice flow completed and
   // its session was cleared. Ignore that stale tap instead of opening the menu.
@@ -2490,14 +2496,24 @@ async function sendNoAccountPrompt(phone: string, user: any) {
 
 /** Menu rows that belong to the legacy Nigerian-banking features. */
 /** Menu rows hidden while invoicing is paused. */
-const INVOICING_MENU_ROWS = new Set(["create_invoice", "invoices", "create_product"]);
+const INVOICING_MENU_ROWS = new Set(["create_invoice", "invoices", "create_product", "business_profile"]);
+/** Menu wording that talks about shops and earnings, swapped for plain money words while invoicing is paused. */
+const PAUSED_MENU_COPY: Record<string, { title?: string; description: string }> = {
+  check_balance: { description: "What you have to spend" },
+  transactions: { title: "Activity", description: "Money in and out" },
+  cash_out: { description: "Send your balance to a bank" },
+  set_currency: { description: "Choose your currency" },
+};
 const LEGACY_MENU_ROWS = new Set(["send_money", "buy_airtime", "buy_data"]);
 
 async function sendMainMenu(phone: string, user?: any) {
-  const shop = user?.business?.name;
+  const paused = invoicingPaused();
+  const shop = paused ? undefined : user?.business?.name;
   const sections = MESSAGES.MAIN_MENU.SECTIONS.map((s) => ({
-    title: s.title,
-    rows: s.rows.filter((r) => (config.features.legacyBanking || !LEGACY_MENU_ROWS.has(r.id)) && !(invoicingPaused() && INVOICING_MENU_ROWS.has(r.id))),
+    title: paused && s.title === "Business" ? "Settings" : s.title,
+    rows: s.rows
+      .filter((r) => (config.features.legacyBanking || !LEGACY_MENU_ROWS.has(r.id)) && !(paused && INVOICING_MENU_ROWS.has(r.id)))
+      .map((r) => (paused && PAUSED_MENU_COPY[r.id] ? { ...r, ...PAUSED_MENU_COPY[r.id] } : r)),
   })).filter((s) => s.rows.length > 0);
   // WhatsApp lists hold at most 10 rows: add the stocks entry only if there is room for it.
   if (sections.reduce((n, s) => n + s.rows.length, 0) < 10) sections.push({ title: "Invest", rows: [{ id: "stocks", title: "Stocks" } as any] });

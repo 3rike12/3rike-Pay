@@ -123,7 +123,7 @@ function Bootstrap() {
       const body = await response.json().catch(() => null);
       if (!response.ok || !body) return setProblem("failed");
       setData({ ...body, reference });
-      document.title = `Pay ${body.merchant} · 3rike Pay`;
+      document.title = body.topUp ? "Top up · 3rike Pay" : `Pay ${body.merchant} · 3rike Pay`;
     }).catch(() => setProblem("failed"));
   }, []);
 

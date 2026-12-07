@@ -5,7 +5,7 @@ import { chainIcon, tokenIcons, walletIcon, walletIcons } from "./icons";
 
 type Token = { symbol: string; chain: string; label: string };
 type PayData = {
-  reference: string; merchant: string; amount: number; currency: string; status: string;
+  reference: string; merchant: string; topUp?: boolean; amount: number; currency: string; status: string;
   expiresAt?: string; items?: Array<{ name: string; qty: number; unitPrice: number }>;
   merchantInfo?: Record<string, string>; issuedAt?: string; tokens?: Token[]; enabled: boolean;
   walletChainIds?: number[]; quote?: any; receipt?: any;
@@ -105,7 +105,7 @@ function Tracker({ step, merchant, currency, chain }: { step: number; merchant: 
   const steps = [
     [step > 1 ? "Payment received" : "Waiting for your payment", `It shows here once it lands on ${chain}`],
     [step > 2 ? `Converted to ${currency}` : `Converting to ${currency}`, "Usually under a minute"],
-    [`Paid to ${merchant}`, "Your receipt appears here"],
+    [merchant === "your balance" ? "Added to your balance" : `Paid to ${merchant}`, "Your receipt appears here"],
   ];
   return <ol className="tracker" aria-label="Payment progress">
     {steps.map(([title, note], i) => {
@@ -315,7 +315,9 @@ export default function PayPage({ initial }: { initial: PayData }) {
     } finally { setPaying(false); }
   };
 
-  const merchantInfo = invoice.merchantInfo || {};
+  const topUp = !!invoice.topUp;
+  const merchantInfo = topUp ? {} : invoice.merchantInfo || {};
+  const payee = topUp ? "us" : invoice.merchant;
   const countryName = merchantInfo.country ? (() => { try { return new Intl.DisplayNames(undefined, { type: "region" }).of(merchantInfo.country.toUpperCase()) || merchantInfo.country; } catch { return merchantInfo.country; } })() : "";
   const items = invoice.items || [];
   const visibleItems = showAllItems ? items : items.slice(0, 3);
@@ -338,10 +340,10 @@ export default function PayPage({ initial }: { initial: PayData }) {
 
     <main className={`layout state-${shown}`}>
       {/* The invoice, as a slip of paper */}
-      <div className="slip-wrap"><section className="slip" aria-label={`Invoice from ${invoice.merchant}`}>
+      <div className="slip-wrap"><section className="slip" aria-label={topUp ? "Top up" : `Invoice from ${invoice.merchant}`}>
         <div className="slip-head">
-          <span className="avatar" aria-hidden="true">{invoice.merchant?.trim().charAt(0).toUpperCase() || "·"}</span>
-          <div className="who"><h1>{invoice.merchant}</h1><p>Invoice{countryName ? ` · ${countryName}` : ""}</p></div>
+          <span className="avatar" aria-hidden="true">{topUp ? "+" : invoice.merchant?.trim().charAt(0).toUpperCase() || "·"}</span>
+          <div className="who"><h1>{topUp ? "Top up" : invoice.merchant}</h1><p>{topUp ? (invoice.merchant || "Add money to your balance") : `Invoice${countryName ? ` · ${countryName}` : ""}`}</p></div>
           {left !== null && left > 0 && ["sent", "pending_payment"].includes(status) && !locked && <Countdown left={left} total={total} />}
         </div>
 
@@ -379,8 +381,8 @@ export default function PayPage({ initial }: { initial: PayData }) {
       <section className="dock" aria-label="Payment">
         {shown === "paid" ? <div className="receipt">
           <svg className="tick" viewBox="0 0 64 64" aria-hidden="true"><circle cx="32" cy="32" r="29" /><path d="M20 33l8 8 16-17" /></svg>
-          <h2>Payment received</h2>
-          <p className="lede"><Money amount={invoice.amount} currency={invoice.currency} /> to {invoice.merchant}</p>
+          <h2>{topUp ? "Money added" : "Payment received"}</h2>
+          <p className="lede">{topUp ? <><Money amount={invoice.amount} currency={invoice.currency} /> added to your balance</> : <><Money amount={invoice.amount} currency={invoice.currency} /> to {invoice.merchant}</>}</p>
           <dl className="rows">
             {invoice.receipt?.paidWith && <div><dt>Paid with</dt><dd>{invoice.receipt.paidWith}</dd></div>}
             {paidAt && <div><dt>Date</dt><dd>{paidAt.toLocaleString(undefined, { day: "numeric", month: "short", year: "numeric", hour: "numeric", minute: "2-digit" })}</dd></div>}
@@ -388,28 +390,28 @@ export default function PayPage({ initial }: { initial: PayData }) {
             {invoice.receipt?.txUrl && <div><dt>Transaction</dt><dd><a href={invoice.receipt.txUrl} target="_blank" rel="noreferrer">View on explorer <Icon name="arrow" /></a></dd></div>}
           </dl>
           <button className="ghost" onClick={() => window.print()}><Icon name="print" />Save receipt</button>
-          <p className="fine">{invoice.merchant} has been told you paid.</p>
+          {!topUp && <p className="fine">{invoice.merchant} has been told you paid.</p>}
         </div>
 
         : !active ? <div className="closed">
           <span className="closed-icon"><Icon name="alert" /></span>
-          <h2>{{ expired: "This invoice has expired", cancelled: "This invoice was cancelled", failed: "This payment didn't go through", refunded: "Your payment was refunded" }[shown] || "This invoice is closed"}</h2>
+          <h2>{{ expired: topUp ? "This top-up link has expired" : "This invoice has expired", cancelled: "This invoice was cancelled", failed: "This payment didn't go through", refunded: "Your payment was refunded" }[shown] || "This invoice is closed"}</h2>
           <p>{{
-            expired: `Nothing was charged. Ask ${invoice.merchant} to send you a new payment link.`,
+            expired: topUp ? "Nothing was charged. Ask for a new top-up link in WhatsApp." : `Nothing was charged. Ask ${invoice.merchant} to send you a new payment link.`,
             cancelled: `${invoice.merchant} cancelled it, so there's nothing to pay. Ask them if you think this is a mistake.`,
-            failed: `Nothing reached ${invoice.merchant}. If money left your wallet, it is returned automatically. Ask ${invoice.merchant} for a new link to try again.`,
+            failed: `Nothing reached ${payee}. If money left your wallet, it is returned automatically. Ask ${topUp ? "for" : invoice.merchant + " for"} a new link to try again.`,
             refunded: "The conversion didn't complete, so the money went back to the address it came from.",
-          }[shown] || `Ask ${invoice.merchant} for a new payment link.`}</p>
+          }[shown] || (topUp ? "Ask for a new top-up link in WhatsApp." : `Ask ${invoice.merchant} for a new payment link.`)}</p>
         </div>
 
-        : !invoice.enabled ? <div className="closed"><span className="closed-icon"><Icon name="alert" /></span><h2>Crypto payments are off</h2><p>This server isn't taking crypto payments right now. Ask {invoice.merchant} for another way to pay.</p></div>
+        : !invoice.enabled ? <div className="closed"><span className="closed-icon"><Icon name="alert" /></span><h2>Crypto payments are off</h2><p>This server isn't taking crypto payments right now. {topUp ? "Try again later." : `Ask ${invoice.merchant} for another way to pay.`}</p></div>
         : !tokens.length ? <div className="closed"><span className="closed-icon"><Icon name="alert" /></span><h2>Payment options didn't load</h2><p>Refresh the page in a moment to try again.</p><button className="ghost" onClick={() => location.reload()}>Refresh</button></div>
 
         : tracking ? <div className="tracking">
           <h2>{status === "processing" ? "Payment arrived" : "Payment on its way"}</h2>
           <p className="lede"><Exact value={sendAmount} symbol={symbol} /> on {displayChain(quoteChain)}</p>
-          <Tracker step={step} merchant={invoice.merchant} currency={invoice.currency} chain={displayChain(quoteChain)} />
-          <p className="fine">You can close this page. {invoice.merchant} is told when the payment lands.</p>
+          <Tracker step={step} merchant={topUp ? "your balance" : invoice.merchant} currency={invoice.currency} chain={displayChain(quoteChain)} />
+          <p className="fine">You can close this page. {topUp ? "Your balance updates" : `${invoice.merchant} is told`} when the payment lands.</p>
         </div>
 
         : <>
@@ -480,7 +482,7 @@ export default function PayPage({ initial }: { initial: PayData }) {
                 {chainIcon(quoteChain) && <img src={chainIcon(quoteChain)} alt="" />}
                 <span>Send on <b>{displayChain(quoteChain)}</b> only. Another network can lose the money.</span>
               </div>
-              <p className="fine">{quote.refundTo ? `If the conversion fails, the money returns to ${short(quote.refundTo)}.` : `If the conversion fails, ${invoice.merchant} arranges the refund with you.`}</p>
+              <p className="fine">{quote.refundTo ? `If the conversion fails, the money returns to ${short(quote.refundTo)}.` : (topUp ? "If the conversion fails, message us on WhatsApp and we will sort it out." : `If the conversion fails, ${invoice.merchant} arranges the refund with you.`)}</p>
               <button className="cta" onClick={() => setLocked(true)}>I've sent it</button>
             </div>
           </div> : null}
