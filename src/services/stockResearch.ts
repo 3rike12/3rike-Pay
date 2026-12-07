@@ -1,5 +1,5 @@
 import type { Plan } from "@/services/planBuilder";
-import type { SourceItem } from "@/services/researchSources";
+import { publisherName, type SourceItem } from "@/services/researchSources";
 
 // ============================================
 // Shared safety checks and rendering for the stock agent
@@ -212,7 +212,7 @@ export const SAFE_FALLBACK = "I can't give you a reliable answer to that right n
 export function renderResearch(result: Extract<ResearchResult, { kind: "ok" }>, sources: SourceItem[] = [], cited: string[] = []): string {
   // Attribution is added by us from what the tools really returned, so the model cannot invent a source.
   // The answer itself stays free of "according to..." so it reads naturally; the sources sit underneath.
-  const names = [...new Set(sources.filter((s) => s.kind === "news").map((s) => s.source))].slice(0, 4);
+  const names = [...new Set(sources.filter((s) => s.kind === "news").map((s) => publisherName(s.source)))].slice(0, 4);
   const parts = [...(names.length ? [names.join(", ")] : []), ...cited];
   const credit = parts.length ? `\n\n_Sources: ${parts.join(" · ")}_` : "";
   const sug = result.suggestions.length

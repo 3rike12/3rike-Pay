@@ -77,6 +77,22 @@ const MAX_NEWS = 4;
 const HEADLINE_MAX = 160;
 const SUMMARY_MAX = 240;
 
+/** Search-result pages and options-contract listings are not news: "RKT Dec 2026 15.500 call (RKT261204C00015500) stock price, news, quote and history". */
+const NOT_NEWS = /\b[A-Z]{1,6}\d{6}[CP]\d{8}\b|stock price,? news,? quote|interactive stock chart|\b(?:call|put) option\b.*\b(?:quote|price)\b|\bhistorical prices?\b/i;
+
+/** The same letters can be a different company abroad: "Reckitt (LSE:RKT)" is not Rocket Companies. */
+const US_EXCHANGES = new Set(["NYSE", "NASDAQ", "AMEX", "NYSEARCA", "NYSEAMERICAN", "BATS", "OTC", "OTCMKTS"]);
+const otherMarket = (headline: string, symbol: string) => {
+  const m = headline.toUpperCase().match(new RegExp(`\\(([A-Z]{2,12}):${symbol.replace(/\./g, "\\.")}\\)`));
+  return !!m && !US_EXCHANGES.has(m[1]);
+};
+
+/** One name per publisher: "Yahoo", "Yahoo Finance UK" and "Yahoo! Finance Canada" are all Yahoo Finance. */
+export function publisherName(name: string): string {
+  const n = String(name || "").trim();
+  return /^yahoo/i.test(n) ? "Yahoo Finance" : n;
+}
+
 /** Text from the internet, made safe to put in a prompt and in front of a person. */
 export function clean(text: unknown, max: number): string {
   const s = String(text ?? "")
@@ -302,12 +318,12 @@ export function createRssSource(cfg: { id: string; label: string; urlFor: (ticke
         .flatMap((r): SourceItem[] => {
           const headline = clean(r.title, HEADLINE_MAX);
           const key = headline.toLowerCase();
-          if (!headline || seen.has(key)) return [];
+          if (!headline || seen.has(key) || NOT_NEWS.test(headline) || otherMarket(headline, symbol)) return [];
           seen.add(key);
           const summary = clean(r.summary, SUMMARY_MAX);
           // A summary that only repeats the headline adds nothing.
           const useful = summary && !summary.toLowerCase().startsWith(key.slice(0, 40));
-          return [{ kind: "news", ticker: symbol, date: iso(r.date), source: clean(r.source, 40) || cfg.label, headline, ...(useful ? { summary } : {}) }];
+          return [{ kind: "news", ticker: symbol, date: iso(r.date), source: publisherName(clean(r.source, 40)) || cfg.label, headline, ...(useful ? { summary } : {}) }];
         })
         .slice(0, MAX_NEWS);
       cache.set(symbol, { at: t, items });
