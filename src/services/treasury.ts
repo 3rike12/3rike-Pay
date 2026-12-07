@@ -99,11 +99,15 @@ export async function holdingsByUser(): Promise<Holding[]> {
   });
 }
 
-/** Total owed to holders, per currency and in USD. */
-export async function liabilities() {
+/**
+ * Total owed to holders, per currency and in USD. With `only`, just the wallets in that currency
+ * (the stock wallet is USD, and the USDC treasury backs exactly that).
+ */
+export async function liabilities(only?: { currency: string }) {
   const holdings = await holdingsByUser();
   const byCurrency: Record<string, { balance: number; usd: number }> = {};
   for (const h of holdings) {
+    if (only && h.currency !== only.currency) continue;
     const row = (byCurrency[h.currency] ||= { balance: 0, usd: 0 });
     row.balance += h.balance;
     row.usd += h.usd;

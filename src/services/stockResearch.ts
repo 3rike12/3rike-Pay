@@ -27,7 +27,7 @@ import type { SourceItem } from "@/services/researchSources";
 // ============================================
 
 export const DISCLAIMER = "_This is general information, not financial advice. Prices move and you can lose money._";
-export const MAX_ANSWER_CHARS = 700;
+export const MAX_ANSWER_CHARS = 900;
 
 export interface StockFacts {
   ticker: string;
@@ -136,13 +136,23 @@ export function violation(answer: string, allowed: number[]): string | null {
   return null;
 }
 
+/**
+ * Clean the model's text for WhatsApp: its bold is one asterisk (not two), headings go, "-" and "*" bullets become "•",
+ * and runs of blank lines collapse, so the paragraphs and bullet lines it chose arrive as written.
+ */
 export const tidy = (s: string) =>
-  s.replace(/\*\*/g, "").replace(/^#+\s*/gm, "").replace(/\s+\n/g, "\n").trim();
+  s
+    .replace(/\*\*(.+?)\*\*/g, "*$1*")
+    .replace(/^#+\s*/gm, "")
+    .replace(/^[ \t]*[-*][ \t]+(?=\S)/gm, "• ")
+    .replace(/[ \t]+\n/g, "\n")
+    .replace(/\n{3,}/g, "\n\n")
+    .trim();
 
 export function cut(text: string, max: number): string {
   if (text.length <= max) return text;
   const slice = text.slice(0, max);
-  const end = Math.max(slice.lastIndexOf(". "), slice.lastIndexOf("? "), slice.lastIndexOf("! "));
+  const end = Math.max(slice.lastIndexOf(". "), slice.lastIndexOf("? "), slice.lastIndexOf("! "), slice.lastIndexOf(".\n"), slice.lastIndexOf("?\n"), slice.lastIndexOf("!\n"));
   return (end > max * 0.5 ? slice.slice(0, end + 1) : slice.replace(/\s+\S*$/, "") + "…").trim();
 }
 

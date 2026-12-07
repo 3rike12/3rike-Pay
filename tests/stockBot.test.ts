@@ -6,6 +6,7 @@ vi.mock("@/config", () => ({ config: cfg }));
 import { createStockBot, CONFIRM_TTL_MS, type StockBotDeps } from "@/bot/stocks";
 import type { StockToken } from "@/services/stocks";
 import { OrderRefused } from "@/services/orderErrors";
+import { parseStockRequest } from "@/utils/stockNlu";
 
 const ONE = 100_000_000n;
 const tok = (symbol: string, name: string, n: number, multiplier = 1): StockToken => ({
@@ -29,6 +30,8 @@ let nextId: number;
 let held: Map<string, bigint>;
 let balance: number;
 let placed: any[];
+let funded: any[] = [];
+let deposits: number[] = [];
 let asked: any[];
 let researchReply: any;
 let briefs: Array<[string, boolean]>;
@@ -53,6 +56,15 @@ function makeBot(over: Partial<StockBotDeps> = {}) {
       return (a / perUsd[from]) * perUsd[to];
     },
     balanceOf: async () => balance,
+    businessCurrencyFor: () => "NGN",
+    wallet: {
+      previewFund: ({ fromCurrency, amount }) => ({ fromCurrency, sourceAmount: amount, usd: Math.floor((amount / 1500) * 100) / 100 }),
+      fund: async (p) => {
+        funded.push(p);
+        return { fromCurrency: p.fromCurrency, sourceAmount: p.amount, usd: Math.floor((p.amount / 1500) * 100) / 100, balance: 7 };
+      },
+    },
+    deposit: async (_p, _u, usd) => void deposits.push(usd),
     orders: {
       previewBuy: async ({ cashAmount }) => ({
         usd: cashAmount / 1500, usdcUnits: 0n, estimatedTokenUnits: BigInt(Math.round((cashAmount / 1500 / 100) * 1e8)),
@@ -108,6 +120,8 @@ beforeEach(() => {
   held = new Map();
   balance = 100_000;
   placed = [];
+  funded = [];
+  deposits = [];
   asked = [];
   researchReply = { kind: "text", text: "Tesla is up 6% recently." };
   venuePrice = { usdPerShare: 412.3456 };
@@ -226,7 +240,8 @@ describe("buying: nothing is charged until they say yes", () => {
     balance = 2_000;
     await bot.tryHandle(PHONE, NG, "buy 6000 of tesla");
     expect(last()).toContain("NGN 4,000 short");
-    expect(last()).toContain("/topup");
+    expect(last()).toContain("add $");
+    expect(last()).toContain("stocks wallet");
     expect(session).toBeNull();
   });
 
@@ -414,7 +429,7 @@ describe("following stocks", () => {
     await bot.tryHandle(PHONE, NG, "watch tesla");
     expect(last()).toContain("*Following Tesla, Inc. (TSLA)*");
     expect(last()).toContain("5% or more");
-    expect(last()).toContain("$250.00 now");
+    expect(last()).toContain("$250.00 a share right now");
     expect(watches).toHaveLength(1);
     expect(watches[0]).toMatchObject({ ticker: "TSLA", thresholdPct: 5, refPrice: 250 });
   });
@@ -450,8 +465,10 @@ describe("following stocks", () => {
     await bot.tryHandle(PHONE, NG, "watch tesla");
     await bot.tryHandle(PHONE, NG, "watch nvidia 3%");
     await bot.tryHandle(PHONE, NG, "my watchlist");
-    expect(last()).toContain("*TSLA*: tell me at 5%");
-    expect(last()).toContain("*NVDA*: tell me at 3%");
+    expect(last()).toContain("*TSLA* Tesla, Inc.: $250.00 (no change yet)");
+    expect(last()).toContain("I'll message you at 5%");
+    expect(last()).toContain("*NVDA*");
+    expect(last()).toContain("I'll message you at 3%");
     await bot.tryHandle(PHONE, NG, "unwatch tesla");
     expect(last()).toContain("Stopped following TSLA");
     expect(watches.map((w) => w.ticker)).toEqual(["NVDA"]);
@@ -609,5 +626,82 @@ describe("with the intent engine", () => {
     bot = makeBot({ understand: async () => ({ intent: "say", text: "Which stock did you have in mind?" }) });
     await bot.tryHandle(PHONE, NG, "hmm what about that other one");
     expect(last()).toBe("Which stock did you have in mind?");
+  });
+});
+
+describe("the stocks wallet", () => {
+  it("shows the balance and both ways to add to it", async () => {
+    balance = 12.5;
+    await bot.tryHandle(PHONE, NG, "my stocks wallet");
+    expect(last()).toContain("Your stocks wallet");
+    expect(last()).toContain("add $20 to my stocks wallet");
+  });
+
+  it("asks how much when none is given", async () => {
+    await bot.tryHandle(PHONE, NG, "move to my stocks wallet");
+    expect(last()).toContain("How much");
+    expect(session).toBeNull();
+  });
+
+  it("shows what leaves and what arrives, and moves nothing until YES", async () => {
+    balance = 15_000;
+    await bot.tryHandle(PHONE, NG, "move 3000 naira to my stocks wallet");
+    expect(last()).toContain("NGN 3,000");
+    expect(last()).toContain("YES");
+    expect(session?.kind).toBe("fund");
+    expect(funded).toEqual([]);
+  });
+
+  it("YES moves it once and says what the stocks wallet now holds", async () => {
+    balance = 15_000;
+    await bot.tryHandle(PHONE, NG, "move 3000 to stocks");
+    await bot.handleConfirm(PHONE, NG, session!, "yes");
+    expect(funded).toHaveLength(1);
+    expect(funded[0]).toMatchObject({ fromCurrency: "NGN", amount: 3000 });
+    expect(last()).toContain("Moved");
+    expect(session).toBeNull();
+  });
+
+  it("NO cancels and moves nothing", async () => {
+    balance = 15_000;
+    await bot.tryHandle(PHONE, NG, "move 3000 to stocks");
+    await bot.handleConfirm(PHONE, NG, session!, "no");
+    expect(funded).toEqual([]);
+    expect(last()).toContain("Cancelled");
+  });
+
+  it("says so when the business balance is too small", async () => {
+    balance = 1000;
+    await bot.tryHandle(PHONE, NG, "move 3000 to stocks");
+    expect(last()).toContain("needs");
+    expect(session).toBeNull();
+  });
+
+  it("an expired quote is refused", async () => {
+    balance = 15_000;
+    await bot.tryHandle(PHONE, NG, "move 3000 to stocks");
+    now += 10 * 60_000;
+    await bot.handleConfirm(PHONE, NG, session!, "yes");
+    expect(funded).toEqual([]);
+    expect(last()).toContain("expired");
+  });
+
+  it("paying in dollars starts a deposit, converting other currencies", async () => {
+    await bot.tryHandle(PHONE, NG, "add $20 to my stocks wallet");
+    await bot.tryHandle(PHONE, NG, "deposit 15000 naira to my stocks wallet");
+    expect(deposits).toEqual([20, 10]);
+  });
+
+  it("asks how much for a deposit with no amount", async () => {
+    await bot.tryHandle(PHONE, NG, "top up my stocks wallet");
+    expect(deposits).toEqual([]);
+    expect(last()).toContain("How much");
+  });
+
+  it("plain top-up talk is left to the normal top-up", async () => {
+    for (const t of ["add money", "top up", "/topup 5000", "I have 5000 each week to put in stocks"]) {
+      expect(parseStockRequest(t)?.intent).not.toBe("deposit");
+      expect(parseStockRequest(t)?.intent).not.toBe("fund");
+    }
   });
 });

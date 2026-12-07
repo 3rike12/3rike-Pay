@@ -159,10 +159,11 @@ describe("stocks through the real bot", () => {
   });
 
   it("yes comes back through the confirm state and places the order once, then the session is clear", async () => {
-    await say("buy 13000 of tesla");
+    await say("buy 100 of tesla");
     const reply = await say("yes");
     expect(h.placeBuy).toHaveBeenCalledTimes(1);
-    expect(h.placeBuy).toHaveBeenCalledWith(expect.objectContaining({ userId: "user_1", cashAmount: 13_000, currency: "KES", reference: expect.stringMatching(/^stk:/) }));
+    // Stocks are bought from the dollar stocks wallet.
+    expect(h.placeBuy).toHaveBeenCalledWith(expect.objectContaining({ userId: "user_1", cashAmount: 100, currency: "USD", reference: expect.stringMatching(/^stk:/) }));
     expect(reply).toContain("Bought");
     expect(h.session.state).toBe("idle");
   });

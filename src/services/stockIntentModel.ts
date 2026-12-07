@@ -40,7 +40,7 @@ export interface IntentContext {
 export type Understood = StockRequest | null | undefined;
 export type IntentEngine = (text: string, ctx: IntentContext) => Promise<Understood>;
 
-const INTENTS = ["buy", "recurring_buy", "sell", "holdings", "research", "plan", "stocks_help", "buy_hint", "sell_hint", "quote", "watch", "unwatch", "watchlist", "brief", "list", "say", "none"] as const;
+const INTENTS = ["buy", "recurring_buy", "sell", "holdings", "research", "plan", "stocks_help", "buy_hint", "sell_hint", "quote", "watch", "unwatch", "watchlist", "brief", "list", "wallet", "fund", "deposit", "say", "none"] as const;
 type IntentName = typeof INTENTS[number];
 
 export const INTENT_PROMPT = [
@@ -62,6 +62,9 @@ export const INTENT_PROMPT = [
   "- watch / unwatch / watchlist: price alerts. thresholdPct if given. all = true for \"stop all alerts\".",
   "- brief: a morning prices message; on = true to start, false to stop.",
   "- stocks_help: how stocks work here.",
+  "- wallet: they ask about their stocks wallet or how to add money for stocks (\"my stocks wallet\", \"how do I fund this\", \"how much do I have for stocks\").",
+  "- fund: they want to MOVE money from their business/app balance into the stocks wallet (\"move 5000 to my stocks wallet\", \"put 2000 naira into stocks\", \"transfer to investing\"). amount/currency if given.",
+  "- deposit: they want to PAY dollars in from outside into the stocks wallet (\"add $20 to my stocks wallet\", \"deposit 50 usd for stocks\", \"top up my stocks\"). amount/currency if given.",
   "- say: they said something about stocks that needs a short question back to continue (\"which stock?\"). Put the question in \"say\", under 40 words, friendly, no links. Use it rarely: prefer buy_hint, research or plan.",
   "- none: NOT about stocks (balance, invoices, top-up, withdrawing, greetings, anything else).",
   "",
@@ -69,7 +72,8 @@ export const INTENT_PROMPT = [
   "- Numbers: only use an amount the person actually wrote. Never invent or convert one. \"one USD\" is 1 USD.",
   "- Spend only when they clearly mean it now. A question (\"how much will 500 get me\") is research, not buy.",
   "- Words like \"purse\" or \"wallet balance\" mean their money, not a stock.",
-  "- Money in the app is in their wallet currency unless they name another.",
+  "- Buying uses the stocks wallet, which is in dollars. A bare number in a buy is dollars unless they name another currency.",
+  "- \"top up\" or \"add money\" with no mention of stocks is about their normal balance: none.",
 ].join("\n");
 
 const cap = (s: unknown, n: number) => (typeof s === "string" ? s.trim().slice(0, n) : "");
@@ -141,6 +145,11 @@ export function toRequest(raw: any, text: string, ctx: IntentContext): Understoo
     case "buy_hint":
     case "sell_hint":
       return { intent: intent, ...(stock ? { query: stock } : {}) };
+    case "wallet":
+      return { intent: "wallet" };
+    case "fund":
+    case "deposit":
+      return { intent, ...(amount !== undefined ? { amount } : {}), ...cur };
     case "holdings": case "list": case "watchlist": case "stocks_help":
       return { intent };
     case "quote":

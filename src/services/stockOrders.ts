@@ -7,6 +7,7 @@ import { fromUsd, liabilities, onChainBalanceUsd, toUsd } from "@/services/treas
 import { getStockVenue, type StockVenue, type VenueResult } from "@/services/stockVenue";
 import type { StockToken } from "@/services/stocks";
 import { OrderRefused } from "@/services/orderErrors";
+import { STOCK_CURRENCY } from "@/services/stockWallet";
 import { minorExponent, toMinor } from "@/utils/money";
 import { createLogger } from "@/utils/logger";
 
@@ -163,9 +164,13 @@ function checkImpact(bps: number) {
   }
 }
 
-/** The treasury must be able to cover what it already owes, and the USDC this order will spend. */
+/**
+ * The treasury must be able to cover what it owes in stock wallets (USD, the money these orders
+ * spend) and the USDC this order will spend. Business balances in other currencies are a separate
+ * book and do not count here.
+ */
 async function checkTreasury(usd: number) {
-  const [assets, owed] = await Promise.all([onChainBalanceUsd(), liabilities()]);
+  const [assets, owed] = await Promise.all([onChainBalanceUsd(), liabilities({ currency: STOCK_CURRENCY })]);
   if (assets < usd || assets < owed.totalUsd) {
     logger.error("Treasury cannot cover a stock order", { assets, liabilities: owed.totalUsd, usd });
     throw new OrderRefused("Stocks are temporarily unavailable. Please try again shortly.");

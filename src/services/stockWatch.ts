@@ -70,7 +70,7 @@ export interface AlertMessage {
 
 export const alertText = (m: AlertMessage): string => {
   const up = m.changePercent > 0;
-  return `*${m.ticker} is ${up ? "up" : "down"} ${Math.abs(m.changePercent).toFixed(1)}%* ${up ? "▲" : "▼"}\n\n$${m.from.toFixed(2)} → $${m.to.toFixed(2)} per share since I last told you.\n\nSee the chart: *price of ${m.ticker}*\nStop following: *unwatch ${m.ticker}*`;
+  return `*${m.ticker} is ${up ? "up" : "down"} ${Math.abs(m.changePercent).toFixed(1)}%* ${up ? "▲" : "▼"}\n\n$${m.from.toFixed(2)} → $${m.to.toFixed(2)} a share since I last told you.\n\nWant to know why? *why is ${m.ticker} ${up ? "up" : "down"}?*\nSee the chart: *price of ${m.ticker}*\nBuy some: *buy $10 of ${m.ticker}*\nStop following: *unwatch ${m.ticker}*`;
 };
 
 /**
