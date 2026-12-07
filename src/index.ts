@@ -19,6 +19,7 @@ import { renderMetrics } from "@/utils/metrics";
 
 const logger = createLogger("server");
 import webhooksRouter from "@/api/webhooks";
+import adminRouter from "@/api/admin";
 import notifyRouter from "@/api/notify";
 import flowRouter from "@/api/flow";
 import transferFlowRouter from "@/api/transferFlow";
@@ -81,6 +82,9 @@ app.get("/metrics", (req: express.Request, res: express.Response) => {
   if (req.headers.authorization !== `Bearer ${token}`) return res.status(401).json({ error: "Unauthorized" });
   res.type("text/plain; version=0.0.4").send(renderMetrics());
 });
+
+// The admin area (login + live metrics). Off unless the ADMIN_* settings are all set.
+app.use("/admin", adminRouter);
 
 // ============================================
 // API Routes

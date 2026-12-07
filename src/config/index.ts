@@ -422,6 +422,15 @@ export const config = {
   logFormat: process.env.LOG_FORMAT || (process.env.NODE_ENV === "production" ? "json" : "pretty"),
   /** A scraper reads GET /metrics with this as a bearer token. Unset: the endpoint is off. A secret: env only. */
   metricsToken: process.env.METRICS_TOKEN || "",
+  /**
+   * The admin area (/admin): one login for the people who run the app. All three are secrets, env only. Unset: it is off.
+   * Make the hash with `npm run admin:hash -- "a long password"`; the session secret is any random 32+ characters.
+   */
+  admin: {
+    username: process.env.ADMIN_USERNAME || "",
+    passwordHash: process.env.ADMIN_PASSWORD_HASH || "",
+    sessionSecret: process.env.ADMIN_SESSION_SECRET || "",
+  },
   /** Include what people type in the "Incoming message" log line. Off by default: it is their financial questions. */
   logMessageText: process.env.LOG_MESSAGE_TEXT === "true",
 } as const;

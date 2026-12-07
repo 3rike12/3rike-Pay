@@ -111,6 +111,33 @@ export function renderMetrics(): string {
   return out.join("\n") + "\n";
 }
 
+export interface MetricsSnapshot {
+  uptimeSeconds: number;
+  memoryBytes: number;
+  counters: Array<{ name: string; help: string; series: Array<{ labels: Labels; value: number }> }>;
+  histograms: Array<{ name: string; help: string; series: Array<{ labels: Labels; count: number; sum: number; average: number }> }>;
+}
+
+const parseLabels = (key: string): Labels => {
+  const out: Labels = {};
+  for (const m of key.matchAll(/(\w+)="((?:[^"\\]|\\.)*)"/g)) out[m[1]] = m[2].replace(/\\(.)/g, "$1");
+  return out;
+};
+
+/** Everything recorded so far, as plain data (for the admin dashboard). */
+export function snapshotMetrics(): MetricsSnapshot {
+  return {
+    uptimeSeconds: Math.round(process.uptime()),
+    memoryBytes: process.memoryUsage().rss,
+    counters: [...counters].map(([name, m]) => ({ name, help: m.help, series: [...m.series].map(([k, value]) => ({ labels: parseLabels(k), value })) })),
+    histograms: [...histograms].map(([name, m]) => ({
+      name,
+      help: m.help,
+      series: [...m.series].map(([k, s]) => ({ labels: parseLabels(k), count: s.count, sum: s.sum, average: s.count ? s.sum / s.count : 0 })),
+    })),
+  };
+}
+
 /** Test hook: forget everything recorded. */
 export function resetMetrics() {
   for (const m of counters.values()) m.series.clear();
