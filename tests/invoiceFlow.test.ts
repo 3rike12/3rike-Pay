@@ -1199,7 +1199,8 @@ describe("invoicing is paused: only top-ups remain", () => {
     expect(rows).not.toContain("create_invoice");
     expect(rows).not.toContain("invoices");
     expect(rows).not.toContain("create_product");
-    expect(rows).toEqual(expect.arrayContaining(["top_up", "check_balance", "transactions", "cash_out", "business_profile", "set_currency"]));
+    expect(rows).not.toContain("business_profile");
+    expect(rows).toEqual(expect.arrayContaining(["top_up", "check_balance", "transactions", "cash_out", "set_currency"]));
   });
 
   it("the balance screen no longer offers 'Request payment'", async () => {

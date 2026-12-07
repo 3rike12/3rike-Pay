@@ -2496,14 +2496,24 @@ async function sendNoAccountPrompt(phone: string, user: any) {
 
 /** Menu rows that belong to the legacy Nigerian-banking features. */
 /** Menu rows hidden while invoicing is paused. */
-const INVOICING_MENU_ROWS = new Set(["create_invoice", "invoices", "create_product"]);
+const INVOICING_MENU_ROWS = new Set(["create_invoice", "invoices", "create_product", "business_profile"]);
+/** Menu wording that talks about shops and earnings, swapped for plain money words while invoicing is paused. */
+const PAUSED_MENU_COPY: Record<string, { title?: string; description: string }> = {
+  check_balance: { description: "What you have to spend" },
+  transactions: { title: "Activity", description: "Money in and out" },
+  cash_out: { description: "Send your balance to a bank" },
+  set_currency: { description: "Choose your currency" },
+};
 const LEGACY_MENU_ROWS = new Set(["send_money", "buy_airtime", "buy_data"]);
 
 async function sendMainMenu(phone: string, user?: any) {
-  const shop = user?.business?.name;
+  const paused = invoicingPaused();
+  const shop = paused ? undefined : user?.business?.name;
   const sections = MESSAGES.MAIN_MENU.SECTIONS.map((s) => ({
-    title: s.title,
-    rows: s.rows.filter((r) => (config.features.legacyBanking || !LEGACY_MENU_ROWS.has(r.id)) && !(invoicingPaused() && INVOICING_MENU_ROWS.has(r.id))),
+    title: paused && s.title === "Business" ? "Settings" : s.title,
+    rows: s.rows
+      .filter((r) => (config.features.legacyBanking || !LEGACY_MENU_ROWS.has(r.id)) && !(paused && INVOICING_MENU_ROWS.has(r.id)))
+      .map((r) => (paused && PAUSED_MENU_COPY[r.id] ? { ...r, ...PAUSED_MENU_COPY[r.id] } : r)),
   })).filter((s) => s.rows.length > 0);
   // WhatsApp lists hold at most 10 rows: add the stocks entry only if there is room for it.
   if (sections.reduce((n, s) => n + s.rows.length, 0) < 10) sections.push({ title: "Invest", rows: [{ id: "stocks", title: "Stocks" } as any] });

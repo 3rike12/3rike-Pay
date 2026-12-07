@@ -8,7 +8,7 @@ import PayPage from "./PayPage";
 import "@/styles/pay.css";
 
 type PayData = {
-  merchant: string; amount: number; currency: string; status: string; enabled: boolean;
+  merchant: string; topUp?: boolean; amount: number; currency: string; status: string; enabled: boolean;
   reference: string;
   walletChainIds?: number[];
   walletConnectProjectId?: string | null;
@@ -72,7 +72,7 @@ function Bootstrap() {
       const body = await response.json();
       if (!response.ok) throw new Error(body.error || "We couldn't load this invoice. Please try again.");
       setData({ ...body, reference });
-      document.title = `Pay ${body.merchant} · 3rike Pay`;
+      document.title = body.topUp ? "Top up · 3rike Pay" : `Pay ${body.merchant} · 3rike Pay`;
     }).catch((cause: unknown) => setError(cause instanceof Error ? cause.message : "We couldn't load this invoice."));
   }, []);
 

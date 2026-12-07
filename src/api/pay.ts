@@ -9,7 +9,7 @@ import {
   getCryptoPaymentState,
   scheduleCryptoVerification,
 } from "@/services/cryptoInvoice";
-import { getInvoiceByReference } from "@/services/invoice";
+import { getInvoiceByReference, isTopUpInvoice } from "@/services/invoice";
 import { paymentQrPng } from "@/utils/qr";
 import { createLogger } from "@/utils/logger";
 
@@ -53,6 +53,7 @@ async function publicView(reference: string) {
     include: { merchant: { include: { business: true } } },
   });
   if (!invoice) return null;
+  const topUp = isTopUpInvoice(invoice.items);
 
   const tx = await prisma.transaction.findUnique({ where: { reference } });
   const quote = (tx?.metadata as any)?.bridge ?? null;
@@ -64,11 +65,14 @@ async function publicView(reference: string) {
 
   return {
     reference: invoice.reference,
-    merchant: invoice.merchant?.business?.name || invoice.merchant?.name || "Merchant",
+    // A top-up is the person adding money to their own balance, so it carries
+    // no shop details: just their own name, if they have one.
+    topUp,
+    merchant: topUp ? invoice.merchant?.name || "" : invoice.merchant?.business?.name || invoice.merchant?.name || "Merchant",
     // The shop details the merchant saved in their business profile - the same
     // ones an invoice carries. Never the user id, the buyer's phone, or the
     // internal invoice id.
-    merchantInfo: {
+    merchantInfo: topUp ? {} : {
       name: invoice.merchant?.business?.name || invoice.merchant?.name || null,
       country: invoice.merchant?.business?.country ?? null,
       phone: invoice.merchant?.business?.phone ?? null,

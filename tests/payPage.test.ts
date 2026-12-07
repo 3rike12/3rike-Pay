@@ -28,7 +28,7 @@ vi.mock("@/services/cryptoInvoice", () => ({
   scheduleCryptoVerification: vi.fn(),
 }));
 const getInvoiceByReference = vi.fn();
-vi.mock("@/services/invoice", () => ({ getInvoiceByReference: (...a: any[]) => getInvoiceByReference(...a), settleInvoicePayment: vi.fn() }));
+vi.mock("@/services/invoice", () => ({ getInvoiceByReference: (...a: any[]) => getInvoiceByReference(...a), settleInvoicePayment: vi.fn(), isTopUpInvoice: (items: any) => Array.isArray(items) && items.length === 1 && items[0]?.name === "Wallet top-up" }));
 
 import { config } from "@/config";
 import { payApiRouter } from "@/api/pay";
@@ -80,6 +80,16 @@ describe("pay API: merchant details", () => {
     const res = await request(app()).get("/api/pay/3RIKE-TEST-1");
     expect(res.body.merchant).toBe("Owner Name");
     expect(res.body.merchantInfo.phone).toBeNull();
+  });
+
+  it("a wallet top-up shows no shop details, only the person's own name", async () => {
+    invoiceFind.mockResolvedValue({ ...invoice, items: [{ name: "Wallet top-up", qty: 1, unitPrice: 20 }], merchant: { name: "Ada", business: { name: "Kigali Corner Shop", country: "RW", phone: "+250788123456" } } });
+    txFind.mockResolvedValue(null);
+    const res = await request(app()).get("/api/pay/3RIKE-TEST-1");
+    expect(res.body.topUp).toBe(true);
+    expect(res.body.merchant).toBe("Ada");
+    expect(res.body.merchantInfo).toEqual({});
+    expect(JSON.stringify(res.body)).not.toContain("Kigali Corner Shop");
   });
 });
 
