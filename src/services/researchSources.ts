@@ -415,12 +415,20 @@ export interface BuzzPost {
 export interface Buzz {
   ticker: string;
   platform: "Reddit";
-  /** Posts found in the last 7 days across the finance subreddits searched. */
+  /** Posts found in the last 7 days across the finance subreddits searched (or mentions in the last 24 hours, for the mention counter). */
   posts: number;
+  /** Where the numbers come from, in words. */
+  window: string;
+  /** Rank among the most-discussed stocks on Reddit, 1 is the most. Mention counter only. */
+  rank?: number;
+  rankBefore?: number;
+  /** Mentions in the 24 hours before the latest 24. */
+  mentionsBefore?: number;
+  upvotes?: number;
   /** Posts whose titles lean bullish or bearish by a rough word match. */
   bullishPosts: number;
   bearishPosts: number;
-  lean: "bullish" | "bearish" | "mixed" | "quiet";
+  lean: "bullish" | "bearish" | "mixed" | "quiet" | "unknown";
   /** The most talked-about posts, highest score first. */
   top: BuzzPost[];
 }
@@ -446,6 +454,7 @@ export function toBuzz(symbol: string, posts: Array<{ title: string; subreddit: 
     ticker: symbol,
     platform: "Reddit",
     posts: posts.length,
+    window: "last 7 days",
     bullishPosts,
     bearishPosts,
     lean,
@@ -528,6 +537,73 @@ export function createRedditSource(cfg: {
       const buzz = toBuzz(symbol, posts);
       cache.set(symbol, { at: t, buzz });
       return buzz;
+    },
+  };
+}
+
+/**
+ * Reddit mention counts from ApeWisdom (apewisdom.io): free, no key, no login. It counts
+ * how often each stock is named across r/wallstreetbets, r/stocks, r/investing and others
+ * in the last 24 hours, with its rank and the day before. It says how much people are
+ * talking, not whether they are happy. Only the most-discussed stocks appear; a stock
+ * that is not listed is "quiet".
+ */
+export function createApeWisdomSource(cfg: { fetchImpl?: JsonFetch; now?: () => number; cacheMs?: number; baseUrl?: string } = {}): ResearchSource {
+  const doFetch: JsonFetch = cfg.fetchImpl ?? ((url, init) => fetch(url, init));
+  const now = cfg.now ?? Date.now;
+  const cacheMs = cfg.cacheMs ?? 10 * 60_000;
+  const base = (cfg.baseUrl ?? "https://apewisdom.io/api/v1.0/filter/all-stocks/page").replace(/\/$/, "");
+  let table: { at: number; rows: Map<string, any>; total: number } | null = null;
+  let loading: Promise<void> | null = null;
+
+  async function page(n: number): Promise<any> {
+    const res = await doFetch(`${base}/${n}`, { headers: { "User-Agent": "stock-research (read-only)" }, signal: AbortSignal.timeout(8_000) });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    return res.json();
+  }
+
+  async function refresh(t: number) {
+    const first = await page(1);
+    const pages = Math.min(Math.max(Number(first?.pages) || 1, 1), 10);
+    const rest = await Promise.all(Array.from({ length: pages - 1 }, (_, i) => page(i + 2).catch(() => null)));
+    const rows = new Map<string, any>();
+    for (const body of [first, ...rest]) for (const r of Array.isArray(body?.results) ? body.results : []) if (typeof r?.ticker === "string") rows.set(r.ticker.toUpperCase(), r);
+    if (!rows.size) throw new Error("empty table");
+    table = { at: t, rows, total: rows.size };
+  }
+
+  return {
+    id: "apewisdom",
+    async forTicker() {
+      return [];
+    },
+    async buzz(rawTicker) {
+      const symbol = String(rawTicker || "").toUpperCase().replace(/[^A-Z0-9.]/g, "");
+      if (!symbol) return null;
+      const t = now();
+      if (!table || t - table.at >= cacheMs) {
+        loading ??= refresh(t).finally(() => (loading = null));
+        await loading;
+      }
+      const r = table!.rows.get(symbol.replace(/\./g, "-")) ?? table!.rows.get(symbol);
+      if (!r) return null;
+      const n = (v: unknown) => (Number.isFinite(Number(v)) ? Number(v) : undefined);
+      const mentions = n(r.mentions);
+      if (mentions === undefined) return null;
+      return {
+        ticker: symbol,
+        platform: "Reddit",
+        posts: mentions,
+        window: "last 24 hours (mentions across finance subreddits)",
+        bullishPosts: 0,
+        bearishPosts: 0,
+        lean: "unknown",
+        top: [],
+        ...(n(r.rank) !== undefined ? { rank: n(r.rank) } : {}),
+        ...(n(r.rank_24h_ago) !== undefined ? { rankBefore: n(r.rank_24h_ago) } : {}),
+        ...(n(r.mentions_24h_ago) !== undefined ? { mentionsBefore: n(r.mentions_24h_ago) } : {}),
+        ...(n(r.upvotes) !== undefined ? { upvotes: n(r.upvotes) } : {}),
+      };
     },
   };
 }

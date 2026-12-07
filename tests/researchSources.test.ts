@@ -351,3 +351,33 @@ describe("Reddit buzz", () => {
     expect(await combineSources([bad, { id: "feed", forTicker: async () => [] }])!.buzz!("TSLA")).toBeNull();
   });
 });
+
+import { createApeWisdomSource } from "@/services/researchSources";
+
+describe("ApeWisdom mention counter", () => {
+  const rows = (items: any[]) => ({ count: items.length, pages: 1, current_page: 1, results: items });
+  const row = (ticker: string, o: any = {}) => ({ rank: 4, ticker, name: ticker, mentions: 40, upvotes: 200, rank_24h_ago: 9, mentions_24h_ago: 12, ...o });
+  const make = (pagesBody: any[], extra: any = {}) => {
+    const urls: string[] = [];
+    const f = (async (url: string) => (urls.push(url), { ok: true, status: 200, json: async () => pagesBody[Number(url.split("/").pop()) - 1] })) as any;
+    return { urls, source: createApeWisdomSource({ fetchImpl: f, now: () => NOW, ...extra }) };
+  };
+
+  it("gives mentions, rank, and the day before for a listed stock, with no tone claimed", async () => {
+    const { source } = make([rows([row("TSLA")])]);
+    expect(await source.buzz!("tsla")).toMatchObject({ ticker: "TSLA", platform: "Reddit", posts: 40, rank: 4, rankBefore: 9, mentionsBefore: 12, upvotes: 200, lean: "unknown" });
+  });
+  it("is null for a stock that is not among the most discussed", async () => {
+    expect(await make([rows([row("TSLA")])]).source.buzz!("ZZZZ")).toBeNull();
+  });
+  it("reads every page once, then answers from memory", async () => {
+    const { source, urls } = make([{ ...rows([row("AAA")]), pages: 2 }, rows([row("BBB")])]);
+    expect((await source.buzz!("BBB"))?.ticker).toBe("BBB");
+    await source.buzz!("AAA");
+    expect(urls).toHaveLength(2);
+  });
+  it("throws when the service is down, so combineSources can skip it", async () => {
+    const f = (async () => ({ ok: false, status: 500, json: async () => ({}) })) as any;
+    await expect(createApeWisdomSource({ fetchImpl: f, now: () => NOW }).buzz!("TSLA")).rejects.toThrow("500");
+  });
+});

@@ -57,7 +57,7 @@ import { createChatModel } from "@/services/agent/chatModel";
 import { createAgentMemory, type AgentMemory } from "@/services/agent/memory";
 import { resolveAgentEngine } from "@/services/agent/engine";
 import type { ToolDeps } from "@/services/agent/stockTools";
-import { combineSources, createFinnhubSource, createGoogleNewsSource, createRedditSource, createYahooFinanceSource } from "@/services/researchSources";
+import { combineSources, createFinnhubSource, createApeWisdomSource, createGoogleNewsSource, createRedditSource, createYahooFinanceSource } from "@/services/researchSources";
 import { incomingMessageFields } from "@/utils/requestLog";
 import { createDailyLimiter } from "@/services/dailyLimit";
 import { paymentQrPng } from "@/utils/qr";
@@ -104,6 +104,7 @@ export function startAgentMemoryMaintenance(): () => void {
 const newsSource = combineSources([
   ...((config as any).research?.newsApiKey ? [createFinnhubSource({ apiKey: (config as any).research.newsApiKey, baseUrl: (config as any).research.newsBaseUrl })] : []),
   ...((config as any).research?.redditClientId ? [createRedditSource({ clientId: (config as any).research.redditClientId, clientSecret: (config as any).research.redditClientSecret })] : []),
+  ...((config as any).research?.newsFeeds === true ? [createApeWisdomSource()] : []),
   ...((config as any).research?.newsFeeds === true ? [createYahooFinanceSource(), createGoogleNewsSource()] : []),
 ]);
 // Reading what people mean costs a model call per message, so it has its own generous daily cap per person.

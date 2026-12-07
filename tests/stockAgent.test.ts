@@ -88,7 +88,7 @@ describe("the toolbox", () => {
   it("get_social_buzz returns Reddit's rough read and top titles, and says so plainly when there is none", async () => {
     const buzz = { ticker: "NVDA", platform: "Reddit" as const, posts: 12, bullishPosts: 7, bearishPosts: 2, lean: "bullish" as const, top: [{ title: "NVDA to the moon", subreddit: "stocks", score: 500, comments: 80, date: "2026-12-05" }] };
     const out = (await run("get_social_buzz", { ticker: "NVDA" }, deps({ source: { id: "x", forTicker: async () => [], buzz: async () => buzz } }))).out as any;
-    expect(out).toMatchObject({ available: true, posts: 12, rough_lean: "bullish" });
+    expect(out).toMatchObject({ available: true, posts_or_mentions: 12, rough_lean: "bullish" });
     expect(out.top_posts[0]).toMatchObject({ title: "NVDA to the moon", upvotes: 500 });
     expect((await run("get_social_buzz", { ticker: "NVDA" }, deps({ source: { id: "x", forTicker: async () => [], buzz: async () => null } }))).out).toMatchObject({ available: false });
     expect((await run("get_social_buzz", { ticker: "NVDA" }, deps({ source: null }))).out).toMatchObject({ available: false });
