@@ -40,11 +40,34 @@ export interface Quote {
   asOf: string;
 }
 
+/** What professional analysts currently recommend, from the latest monthly tally. */
+export interface Sentiment {
+  ticker: string;
+  /** YYYY-MM-DD the tally is for. */
+  asOf: string;
+  strongBuy: number;
+  buy: number;
+  hold: number;
+  sell: number;
+  strongSell: number;
+  /** Analysts counted. */
+  total: number;
+  /** Share leaning buy and sell, in percent, so the answer never has to do the sums. */
+  buyPercent: number;
+  sellPercent: number;
+  /** The read in one word, from those shares. */
+  lean: "bullish" | "bearish" | "mixed";
+  /** The buy share a month earlier, when known, to say whether the mood is improving. */
+  buyPercentBefore?: number;
+}
+
 export interface ResearchSource {
   id: string;
   forTicker(ticker: string): Promise<SourceItem[]>;
   /** The current quote, or null when the provider has none for this ticker. */
   quote?(ticker: string): Promise<Quote | null>;
+  /** What analysts recommend, or null when the provider has no tally for this ticker. */
+  sentiment?(ticker: string): Promise<Sentiment | null>;
 }
 
 const DAY = 24 * 3600_000;
@@ -68,6 +91,37 @@ export function clean(text: unknown, max: number): string {
 const iso = (ms: number) => new Date(ms).toISOString().slice(0, 10);
 
 type Fetch = (url: string, init?: any) => Promise<{ ok: boolean; status: number; json: () => Promise<any> }>;
+
+const count = (v: unknown) => (Number.isFinite(Number(v)) && Number(v) > 0 ? Math.floor(Number(v)) : 0);
+
+/** Turns Finnhub's monthly analyst tallies into one read. Null when there are no analysts to count. */
+export function toSentiment(symbol: string, body: unknown): Sentiment | null {
+  if (!Array.isArray(body)) return null;
+  const rows = body
+    .filter((r) => r && typeof r.period === "string" && /^\d{4}-\d{2}-\d{2}$/.test(r.period))
+    .sort((a, b) => b.period.localeCompare(a.period));
+  const share = (r: any) => {
+    const total = count(r.strongBuy) + count(r.buy) + count(r.hold) + count(r.sell) + count(r.strongSell);
+    return { total, buy: total ? ((count(r.strongBuy) + count(r.buy)) / total) * 100 : 0, sell: total ? ((count(r.sell) + count(r.strongSell)) / total) * 100 : 0 };
+  };
+  const latest = rows[0];
+  if (!latest) return null;
+  const now = share(latest);
+  if (now.total === 0) return null;
+  const before = rows[1] ? share(rows[1]) : null;
+  const buyPercent = Math.round(now.buy);
+  const sellPercent = Math.round(now.sell);
+  return {
+    ticker: symbol,
+    asOf: latest.period,
+    strongBuy: count(latest.strongBuy), buy: count(latest.buy), hold: count(latest.hold), sell: count(latest.sell), strongSell: count(latest.strongSell),
+    total: now.total,
+    buyPercent,
+    sellPercent,
+    lean: buyPercent >= 60 && buyPercent - sellPercent >= 30 ? "bullish" : sellPercent >= 40 && sellPercent > buyPercent ? "bearish" : "mixed",
+    ...(before && before.total > 0 ? { buyPercentBefore: Math.round(before.buy) } : {}),
+  };
+}
 
 export function createFinnhubSource(cfg: { apiKey: string; baseUrl?: string; fetchImpl?: Fetch; now?: () => number; cacheMs?: number }): ResearchSource {
   const base = (cfg.baseUrl ?? "https://finnhub.io/api/v1").replace(/\/$/, "");
@@ -127,9 +181,20 @@ export function createFinnhubSource(cfg: { apiKey: string; baseUrl?: string; fet
   }
 
   const quotes = new Map<string, { at: number; quote: Quote | null }>();
+  const moods = new Map<string, { at: number; mood: Sentiment | null }>();
 
   return {
     id: "finnhub",
+    async sentiment(rawTicker) {
+      const symbol = String(rawTicker || "").toUpperCase().replace(/[^A-Z0-9.]/g, "");
+      if (!symbol) return null;
+      const t = now();
+      const hit = moods.get(symbol);
+      if (hit && t - hit.at < 6 * 3600_000) return hit.mood;
+      const mood = toSentiment(symbol, await get("/stock/recommendation", { symbol }));
+      moods.set(symbol, { at: t, mood });
+      return mood;
+    },
     async quote(rawTicker) {
       const symbol = String(rawTicker || "").toUpperCase().replace(/[^A-Z0-9.]/g, "");
       if (!symbol) return null;
@@ -298,6 +363,14 @@ export function combineSources(sources: ResearchSource[]): ResearchSource | null
         })
         .slice(0, MAX_COMBINED_NEWS);
       return [...news, ...earnings];
+    },
+    async sentiment(ticker) {
+      for (const s of list) {
+        if (!s.sentiment) continue;
+        const m = await s.sentiment(ticker).catch(() => null);
+        if (m) return m;
+      }
+      return null;
     },
     async quote(ticker) {
       for (const s of list) {

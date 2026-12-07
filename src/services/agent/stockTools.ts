@@ -8,7 +8,7 @@ import type { Plan } from "@/services/planBuilder";
 // ============================================
 // The stock agent's toolbox
 //
-// Seven tools the model may choose from. Every one is READ-ONLY: none places an order,
+// Seven tools (eight with the market-context tool) the model may choose from. Every one is READ-ONLY: none places an order,
 // moves money or changes anything. Rules that hold for all of them:
 //   - They are built for ONE person and ONE request. The person is fixed inside each tool
 //     and the model never passes a user id, so it cannot ask about anyone else.
@@ -107,6 +107,29 @@ export function buildStockTools(deps: ToolDeps, state: RunState): AgentTool[] {
     },
   };
 
+  const sentimentTool: AgentTool = {
+    spec: { name: "get_sentiment", description: "What professional analysts currently recommend for a stock: how many say buy, hold or sell, the share leaning each way, and whether that has improved over the last month. Use it when asked what people or experts think, or whether a stock is a good buy. It is opinion, not a forecast: say so, and never present it as advice.", parameters: obj({ ticker: TICKER }, ["ticker"]) },
+    parse: tickerArgs,
+    maxCalls: 2,
+    async run({ ticker }) {
+      const t = await token(ticker);
+      if (!deps.source?.sentiment) return { available: false, reason: "No analyst data source is configured." };
+      const m = await deps.source.sentiment(t.ticker);
+      if (!m) return { available: false, reason: "No analyst recommendations were found for this stock." };
+      return {
+        available: true,
+        source: "Analyst recommendations via Finnhub",
+        as_of: m.asOf,
+        analysts: m.total,
+        counts: { strong_buy: m.strongBuy, buy: m.buy, hold: m.hold, sell: m.sell, strong_sell: m.strongSell },
+        buy_percent: m.buyPercent,
+        sell_percent: m.sellPercent,
+        lean: m.lean,
+        ...(m.buyPercentBefore !== undefined ? { buy_percent_a_month_earlier: m.buyPercentBefore } : {}),
+      };
+    },
+  };
+
   const historyTool: AgentTool = {
     spec: { name: "get_price_history", description: "How the stock has behaved over recent weeks, from prices we recorded: the 7 and 30 day change, the worst drop in 30 days and a low/medium/high volatility label. Fields are null when we have not recorded enough history.", parameters: obj({ ticker: TICKER }, ["ticker"]) },
     parse: tickerArgs,
@@ -185,5 +208,5 @@ export function buildStockTools(deps: ToolDeps, state: RunState): AgentTool[] {
     },
   };
 
-  return [findStockTool, quoteTool, newsTool, historyTool, portfolioTool, plansTool, ...(deps.marketContext ? [contextTool] : [])];
+  return [findStockTool, quoteTool, newsTool, sentimentTool, historyTool, portfolioTool, plansTool, ...(deps.marketContext ? [contextTool] : [])];
 }

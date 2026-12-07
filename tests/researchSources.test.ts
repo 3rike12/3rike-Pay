@@ -257,3 +257,32 @@ describe("combineSources", () => {
     expect(await c.quote!("TSLA")).toEqual(q);
   });
 });
+
+import { toSentiment } from "@/services/researchSources";
+
+describe("analyst sentiment", () => {
+  const row = (period: string, o: Partial<Record<string, number>>) => ({ period, strongBuy: 0, buy: 0, hold: 0, sell: 0, strongSell: 0, ...o });
+
+  it("turns the latest tally into shares, a lean and last month's buy share", () => {
+    const m = toSentiment("NVDA", [row("2026-11-01", { strongBuy: 10, buy: 20, hold: 8, sell: 1, strongSell: 1 }), row("2026-12-01", { strongBuy: 14, buy: 20, hold: 5, sell: 1 })]);
+    expect(m).toMatchObject({ ticker: "NVDA", asOf: "2026-12-01", total: 40, buyPercent: 85, sellPercent: 3, lean: "bullish", buyPercentBefore: 75 });
+  });
+  it("calls a split or a hold-heavy tally mixed, and a sell-heavy one bearish", () => {
+    expect(toSentiment("X", [row("2026-12-01", { buy: 5, hold: 10, sell: 5 })])?.lean).toBe("mixed");
+    expect(toSentiment("X", [row("2026-12-01", { buy: 2, hold: 3, sell: 6, strongSell: 2 })])?.lean).toBe("bearish");
+  });
+  it("gives null for no analysts, bad rows or junk", () => {
+    expect(toSentiment("X", [])).toBeNull();
+    expect(toSentiment("X", [row("2026-12-01", {})])).toBeNull();
+    expect(toSentiment("X", [{ period: "soon", buy: 5 }])).toBeNull();
+    expect(toSentiment("X", { error: "no access" })).toBeNull();
+  });
+  it("Finnhub source asks the recommendation endpoint and combineSources passes it through", async () => {
+    const urls: string[] = [];
+    const f = (async (url: string) => (urls.push(url), { ok: true, status: 200, json: async () => [{ period: "2026-12-01", strongBuy: 3, buy: 3, hold: 1, sell: 0, strongSell: 0 }] })) as any;
+    const fin = createFinnhubSource({ apiKey: "k", fetchImpl: f, now: () => NOW });
+    const both = combineSources([{ id: "feed", forTicker: async () => [] }, fin])!;
+    expect((await both.sentiment!("tsla"))?.lean).toBe("bullish");
+    expect(urls[0]).toContain("/stock/recommendation?symbol=TSLA");
+  });
+});

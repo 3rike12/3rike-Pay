@@ -47,9 +47,9 @@ const run = async (name: string, args: unknown, d = deps()) => {
 };
 
 describe("the toolbox", () => {
-  it("has these six tools, and none can place an order or move money", () => {
+  it("has these seven tools, and none can place an order or move money", () => {
     const names = buildStockTools(deps(), newRunState()).map((t) => t.spec.name);
-    expect(names.sort()).toEqual(["build_plans", "find_stock", "get_my_portfolio", "get_news", "get_price_history", "get_quote"]);
+    expect(names.sort()).toEqual(["build_plans", "find_stock", "get_my_portfolio", "get_news", "get_price_history", "get_quote", "get_sentiment"]);
     expect(names.join(" ")).not.toMatch(/buy|sell|order|transfer|withdraw|pay/);
   });
 
@@ -75,6 +75,14 @@ describe("the toolbox", () => {
     expect((await run("get_quote", { ticker: "nvda" })).out).toMatchObject({ available: true, price_usd: 188.5, change_since_previous_close_percent: 4.7 });
     expect((await run("get_quote", { ticker: "NVDA" }, deps({ source: null }))).out).toMatchObject({ available: false });
     expect((await run("get_quote", { ticker: "NVDA" }, deps({ source: { id: "x", forTicker: async () => [], quote: async () => null } }))).out).toMatchObject({ available: false });
+  });
+
+  it("get_sentiment returns the analyst read, and says so plainly when there is none", async () => {
+    const mood = { ticker: "NVDA", asOf: "2026-12-01", strongBuy: 14, buy: 20, hold: 5, sell: 1, strongSell: 0, total: 40, buyPercent: 85, sellPercent: 3, lean: "bullish" as const, buyPercentBefore: 75 };
+    const withMood = deps({ source: { id: "x", forTicker: async () => [], sentiment: async () => mood } });
+    expect((await run("get_sentiment", { ticker: "NVDA" }, withMood)).out).toMatchObject({ available: true, lean: "bullish", buy_percent: 85, analysts: 40, buy_percent_a_month_earlier: 75 });
+    expect((await run("get_sentiment", { ticker: "NVDA" }, deps({ source: { id: "x", forTicker: async () => [], sentiment: async () => null } }))).out).toMatchObject({ available: false });
+    expect((await run("get_sentiment", { ticker: "NVDA" }, deps({ source: null }))).out).toMatchObject({ available: false });
   });
 
   it("get_news returns dated, sourced items, and remembers them so we can credit the source ourselves", async () => {
