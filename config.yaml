@@ -56,3 +56,8 @@ app:
   # APP_NAME: 3rike Pay
   # APP_CURRENCY: NGN
   LOG_LEVEL: debug
+  # The admin service (a separate process: npm run start:admin) reads the API's metrics from here.
+  # ADMIN_METRICS_URL: http://api:3000/metrics
+  # ADMIN_PORT: 4000
+  # json: one object per line for a log service to search; pretty: a readable line. Unset: json in production, pretty otherwise.
+  # LOG_FORMAT: json

@@ -52,6 +52,9 @@ export const RULES: Record<string, Rule> = {
   APP_NAME: { t: "string" },
   APP_CURRENCY: { t: "currencies" },
   LOG_LEVEL: e("debug", "info", "warn", "error"),
+  LOG_FORMAT: e("json", "pretty"),
+  ADMIN_METRICS_URL: { t: "url" },
+  ADMIN_PORT: i(1, 65535),
 };
 
 /** RAIL_<ID>_MIN_USD / _MAX_USD / _PAYOUT_MIN_USD for any rail. */

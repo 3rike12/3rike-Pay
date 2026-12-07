@@ -5,6 +5,9 @@ services:
   app:
     ports:
       - "${PORT:-3000}:3000"
+  admin:
+    ports:
+      - "${ADMIN_PORT:-4000}:4000"
   redis:
     ports:
       - "${REDIS_PORT:-6379}:6379"

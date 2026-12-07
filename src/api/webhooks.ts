@@ -2,7 +2,8 @@ import { transcribe, isConfirmation, isCancellation } from "@/services/transcrib
 import { createDailyLimiter } from "@/services/dailyLimit";
 import { Router, Request, Response } from "express";
 import { config } from "@/config";
-import { createLogger } from "@/utils/logger";
+import { createLogger, maskPhone, newTraceId, withLogContext } from "@/utils/logger";
+import { metrics } from "@/utils/metrics";
 
 const logger = createLogger("webhook");
 import { handleMessage } from "@/bot";
@@ -132,12 +133,23 @@ router.post("/whatsapp", async (req: Request, res: Response) => {
             void whatsapp.markAsRead(msg.id).catch(() => {});
 
             // Process message
-            await handleMessage(
-              phone,
-              name,
-              text,
-              buttonReply ? { id: buttonReply.id, title: buttonReply.title } : undefined,
-              listReply ? { id: listReply.id, title: listReply.title, description: listReply.description } : undefined
+            // Everything logged while this message is handled carries the same trace id and the masked number.
+            await withLogContext({ traceId: newTraceId(), user: maskPhone(phone), ...(msg.id ? { messageId: msg.id } : {}) }, () =>
+              metrics.messageSeconds.time({}, async () => {
+                try {
+                  await handleMessage(
+                    phone,
+                    name,
+                    text,
+                    buttonReply ? { id: buttonReply.id, title: buttonReply.title } : undefined,
+                    listReply ? { id: listReply.id, title: listReply.title, description: listReply.description } : undefined
+                  );
+                  metrics.messages.inc({ outcome: "ok" });
+                } catch (error) {
+                  metrics.messages.inc({ outcome: "error" });
+                  throw error;
+                }
+              })
             );
             } finally {
               if (msg.id) inFlightWhatsAppMessages.delete(msg.id);
