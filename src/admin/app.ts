@@ -4,29 +4,31 @@ import express, { Router, type NextFunction, type Request, type Response } from 
 import rateLimit from "express-rate-limit";
 import { config } from "@/config";
 import { createLogger } from "@/utils/logger";
-import { renderMetrics, snapshotMetrics, type MetricsSnapshot } from "@/utils/metrics";
+import type { MetricsSnapshot } from "@/utils/metrics";
 
 const logger = createLogger("admin");
 
 // ============================================
-// The admin area: /admin
+// The admin service: its own small server, separate from the API.
 //
-// One login for the people who run the app, and a page of live numbers behind it. It is OFF unless all three of
-// ADMIN_USERNAME, ADMIN_PASSWORD_HASH and ADMIN_SESSION_SECRET are set (it then answers 404, so nothing shows that
-// it exists).
+// It is NOT part of the API process and shares nothing with it but a read-only feed: it asks the API for its /metrics
+// (with METRICS_TOKEN) and draws what comes back. It can run on another host or a private network and be exposed on its
+// own address, so the API's public routes never carry an admin page or an admin login.
+//
+// It is OFF unless all three of ADMIN_USERNAME, ADMIN_PASSWORD_HASH and ADMIN_SESSION_SECRET are set (the process then
+// refuses to start, rather than serve anything unlocked).
 //
 //   - The password is checked against a bcrypt hash, and the check takes the same time whether or not the username
 //     was right. A wrong login says only "wrong username or password".
-//   - Logging in is limited to a handful of tries per address per 15 minutes.
+//   - Wrong logins are limited to a handful per address per 15 minutes.
 //   - A login gives a signed cookie that expires in 8 hours: HttpOnly (page scripts cannot read it), SameSite=Strict
-//     (other sites cannot make the browser use it), Secure on https, and scoped to /admin.
-//   - Every admin response is marked no-store, and the pages carry a Content-Security-Policy.
-//   - What it shows is the same numbers as /metrics: counts and timings only. Never a message, a phone number or money.
+//     (other sites cannot make the browser use it), and Secure on https.
+//   - Every response is marked no-store, and the pages carry a Content-Security-Policy.
+//   - What it shows is counts and timings only. Never a message, a phone number or money.
 // ============================================
 
 const COOKIE = "admin_session";
 const SESSION_MS = 8 * 60 * 60_000;
-const PATH = "/admin";
 
 const settings = () => (config as any).admin ?? {};
 const enabled = () => {
@@ -72,7 +74,7 @@ function cookieValue(req: Request, name: string): string | undefined {
 
 const setCookie = (req: Request, res: Response, value: string, maxAgeMs: number) => {
   const secure = req.secure || req.headers["x-forwarded-proto"] === "https";
-  res.append("Set-Cookie", `${COOKIE}=${value}; Path=${PATH}; HttpOnly; SameSite=Strict; Max-Age=${Math.floor(maxAgeMs / 1000)}${secure ? "; Secure" : ""}`);
+  res.append("Set-Cookie", `${COOKIE}=${value}; Path=/; HttpOnly; SameSite=Strict; Max-Age=${Math.floor(maxAgeMs / 1000)}${secure ? "; Secure" : ""}`);
 };
 
 const esc = (s: unknown) => String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]!);
@@ -115,6 +117,13 @@ const loginLimiter = rateLimit({
   handler: (_req, res) => res.status(429).type("text").send("Too many attempts. Try again in a few minutes."),
 });
 
+/** Where the numbers come from: the API's own /metrics feed, in production. */
+export interface MetricsSource {
+  snapshot(): Promise<MetricsSnapshot>;
+  text(): Promise<string>;
+}
+
+export function createAdminRouter(source: MetricsSource): Router {
 const router = Router();
 
 // Off means invisible.
@@ -123,13 +132,13 @@ router.use(express.urlencoded({ extended: false, limit: "4kb" }));
 
 function loginPage(res: Response, error?: string, status = 200) {
   res.status(status);
-  page(res, "Sign in", () => `<form class="login" method="post" action="${PATH}/login"><h1>Admin</h1>
+  page(res, "Sign in", () => `<form class="login" method="post" action="/login"><h1>Admin</h1>
 <label for="u">Username</label><input id="u" name="username" autocomplete="username" required autofocus>
 <label for="p">Password</label><input id="p" name="password" type="password" autocomplete="current-password" required>
 ${error ? `<div class="err">${esc(error)}</div>` : ""}<button type="submit">Sign in</button></form>`);
 }
 
-router.get("/login", (req, res) => (validSession(cookieValue(req, COOKIE)) ? res.redirect(`${PATH}/metrics`) : loginPage(res)));
+router.get("/login", (req, res) => (validSession(cookieValue(req, COOKIE)) ? res.redirect("/metrics") : loginPage(res)));
 
 router.post("/login", loginLimiter, async (req, res) => {
   const { username = "", password = "" } = (req.body ?? {}) as Record<string, string>;
@@ -143,42 +152,59 @@ router.post("/login", loginLimiter, async (req, res) => {
   }
   logger.info("Admin signed in", { ip: req.ip });
   setCookie(req, res, makeSession(), SESSION_MS);
-  res.redirect(303, `${PATH}/metrics`);
+  res.redirect(303, "/metrics");
 });
 
 router.post("/logout", (req, res) => {
   setCookie(req, res, "", 0);
-  res.redirect(303, `${PATH}/login`);
+  res.redirect(303, "/login");
 });
 
 /** Everything below needs a valid session. */
 function requireSession(req: Request, res: Response, next: NextFunction) {
   if (validSession(cookieValue(req, COOKIE))) return next();
   res.setHeader("Cache-Control", "no-store");
-  if (req.method === "GET" && req.accepts("html")) return res.redirect(`${PATH}/login`);
+  if (req.method === "GET" && req.accepts("html")) return res.redirect("/login");
   return res.status(401).json({ error: "Sign in required" });
 }
 router.use(requireSession);
 
-router.get("/", (_req, res) => res.redirect(`${PATH}/metrics`));
+router.get("/", (_req, res) => res.redirect("/metrics"));
 
-router.get("/metrics.json", (_req, res) => {
+/** The app could not be reached: say so plainly (never the error, which may name an internal address). */
+const unreachable = (res: Response, error: unknown) => {
+  logger.warn("Could not read the app's metrics", { error: (error as Error)?.message });
+  res.status(502).json({ error: "Could not reach the app" });
+};
+
+router.get("/metrics.json", async (_req, res) => {
   res.setHeader("Cache-Control", "no-store");
-  res.json(snapshotMetrics());
+  try {
+    res.json(await source.snapshot());
+  } catch (error) {
+    unreachable(res, error);
+  }
 });
 
-router.get("/metrics.txt", (_req, res) => {
+router.get("/metrics.txt", async (_req, res) => {
   res.setHeader("Cache-Control", "no-store");
-  res.type("text/plain").send(renderMetrics());
+  try {
+    res.type("text/plain").send(await source.text());
+  } catch (error) {
+    unreachable(res, error);
+  }
 });
 
 router.get("/metrics", (_req, res) =>
-  page(res, "Metrics", (nonce) => `<main><header><h1>Metrics</h1><div><span class="mut" id="stamp"></span> <form method="post" action="${PATH}/logout" style="display:inline"><button type="submit">Sign out</button></form></div></header>
+  page(res, "Metrics", (nonce) => `<main><header><h1>Metrics</h1><div><span class="mut" id="stamp"></span> <form method="post" action="/logout" style="display:inline"><button type="submit">Sign out</button></form></div></header>
 <div class="grid" id="cards"></div>
 <h2>Every series</h2><div class="wrap"><table><thead><tr><th>Metric</th><th>Labels</th><th class="n">Value</th></tr></thead><tbody id="rows"></tbody></table></div>
-<p class="mut">Numbers since this server started (${"`"}/admin/metrics.txt${"`"} has the raw feed). With more than one server running, each shows its own.</p>
+<p class="mut">Numbers since the app last started (${"`"}/metrics.txt${"`"} has the raw feed). With more than one server running, each shows its own.</p>
 <script nonce="${nonce}">${DASHBOARD_JS}</script></main>`),
 );
+
+return router;
+}
 
 // The dashboard script: fetch the snapshot every 10 seconds and draw it. Text is set with textContent, never as HTML.
 const DASHBOARD_JS = `
@@ -236,8 +262,9 @@ function draw(snap) {
 }
 async function tick() {
   try {
-    const r = await fetch('/admin/metrics.json', { credentials: 'same-origin', cache: 'no-store' });
-    if (r.status === 401) { location.href = '/admin/login'; return; }
+    const r = await fetch('/metrics.json', { credentials: 'same-origin', cache: 'no-store' });
+    if (r.status === 401) { location.href = '/login'; return; }
+    if (!r.ok) { $('stamp').textContent = 'Could not reach the app'; return; }
     draw(await r.json());
   } catch (e) { $('stamp').textContent = 'Could not refresh'; }
 }
@@ -245,4 +272,14 @@ tick(); setInterval(tick, 10000);
 `;
 
 export type { MetricsSnapshot };
-export default router;
+
+/** The whole admin server as an express app (so tests, and the entry point, build it the same way). */
+export function createAdminApp(source: MetricsSource): express.Express {
+  const app = express();
+  app.disable("x-powered-by");
+  app.set("trust proxy", 1);
+  app.get("/health", (_req, res) => res.json({ status: "ok", service: "admin" }));
+  app.use(createAdminRouter(source));
+  app.use((_req, res) => res.status(404).json({ error: "Not found" }));
+  return app;
+}

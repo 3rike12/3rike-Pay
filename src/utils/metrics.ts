@@ -138,6 +138,61 @@ export function snapshotMetrics(): MetricsSnapshot {
   };
 }
 
+/**
+ * Read the text /metrics serves back into a snapshot. This is how the admin service, a separate process, gets the
+ * numbers: it asks the API for the text and parses it here. Lines it does not understand are skipped.
+ */
+export function parseMetricsText(text: string): MetricsSnapshot {
+  const types = new Map<string, string>();
+  const counterSeries = new Map<string, Map<string, { labels: Labels; value: number }>>();
+  const sums = new Map<string, Map<string, { labels: Labels; sum: number; count: number }>>();
+  const helps = new Map<string, string>();
+  let uptimeSeconds = 0;
+  let memoryBytes = 0;
+
+  for (const raw of text.split("\n")) {
+    const line = raw.trim();
+    if (!line) continue;
+    const meta = /^# (HELP|TYPE) (\S+) (.*)$/.exec(line);
+    if (meta) {
+      (meta[1] === "TYPE" ? types : helps).set(meta[2], meta[3]);
+      continue;
+    }
+    if (line.startsWith("#")) continue;
+    const m = /^([a-zA-Z_:][\w:]*)(?:\{(.*)\})?\s+(-?[\d.eE+-]+|NaN|[+-]Inf)$/.exec(line);
+    if (!m) continue;
+    const [, name, labelText = "", rawValue] = m;
+    const value = Number(rawValue);
+    if (!Number.isFinite(value)) continue;
+    if (name === "threerike_process_uptime_seconds") uptimeSeconds = value;
+    else if (name === "threerike_process_resident_memory_bytes") memoryBytes = value;
+    else if (types.get(name) === "counter") {
+      const k = labelText;
+      if (!counterSeries.has(name)) counterSeries.set(name, new Map());
+      counterSeries.get(name)!.set(k, { labels: parseLabels(k), value });
+    } else if (name.endsWith("_sum") || name.endsWith("_count")) {
+      const base = name.replace(/_(sum|count)$/, "");
+      if (types.get(base) !== "histogram") continue;
+      if (!sums.has(base)) sums.set(base, new Map());
+      const row = sums.get(base)!.get(labelText) ?? { labels: parseLabels(labelText), sum: 0, count: 0 };
+      if (name.endsWith("_sum")) row.sum = value;
+      else row.count = value;
+      sums.get(base)!.set(labelText, row);
+    }
+  }
+
+  return {
+    uptimeSeconds,
+    memoryBytes,
+    counters: [...counterSeries].map(([name, rows]) => ({ name, help: helps.get(name) ?? "", series: [...rows.values()] })),
+    histograms: [...sums].map(([name, rows]) => ({
+      name,
+      help: helps.get(name) ?? "",
+      series: [...rows.values()].map((r) => ({ labels: r.labels, count: r.count, sum: r.sum, average: r.count ? r.sum / r.count : 0 })),
+    })),
+  };
+}
+
 /** Test hook: forget everything recorded. */
 export function resetMetrics() {
   for (const m of counters.values()) m.series.clear();

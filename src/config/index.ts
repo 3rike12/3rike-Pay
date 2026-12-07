@@ -423,13 +423,18 @@ export const config = {
   /** A scraper reads GET /metrics with this as a bearer token. Unset: the endpoint is off. A secret: env only. */
   metricsToken: process.env.METRICS_TOKEN || "",
   /**
-   * The admin area (/admin): one login for the people who run the app. All three are secrets, env only. Unset: it is off.
-   * Make the hash with `npm run admin:hash -- "a long password"`; the session secret is any random 32+ characters.
+   * The admin SERVICE (src/admin, started with `npm run start:admin`): a separate process from this API, with one login for
+   * the people who run the app. The username, password hash and session secret are secrets, env only. Make the hash with
+   * `npm run admin:hash -- "a long password"`; the session secret is any random 32+ characters. The service reads this
+   * API's /metrics (metricsUrl, with METRICS_TOKEN), so the API itself carries no admin page.
    */
   admin: {
     username: process.env.ADMIN_USERNAME || "",
     passwordHash: process.env.ADMIN_PASSWORD_HASH || "",
     sessionSecret: process.env.ADMIN_SESSION_SECRET || "",
+    /** Where the admin service reads the API's metrics, e.g. http://api:3000/metrics. */
+    metricsUrl: process.env.ADMIN_METRICS_URL || "",
+    port: parseInt(process.env.ADMIN_PORT || "4000", 10),
   },
   /** Include what people type in the "Incoming message" log line. Off by default: it is their financial questions. */
   logMessageText: process.env.LOG_MESSAGE_TEXT === "true",
