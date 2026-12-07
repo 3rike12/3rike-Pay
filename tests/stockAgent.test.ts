@@ -47,9 +47,9 @@ const run = async (name: string, args: unknown, d = deps()) => {
 };
 
 describe("the toolbox", () => {
-  it("has these seven tools, and none can place an order or move money", () => {
+  it("has these eight tools, and none can place an order or move money", () => {
     const names = buildStockTools(deps(), newRunState()).map((t) => t.spec.name);
-    expect(names.sort()).toEqual(["build_plans", "find_stock", "get_my_portfolio", "get_news", "get_price_history", "get_quote", "get_sentiment"]);
+    expect(names.sort()).toEqual(["build_plans", "find_stock", "get_my_portfolio", "get_news", "get_price_history", "get_quote", "get_sentiment", "get_social_buzz"]);
     expect(names.join(" ")).not.toMatch(/buy|sell|order|transfer|withdraw|pay/);
   });
 
@@ -83,6 +83,15 @@ describe("the toolbox", () => {
     expect((await run("get_sentiment", { ticker: "NVDA" }, withMood)).out).toMatchObject({ available: true, lean: "bullish", buy_percent: 85, analysts: 40, buy_percent_a_month_earlier: 75 });
     expect((await run("get_sentiment", { ticker: "NVDA" }, deps({ source: { id: "x", forTicker: async () => [], sentiment: async () => null } }))).out).toMatchObject({ available: false });
     expect((await run("get_sentiment", { ticker: "NVDA" }, deps({ source: null }))).out).toMatchObject({ available: false });
+  });
+
+  it("get_social_buzz returns Reddit's rough read and top titles, and says so plainly when there is none", async () => {
+    const buzz = { ticker: "NVDA", platform: "Reddit" as const, posts: 12, bullishPosts: 7, bearishPosts: 2, lean: "bullish" as const, top: [{ title: "NVDA to the moon", subreddit: "stocks", score: 500, comments: 80, date: "2026-12-05" }] };
+    const out = (await run("get_social_buzz", { ticker: "NVDA" }, deps({ source: { id: "x", forTicker: async () => [], buzz: async () => buzz } }))).out as any;
+    expect(out).toMatchObject({ available: true, posts_or_mentions: 12, rough_lean: "bullish" });
+    expect(out.top_posts[0]).toMatchObject({ title: "NVDA to the moon", upvotes: 500 });
+    expect((await run("get_social_buzz", { ticker: "NVDA" }, deps({ source: { id: "x", forTicker: async () => [], buzz: async () => null } }))).out).toMatchObject({ available: false });
+    expect((await run("get_social_buzz", { ticker: "NVDA" }, deps({ source: null }))).out).toMatchObject({ available: false });
   });
 
   it("get_news returns dated, sourced items, and remembers them so we can credit the source ourselves", async () => {

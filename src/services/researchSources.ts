@@ -68,6 +68,8 @@ export interface ResearchSource {
   quote?(ticker: string): Promise<Quote | null>;
   /** What analysts recommend, or null when the provider has no tally for this ticker. */
   sentiment?(ticker: string): Promise<Sentiment | null>;
+  /** What people are saying on social media, or null when nobody is. */
+  buzz?(ticker: string): Promise<Buzz | null>;
 }
 
 const DAY = 24 * 3600_000;
@@ -364,6 +366,14 @@ export function combineSources(sources: ResearchSource[]): ResearchSource | null
         .slice(0, MAX_COMBINED_NEWS);
       return [...news, ...earnings];
     },
+    async buzz(ticker) {
+      for (const s of list) {
+        if (!s.buzz) continue;
+        const b = await s.buzz(ticker).catch((err) => (logger.warn("Social buzz lookup failed", { source: s.id, error: err?.message }), null));
+        if (b) return b;
+      }
+      return null;
+    },
     async sentiment(ticker) {
       for (const s of list) {
         if (!s.sentiment) continue;
@@ -379,6 +389,221 @@ export function combineSources(sources: ResearchSource[]): ResearchSource | null
         if (q) return q;
       }
       return null;
+    },
+  };
+}
+
+// ============================================
+// Social buzz: what people are saying on Reddit
+//
+// Reddit blocks anonymous requests from servers, so this uses Reddit's official API
+// with an app-only login (a free "installed app" id from reddit.com/prefs/apps).
+// Post titles are the internet talking: cleaned, capped, and handed over as quotes.
+// The tone count is a rough word match, so it is reported as "rough", never as a fact.
+// ============================================
+
+export interface BuzzPost {
+  title: string;
+  subreddit: string;
+  /** Upvotes minus downvotes. */
+  score: number;
+  comments: number;
+  /** YYYY-MM-DD */
+  date: string;
+}
+
+export interface Buzz {
+  ticker: string;
+  platform: "Reddit";
+  /** Posts found in the last 7 days across the finance subreddits searched (or mentions in the last 24 hours, for the mention counter). */
+  posts: number;
+  /** Where the numbers come from, in words. */
+  window: string;
+  /** Rank among the most-discussed stocks on Reddit, 1 is the most. Mention counter only. */
+  rank?: number;
+  rankBefore?: number;
+  /** Mentions in the 24 hours before the latest 24. */
+  mentionsBefore?: number;
+  upvotes?: number;
+  /** Posts whose titles lean bullish or bearish by a rough word match. */
+  bullishPosts: number;
+  bearishPosts: number;
+  lean: "bullish" | "bearish" | "mixed" | "quiet" | "unknown";
+  /** The most talked-about posts, highest score first. */
+  top: BuzzPost[];
+}
+
+const BULLISH = /\b(bull(ish)?|calls?|buy(ing)?|long|moon(ing)?|rally|rall(y|ies)|surge[sd]?|soar(s|ing|ed)?|breakout|undervalued|upgrade[sd]?|beat(s)?|rocket|squeeze|all[- ]time high|ath)\b|🚀|📈/i;
+const BEARISH = /\b(bear(ish)?|puts?|sell(ing|off)?|short(ing)?|crash(es|ed|ing)?|dump(ing|ed)?|plunge[sd]?|tank(s|ing|ed)?|overvalued|downgrade[sd]?|miss(es|ed)?|bubble|bagholder|drop(s|ped)?|fall(s|ing)?)\b|📉|🔻/i;
+
+/** Rough tone of a set of titles. "quiet" when there is too little to say anything. */
+export function toBuzz(symbol: string, posts: Array<{ title: string; subreddit: string; score: number; comments: number; created: number }>): Buzz | null {
+  if (!posts.length) return null;
+  let bullishPosts = 0;
+  let bearishPosts = 0;
+  for (const p of posts) {
+    const up = BULLISH.test(p.title);
+    const down = BEARISH.test(p.title);
+    if (up && !down) bullishPosts++;
+    else if (down && !up) bearishPosts++;
+  }
+  const decided = bullishPosts + bearishPosts;
+  const lean: Buzz["lean"] =
+    posts.length < 3 || decided < 2 ? "quiet" : bullishPosts >= decided * 0.65 ? "bullish" : bearishPosts >= decided * 0.65 ? "bearish" : "mixed";
+  return {
+    ticker: symbol,
+    platform: "Reddit",
+    posts: posts.length,
+    window: "last 7 days",
+    bullishPosts,
+    bearishPosts,
+    lean,
+    top: [...posts]
+      .sort((a, b) => b.score - a.score)
+      .slice(0, 3)
+      .map((p) => ({ title: p.title, subreddit: p.subreddit, score: p.score, comments: p.comments, date: iso(p.created * 1000) })),
+  };
+}
+
+type JsonFetch = (url: string, init?: any) => Promise<{ ok: boolean; status: number; json: () => Promise<any> }>;
+
+export function createRedditSource(cfg: {
+  clientId: string;
+  clientSecret?: string;
+  userAgent?: string;
+  subreddits?: string[];
+  fetchImpl?: JsonFetch;
+  now?: () => number;
+  cacheMs?: number;
+}): ResearchSource {
+  const doFetch: JsonFetch = cfg.fetchImpl ?? ((url, init) => fetch(url, init));
+  const now = cfg.now ?? Date.now;
+  const cacheMs = cfg.cacheMs ?? 15 * 60_000;
+  const ua = cfg.userAgent ?? "server:stock-research:v1.0 (read-only)";
+  const subs = (cfg.subreddits?.length ? cfg.subreddits : ["wallstreetbets", "stocks", "investing"]).filter((s) => /^[A-Za-z0-9_]{2,30}$/.test(s));
+  let token: { value: string; expires: number } | null = null;
+  const cache = new Map<string, { at: number; buzz: Buzz | null }>();
+
+  async function accessToken(t: number): Promise<string> {
+    if (token && t < token.expires - 60_000) return token.value;
+    const basic = Buffer.from(`${cfg.clientId}:${cfg.clientSecret ?? ""}`).toString("base64");
+    const res = await doFetch("https://www.reddit.com/api/v1/access_token", {
+      method: "POST",
+      headers: { Authorization: `Basic ${basic}`, "User-Agent": ua, "Content-Type": "application/x-www-form-urlencoded" },
+      body: "grant_type=client_credentials&device_id=DO_NOT_TRACK_THIS_DEVICE",
+      signal: AbortSignal.timeout(6_000),
+    });
+    if (!res.ok) throw new Error(`Reddit login HTTP ${res.status}`);
+    const body = await res.json();
+    if (typeof body?.access_token !== "string") throw new Error("Reddit login gave no token");
+    token = { value: body.access_token, expires: t + (Number(body.expires_in) || 3600) * 1000 };
+    return token.value;
+  }
+
+  return {
+    id: "reddit",
+    async forTicker() {
+      return [];
+    },
+    async buzz(rawTicker) {
+      const symbol = String(rawTicker || "").toUpperCase().replace(/[^A-Z0-9.]/g, "");
+      if (!symbol || !subs.length) return null;
+      const t = now();
+      const hit = cache.get(symbol);
+      if (hit && t - hit.at < cacheMs) return hit.buzz;
+      const bearer = await accessToken(t);
+      // "$TSLA" finds cashtag posts and keeps short tickers (like "F" or "A") from matching every word.
+      const q = new URLSearchParams({ q: `"$${symbol}" OR title:${symbol}`, restrict_sr: "1", sort: "top", t: "week", limit: "40", raw_json: "1" });
+      const res = await doFetch(`https://oauth.reddit.com/r/${subs.join("+")}/search?${q}`, {
+        headers: { Authorization: `Bearer ${bearer}`, "User-Agent": ua },
+        signal: AbortSignal.timeout(6_000),
+      });
+      if (res.status === 401) token = null;
+      if (!res.ok) throw new Error(`Reddit HTTP ${res.status}`);
+      const children: any[] = (await res.json())?.data?.children ?? [];
+      const mention = new RegExp(`(^|[^A-Za-z0-9])\\$?${symbol.replace(/\./g, "\\.")}($|[^A-Za-z0-9])`);
+      const posts = children
+        .map((c) => c?.data)
+        .filter((d) => d && typeof d.title === "string" && Number.isFinite(Number(d.created_utc)) && !d.over_18)
+        .map((d) => ({
+          title: clean(d.title, HEADLINE_MAX),
+          subreddit: clean(d.subreddit, 30),
+          score: Number.isFinite(Number(d.score)) ? Number(d.score) : 0,
+          comments: Number.isFinite(Number(d.num_comments)) ? Number(d.num_comments) : 0,
+          created: Number(d.created_utc),
+        }))
+        // The search is loose: only keep posts whose title really names the stock.
+        .filter((p) => p.title && mention.test(p.title) && p.created * 1000 >= t - 7 * DAY && p.created * 1000 <= t + DAY);
+      const buzz = toBuzz(symbol, posts);
+      cache.set(symbol, { at: t, buzz });
+      return buzz;
+    },
+  };
+}
+
+/**
+ * Reddit mention counts from ApeWisdom (apewisdom.io): free, no key, no login. It counts
+ * how often each stock is named across r/wallstreetbets, r/stocks, r/investing and others
+ * in the last 24 hours, with its rank and the day before. It says how much people are
+ * talking, not whether they are happy. Only the most-discussed stocks appear; a stock
+ * that is not listed is "quiet".
+ */
+export function createApeWisdomSource(cfg: { fetchImpl?: JsonFetch; now?: () => number; cacheMs?: number; baseUrl?: string } = {}): ResearchSource {
+  const doFetch: JsonFetch = cfg.fetchImpl ?? ((url, init) => fetch(url, init));
+  const now = cfg.now ?? Date.now;
+  const cacheMs = cfg.cacheMs ?? 10 * 60_000;
+  const base = (cfg.baseUrl ?? "https://apewisdom.io/api/v1.0/filter/all-stocks/page").replace(/\/$/, "");
+  let table: { at: number; rows: Map<string, any>; total: number } | null = null;
+  let loading: Promise<void> | null = null;
+
+  async function page(n: number): Promise<any> {
+    const res = await doFetch(`${base}/${n}`, { headers: { "User-Agent": "stock-research (read-only)" }, signal: AbortSignal.timeout(8_000) });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    return res.json();
+  }
+
+  async function refresh(t: number) {
+    const first = await page(1);
+    const pages = Math.min(Math.max(Number(first?.pages) || 1, 1), 10);
+    const rest = await Promise.all(Array.from({ length: pages - 1 }, (_, i) => page(i + 2).catch(() => null)));
+    const rows = new Map<string, any>();
+    for (const body of [first, ...rest]) for (const r of Array.isArray(body?.results) ? body.results : []) if (typeof r?.ticker === "string") rows.set(r.ticker.toUpperCase(), r);
+    if (!rows.size) throw new Error("empty table");
+    table = { at: t, rows, total: rows.size };
+  }
+
+  return {
+    id: "apewisdom",
+    async forTicker() {
+      return [];
+    },
+    async buzz(rawTicker) {
+      const symbol = String(rawTicker || "").toUpperCase().replace(/[^A-Z0-9.]/g, "");
+      if (!symbol) return null;
+      const t = now();
+      if (!table || t - table.at >= cacheMs) {
+        loading ??= refresh(t).finally(() => (loading = null));
+        await loading;
+      }
+      const r = table!.rows.get(symbol.replace(/\./g, "-")) ?? table!.rows.get(symbol);
+      if (!r) return null;
+      const n = (v: unknown) => (Number.isFinite(Number(v)) ? Number(v) : undefined);
+      const mentions = n(r.mentions);
+      if (mentions === undefined) return null;
+      return {
+        ticker: symbol,
+        platform: "Reddit",
+        posts: mentions,
+        window: "last 24 hours (mentions across finance subreddits)",
+        bullishPosts: 0,
+        bearishPosts: 0,
+        lean: "unknown",
+        top: [],
+        ...(n(r.rank) !== undefined ? { rank: n(r.rank) } : {}),
+        ...(n(r.rank_24h_ago) !== undefined ? { rankBefore: n(r.rank_24h_ago) } : {}),
+        ...(n(r.mentions_24h_ago) !== undefined ? { mentionsBefore: n(r.mentions_24h_ago) } : {}),
+        ...(n(r.upvotes) !== undefined ? { upvotes: n(r.upvotes) } : {}),
+      };
     },
   };
 }
