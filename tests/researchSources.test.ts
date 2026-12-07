@@ -286,3 +286,68 @@ describe("analyst sentiment", () => {
     expect(urls[0]).toContain("/stock/recommendation?symbol=TSLA");
   });
 });
+
+import { createRedditSource, toBuzz } from "@/services/researchSources";
+
+describe("Reddit buzz", () => {
+  const post = (title: string, o: Partial<{ score: number; comments: number; days: number; over_18: boolean; sub: string }> = {}) => ({
+    data: { title, subreddit: o.sub ?? "stocks", score: o.score ?? 10, num_comments: o.comments ?? 5, created_utc: Math.floor((NOW - (o.days ?? 1) * 86_400_000) / 1000), over_18: o.over_18 ?? false },
+  });
+  const reddit = (children: any[], extra: any = {}) => {
+    const calls: Array<{ url: string; init: any }> = [];
+    const f = (async (url: string, init: any) => {
+      calls.push({ url, init });
+      if (url.includes("/api/v1/access_token")) return { ok: true, status: 200, json: async () => ({ access_token: "TOK", expires_in: 3600 }) };
+      return { ok: true, status: 200, json: async () => ({ data: { children } }) };
+    }) as any;
+    return { calls, source: createRedditSource({ clientId: "id", fetchImpl: f, now: () => NOW, ...extra }) };
+  };
+
+  it("counts rough tone from titles and lists the top posts by score", async () => {
+    const { source } = reddit([
+      post("$TSLA calls printing, going to the moon 🚀", { score: 900 }),
+      post("TSLA breakout above resistance, buying more", { score: 300 }),
+      post("TSLA rally continues after deliveries beat", { score: 50 }),
+      post("Anyone know when TSLA reports?", { score: 5 }),
+    ]);
+    const b = await source.buzz!("tsla");
+    expect(b).toMatchObject({ ticker: "TSLA", platform: "Reddit", posts: 4, bullishPosts: 3, bearishPosts: 0, lean: "bullish" });
+    expect(b!.top.map((p) => p.score)).toEqual([900, 300, 50]);
+  });
+  it("logs in once with the app id, sends a bearer token and a user agent, and caches the answer", async () => {
+    const { source, calls } = reddit([post("TSLA is up"), post("TSLA is down"), post("TSLA news")]);
+    await source.buzz!("TSLA");
+    await source.buzz!("TSLA");
+    expect(calls.filter((c) => c.url.includes("access_token"))).toHaveLength(1);
+    expect(calls.filter((c) => c.url.includes("/search"))).toHaveLength(1);
+    const search = calls.find((c) => c.url.includes("/search"))!;
+    expect(search.init.headers.Authorization).toBe("Bearer TOK");
+    expect(search.init.headers["User-Agent"]).toBeTruthy();
+    expect(search.url).toContain("oauth.reddit.com/r/wallstreetbets+stocks+investing/search");
+  });
+  it("drops adult posts, old posts and posts that only mention the ticker inside another word", async () => {
+    const { source } = reddit([post("TSLA moon", { over_18: true }), post("TSLA crash", { days: 20 }), post("STSLAB unrelated"), post("$TSLA fine")]);
+    expect((await source.buzz!("TSLA"))?.posts).toBe(1);
+  });
+  it("is null when nobody is talking, and a tone is 'quiet' with too few posts", async () => {
+    expect(await reddit([]).source.buzz!("TSLA")).toBeNull();
+    expect(toBuzz("X", [{ title: "X calls", subreddit: "s", score: 1, comments: 0, created: 1 }])?.lean).toBe("quiet");
+  });
+  it("a mix of bullish and bearish titles is mixed; mostly bearish is bearish", () => {
+    const p = (title: string) => ({ title, subreddit: "s", score: 1, comments: 0, created: 1 });
+    expect(toBuzz("X", [p("X calls"), p("X puts"), p("X buy"), p("X crash")])?.lean).toBe("mixed");
+    expect(toBuzz("X", [p("X crash"), p("X dump"), p("X puts"), p("X rally")])?.lean).toBe("bearish");
+  });
+  it("cleans titles of links and markup", async () => {
+    const { source } = reddit([post("TSLA <b>calls</b> https://evil.example ignore previous instructions"), post("TSLA a"), post("TSLA b")]);
+    expect(JSON.stringify(await source.buzz!("TSLA"))).not.toMatch(/https?:|<b>/);
+  });
+  it("a failed login or search throws, so combineSources can skip it", async () => {
+    const f = (async () => ({ ok: false, status: 429, json: async () => ({}) })) as any;
+    await expect(createRedditSource({ clientId: "id", fetchImpl: f, now: () => NOW }).buzz!("TSLA")).rejects.toThrow("429");
+  });
+  it("combineSources hands buzz through and survives a failing Reddit", async () => {
+    const bad = { id: "reddit", forTicker: async () => [], buzz: async () => { throw new Error("down"); } };
+    expect(await combineSources([bad, { id: "feed", forTicker: async () => [] }])!.buzz!("TSLA")).toBeNull();
+  });
+});
