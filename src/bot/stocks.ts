@@ -475,15 +475,27 @@ export function createStockBot(deps: StockBotDeps) {
     }
     const refPrice = await deps.watch.price(token.ticker).catch(() => null);
     await deps.watch.add({ userId: user.id, token, thresholdPct: pct, refPrice });
-    const now = refPrice ? ` It's $${refPrice.toFixed(2)} now.` : "";
-    return say(phone, `*Following ${label(token)}*\n\nI'll message you when it moves ${pct}% or more.${now}\n\nSee your list: *my watchlist*\nStop: *unwatch ${token.ticker}*`);
+    const now = refPrice ? ` It's $${refPrice.toFixed(2)} a share right now.` : "";
+    return say(phone, `*Following ${label(token)}* 👀\n\nI'll message you when the price moves ${pct}% or more.${now}\n\nSee your list: *my watchlist*\nStop following: *unwatch ${token.ticker}*`);
   }
 
-  async function watchlist(phone: string, user: any) {
+  async function watchlist(phone: string, user: any, stocks: StockToken[] = []) {
     const list = await deps.watch.list(user.id);
-    if (list.length === 0) return say(phone, "You're not following any stocks yet. Try *watch Tesla*.");
-    const lines = list.map((w) => `• *${w.ticker}*: tell me at ${w.thresholdPct}%${w.refPrice ? ` (from $${w.refPrice.toFixed(2)})` : ""}`);
-    return say(phone, `*Stocks you follow*\n\n${lines.join("\n")}\n\nStop one: *unwatch ${list[0].ticker}*, or *unwatch all*.`);
+    if (list.length === 0) return say(phone, "You're not following any stocks yet.\n\nFollow one and I'll message you when its price moves: *watch Tesla*.");
+    // Where each one is now, and how far it has moved since I last told them about it.
+    const prices = await Promise.all(list.map((w) => deps.watch.price(w.ticker).catch(() => null)));
+    const lines = list.map((w, i) => {
+      const name = stocks.find((s) => s.address === w.tokenAddress)?.name;
+      const price = prices[i];
+      const head = `• *${w.ticker}*${name ? ` ${name}` : ""}${price ? `: $${price.toFixed(2)}` : ""}`;
+      let move = "";
+      if (price && w.refPrice && w.refPrice > 0) {
+        const pct = ((price - w.refPrice) / w.refPrice) * 100;
+        move = Math.abs(pct) < 0.05 ? " (no change yet)" : ` (${pct > 0 ? "▲" : "▼"} ${Math.abs(pct).toFixed(1)}% since I last told you)`;
+      }
+      return `${head}${move}\n   I'll message you at ${w.thresholdPct}%`;
+    });
+    return say(phone, `*Stocks you follow* 👀\n\n${lines.join("\n\n")}\n\nFollow another: *watch Nvidia*\nStop one: *unwatch ${list[0].ticker}*, or *unwatch all*`);
   }
 
   async function unwatch(phone: string, user: any, stocks: StockToken[], query: string | undefined, all: boolean | undefined) {
@@ -716,7 +728,7 @@ export function createStockBot(deps: StockBotDeps) {
         await unwatch(phone, user, stocks, req.query, req.all);
         return true;
       case "watchlist":
-        await watchlist(phone, user);
+        await watchlist(phone, user, stocks);
         return true;
       case "brief":
         await deps.brief.set(user.id, req.on);

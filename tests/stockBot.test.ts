@@ -429,7 +429,7 @@ describe("following stocks", () => {
     await bot.tryHandle(PHONE, NG, "watch tesla");
     expect(last()).toContain("*Following Tesla, Inc. (TSLA)*");
     expect(last()).toContain("5% or more");
-    expect(last()).toContain("$250.00 now");
+    expect(last()).toContain("$250.00 a share right now");
     expect(watches).toHaveLength(1);
     expect(watches[0]).toMatchObject({ ticker: "TSLA", thresholdPct: 5, refPrice: 250 });
   });
@@ -465,8 +465,10 @@ describe("following stocks", () => {
     await bot.tryHandle(PHONE, NG, "watch tesla");
     await bot.tryHandle(PHONE, NG, "watch nvidia 3%");
     await bot.tryHandle(PHONE, NG, "my watchlist");
-    expect(last()).toContain("*TSLA*: tell me at 5%");
-    expect(last()).toContain("*NVDA*: tell me at 3%");
+    expect(last()).toContain("*TSLA* Tesla, Inc.: $250.00 (no change yet)");
+    expect(last()).toContain("I'll message you at 5%");
+    expect(last()).toContain("*NVDA*");
+    expect(last()).toContain("I'll message you at 3%");
     await bot.tryHandle(PHONE, NG, "unwatch tesla");
     expect(last()).toContain("Stopped following TSLA");
     expect(watches.map((w) => w.ticker)).toEqual(["NVDA"]);
