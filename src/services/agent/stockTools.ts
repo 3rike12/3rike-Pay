@@ -122,6 +122,10 @@ export function buildStockTools(deps: ToolDeps, state: RunState): AgentTool[] {
         as_of: m.asOf,
         analysts: m.total,
         counts: { strong_buy: m.strongBuy, buy: m.buy, hold: m.hold, sell: m.sell, strong_sell: m.strongSell },
+        // The totals people actually say ("11 of 20 say buy"), so the model never adds them up itself.
+        analysts_saying_buy: m.strongBuy + m.buy,
+        analysts_saying_hold: m.hold,
+        analysts_saying_sell: m.sell + m.strongSell,
         buy_percent: m.buyPercent,
         sell_percent: m.sellPercent,
         lean: m.lean,

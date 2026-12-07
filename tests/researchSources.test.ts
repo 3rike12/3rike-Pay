@@ -382,3 +382,39 @@ describe("ApeWisdom mention counter", () => {
     await expect(createApeWisdomSource({ fetchImpl: f, now: () => NOW }).buzz!("TSLA")).rejects.toThrow("500");
   });
 });
+
+import { publisherName } from "@/services/researchSources";
+
+describe("cleaner news from the feeds", () => {
+  it("drops options-contract and quote-page listings, keeps real headlines", async () => {
+    const s = createGoogleNewsSource({
+      now: () => RSS_NOW,
+      fetchImpl: textFetch(rss([
+        { title: "RKT Dec 2026 15.500 call (RKT261204C00015500) stock price, news, quote and history - Yahoo Finance UK", date: "Sun, 06 Dec 2026 09:00:00 GMT", source: "Yahoo Finance UK" },
+        { title: "RKT Apr 2027 23.000 call Interactive Stock Chart - Yahoo! Finance Canada", date: "Sun, 06 Dec 2026 09:00:00 GMT", source: "Yahoo! Finance Canada" },
+        { title: "Rocket Companies insider sells 40 million shares", date: "Sat, 05 Dec 2026 09:00:00 GMT", source: "Benzinga" },
+      ])) as any,
+    });
+    expect((await s.forTicker("RKT")).map((i) => i.headline)).toEqual(["Rocket Companies insider sells 40 million shares"]);
+  });
+  it("calls every Yahoo variant Yahoo Finance", () => {
+    expect(["Yahoo", "Yahoo Finance UK", "Yahoo! Finance Canada", "Reuters"].map(publisherName)).toEqual(["Yahoo Finance", "Yahoo Finance", "Yahoo Finance", "Reuters"]);
+  });
+  it("the sources line shows one Yahoo Finance, not three", () => {
+    const items = ["Yahoo", "Yahoo Finance UK", "Reuters"].map((source) => ({ kind: "news" as const, ticker: "X", date: "2026-12-06", source, headline: source }));
+    expect(renderResearch({ kind: "ok", text: "An answer.", suggestions: [] }, items)).toContain("_Sources: Yahoo Finance, Reuters_");
+  });
+});
+
+describe("same letters, different company", () => {
+  it("drops a headline about the ticker on a foreign exchange but keeps a US one", async () => {
+    const s = createGoogleNewsSource({
+      now: () => RSS_NOW,
+      fetchImpl: textFetch(rss([
+        { title: "Reckitt (LSE:RKT) Stock Looks Reasonable Even With A 32% Value Gap", date: "Sun, 06 Dec 2026 09:00:00 GMT", source: "Simply Wall St" },
+        { title: "Rocket Companies (NYSE:RKT) shares gap up after analyst call", date: "Sun, 06 Dec 2026 09:00:00 GMT", source: "MarketBeat" },
+      ])) as any,
+    });
+    expect((await s.forTicker("RKT")).map((i) => i.source)).toEqual(["MarketBeat"]);
+  });
+});
