@@ -113,6 +113,25 @@ export function unknownNumbers(answer: string, allowed: number[]): number[] {
   return found;
 }
 
+/**
+ * Keep what can be vouched for: drop each sentence that holds a number we did not provide,
+ * and keep the rest. Null when nothing useful is left. Lets one slip (a percentage the model
+ * worked out itself) cost one sentence, not the whole answer.
+ */
+export function dropUnverifiedSentences(answer: string, allowed: number[]): string | null {
+  const kept = answer
+    .split("\n")
+    .map((line) => {
+      const parts = line.split(/(?<=[.!?])\s+/);
+      return parts.filter((p) => unknownNumbers(p, allowed).length === 0).join(" ");
+    })
+    // A bullet whose only content was dropped leaves a bare marker behind.
+    .filter((line) => line.replace(/[•*_\s-]/g, "").length > 0);
+  const text = kept.join("\n").replace(/\n{3,}/g, "\n\n").trim();
+  // Too little left to be an answer: a lone opening line is not worth sending.
+  return text.replace(/\s+/g, " ").length >= 40 ? text : null;
+}
+
 /** Always a promise, whatever surrounds it. */
 const ALWAYS_PROMISE_RE = /can'?t lose|cannot lose|sure thing|get rich|no risk|will make you/i;
 /** A promise unless the sentence hedges or denies it ("I can't guarantee...", "nobody can say it will go up"). */

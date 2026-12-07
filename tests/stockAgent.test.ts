@@ -170,6 +170,16 @@ describe("askAgent: the agent picks the tools", () => {
     expect(await ask(model)).toMatchObject({ kind: "fallback" });
   });
 
+  it("one worked-out figure costs one sentence, not the whole answer", async () => {
+    const answer = "NVDA is up 4.7% since the previous close, which is a decent day. Reddit chatter is up 63% on yesterday. That may be related to the earnings news, so it is worth keeping an eye on.";
+    const { model } = play(asks(call("get_quote", { ticker: "NVDA" })), final({ answer }));
+    const r: any = await ask(model);
+    expect(r.kind).toBe("ok");
+    expect(r.text).toContain("4.7%");
+    expect(r.text).not.toContain("63");
+    expect(r.text).toContain("worth keeping an eye on");
+  });
+
   it("a number the person typed may be repeated, one the tools never returned may not", async () => {
     const { model } = play(final({ answer: "With 5000 a week you could spread it out." }));
     expect(await ask(model, "I have 5000 a week", deps(), { budget: { amount: 5000, currency: "KES", frequency: "weekly" } })).toMatchObject({ kind: "ok" });

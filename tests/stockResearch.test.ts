@@ -208,3 +208,18 @@ describe("tidy: formatting for WhatsApp", () => {
     expect(cut(text, 40).endsWith("two.")).toBe(true);
   });
 });
+
+import { dropUnverifiedSentences } from "@/services/stockResearch";
+
+describe("dropUnverifiedSentences", () => {
+  it("keeps sentences with only known numbers and drops the rest, bullets included", () => {
+    const text = "• *NVDA* $188.5 (up 4.7%): a solid day for the stock.\n• *AMD* $120 (up 9.9%): chatter is up.\n\nNothing here is advice, just what the data shows.";
+    const out = dropUnverifiedSentences(text, [188.5, 4.7]);
+    expect(out).toContain("NVDA");
+    expect(out).not.toContain("AMD");
+    expect(out).toContain("Nothing here is advice");
+  });
+  it("gives null when too little is left to be an answer", () => {
+    expect(dropUnverifiedSentences("It is up 9.9% today.", [])).toBeNull();
+  });
+});

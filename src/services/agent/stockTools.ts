@@ -125,7 +125,7 @@ export function buildStockTools(deps: ToolDeps, state: RunState): AgentTool[] {
         buy_percent: m.buyPercent,
         sell_percent: m.sellPercent,
         lean: m.lean,
-        ...(m.buyPercentBefore !== undefined ? { buy_percent_a_month_earlier: m.buyPercentBefore } : {}),
+        ...(m.buyPercentBefore !== undefined ? { buy_percent_a_month_earlier: m.buyPercentBefore, buy_percent_change_points: m.buyPercent - m.buyPercentBefore } : {}),
       };
     },
   };
@@ -148,6 +148,7 @@ export function buildStockTools(deps: ToolDeps, state: RunState): AgentTool[] {
         ...(b.rank !== undefined ? { rank_among_most_discussed: b.rank } : {}),
         ...(b.rankBefore !== undefined ? { rank_a_day_earlier: b.rankBefore } : {}),
         ...(b.mentionsBefore !== undefined ? { mentions_the_day_before: b.mentionsBefore } : {}),
+        ...(b.mentionsBefore ? { mentions_change_percent: Math.round(((b.posts - b.mentionsBefore) / b.mentionsBefore) * 100) } : {}),
         ...(b.upvotes !== undefined ? { upvotes: b.upvotes } : {}),
         top_posts: b.top.map((p) => ({ title: p.title, subreddit: p.subreddit, upvotes: p.score, comments: p.comments, date: p.date })),
       };
