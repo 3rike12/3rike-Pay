@@ -270,9 +270,11 @@ export default function PayPage({ initial }: { initial: PayData }) {
     update(); const id = window.setInterval(update, 1000); return () => window.clearInterval(id);
   }, [invoice.expiresAt, status]);
 
-  const poll = useCallback(async () => {
+  // Resolves true once the invoice is settled one way or another, so the caller can stop polling.
+  const poll = useCallback(async (): Promise<boolean> => {
     try {
       const response = await fetch(`${api(invoice.reference)}/status`);
+      if (response.status === 404) return true;
       const result = await response.json();
       if (result.state === "processing") setStatus("processing");
       if (["paid", "refunded", "failed", "expired"].includes(result.state)) {
@@ -281,16 +283,23 @@ export default function PayPage({ initial }: { initial: PayData }) {
           const view = await fetch(api(invoice.reference)).then((r) => r.json());
           setInvoice((current) => ({ ...current, ...view }));
         }
+        return true;
       }
     } catch { /* next poll retries */ }
+    return false;
   }, [invoice.reference]);
 
   // Relay sees a deposit by itself, wherever it was sent from, so watch the
   // invoice whenever there is somewhere to pay: faster once a payment is on its way.
   useEffect(() => {
     if (!quote || CLOSED.includes(status)) return;
-    const id = window.setInterval(() => void poll(), locked || status === "processing" ? 4000 : 8000);
-    return () => window.clearInterval(id);
+    let stopped = false;
+    const id = window.setInterval(() => {
+      // Nothing to watch in a background tab; the next visible tick catches up.
+      if (stopped || document.hidden) return;
+      void poll().then((done) => { if (done) { stopped = true; window.clearInterval(id); } });
+    }, locked || status === "processing" ? 4000 : 8000);
+    return () => { stopped = true; window.clearInterval(id); };
   }, [quote, locked, status, poll]);
 
   const pay = async () => {
