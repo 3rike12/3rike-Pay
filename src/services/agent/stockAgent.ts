@@ -2,7 +2,7 @@ import { runAgent, type ToolRecord } from "@/services/agent/loop";
 import { buildStockTools, newRunState, type RunState, type ToolDeps } from "@/services/agent/stockTools";
 import type { ChatModel } from "@/services/llm";
 import type { SourceItem } from "@/services/researchSources";
-import { MAX_ANSWER_CHARS, SAFE_FALLBACK, cut, extractJson, planPhrases, scrubQuestion, tidy, unknownNumbers, violation, type ResearchRequest, type ResearchResult } from "@/services/stockResearch";
+import { MAX_ANSWER_CHARS, SAFE_FALLBACK, cut, extractJson, planPhrases, scrubQuestion, tidy, unknownNumbers, violation, dropUnverifiedSentences, type ResearchRequest, type ResearchResult } from "@/services/stockResearch";
 import { createLogger } from "@/utils/logger";
 
 const logger = createLogger("stock-agent");
@@ -42,6 +42,7 @@ export const SYSTEM_PROMPT = [
   "11. Keep the answer under 130 words, no links. Sound like a friendly friend who knows stocks, talking to someone new to them: everyday words and short sentences. Explain finance terms in plain words instead of using them (say \"a big investor sold a large chunk\" rather than \"insider block sale\", \"experts expect it to land between $13 and $16\" rather than \"analyst targets clustering\"). No filler, no hedging in every sentence.",
   "12. Format it for WhatsApp so it is easy to read on a phone. One short opening line with the answer. Then, when you cover two or more stocks, one bullet per stock on its own line, like: • *RKT* $15.22 (up 2.1%): one plain sentence. Put a blank line between the opening, the bullets and the closing question. Write prices as $15.22 and moves as 2.1%, never \"dollars\" and \"percent\" spelled out. Use *single asterisks* for bold on tickers only. No headings, no other markdown.",
   "13. When it fits, end with one short offer or question about a next step you can do RIGHT NOW with your tools (for example checking the news or comparing with another stock). Never offer to check later, remind them, watch a stock or send an alert: you can only look things up in this chat.",
+  "14. Never do your own arithmetic. Do not work out percentages, differences or totals yourself: quote the numbers exactly as the tools returned them, and if a figure you want is not there, leave it out.",
   'Reply with JSON only: {"answer": string, "planId": string}. Leave planId out unless you are suggesting a plan.',
 ].join("\n");
 
@@ -120,9 +121,19 @@ export function finalizeAnswer(a: { text: string | null; req: AgentRequest; reco
   const parsed = extractJson(a.text);
   // A model that ignored the format and just wrote text: use the text, with no suggestion.
   const rawAnswer = parsed && typeof parsed.answer === "string" ? parsed.answer : parsed ? "" : a.text;
-  const answer = cut(tidy(rawAnswer), MAX_ANSWER_CHARS);
+  let answer = cut(tidy(rawAnswer), MAX_ANSWER_CHARS);
 
-  const broken = violation(answer, [...allowedFor(req, records), ...(a.priorNumbers ?? [])]);
+  const allowed = [...allowedFor(req, records), ...(a.priorNumbers ?? [])];
+  let broken = violation(answer, allowed);
+  if (broken === "unknown_number") {
+    // One worked-out figure should cost a sentence, not the whole answer.
+    const trimmed = dropUnverifiedSentences(answer, allowed);
+    if (trimmed && !violation(trimmed, allowed)) {
+      logger.warn("Agent answer trimmed", { rule: broken });
+      answer = trimmed;
+      broken = null;
+    }
+  }
   if (broken) {
     logger.warn("Agent answer rejected", { rule: broken });
     return { kind: "fallback", text: SAFE_FALLBACK, news: [], toolsUsed };
