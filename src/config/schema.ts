@@ -54,6 +54,7 @@ export const RULES: Record<string, Rule> = {
   FX_MAX_DEVIATION: n(0, 1),
   // app
   APP_NAME: { t: "string" },
+  CORS_ORIGINS: { t: "string" },
   APP_CURRENCY: { t: "currencies" },
   LOG_LEVEL: e("debug", "info", "warn", "error"),
   LOG_FORMAT: e("json", "pretty"),

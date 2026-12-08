@@ -15,6 +15,7 @@ import cors from "cors";
 import helmet from "helmet";
 import morgan from "morgan";
 import { skipFromAccessLog } from "@/utils/requestLog";
+import { isAllowedOrigin, parseOrigins } from "@/utils/cors";
 import { config } from "@/config";
 import { createLogger } from "@/utils/logger";
 import { renderMetrics } from "@/utils/metrics";
@@ -43,7 +44,16 @@ app.set("trust proxy", 1);
 app.use(helmet({
   contentSecurityPolicy: false,
 }));
-app.use(cors());
+// Browsers may call the API only from our own pages (config.yaml CORS_ORIGINS, default *.3rike.com). Webhooks and other
+// server calls send no Origin and are unaffected.
+const corsOrigins = parseOrigins(config.app.corsOrigins);
+app.use(cors({
+  origin: (origin, done) => done(null, isAllowedOrigin(origin, corsOrigins)),
+  methods: ["GET", "HEAD", "POST", "OPTIONS"],
+  allowedHeaders: ["content-type", "if-none-match"],
+  exposedHeaders: ["etag", "ratelimit-limit", "ratelimit-remaining", "ratelimit-reset"],
+  maxAge: 86400,
+}));
 app.use(morgan("combined", { skip: skipFromAccessLog })); // the container health check would otherwise add a line every few seconds
 app.use(generalLimiter);
 
