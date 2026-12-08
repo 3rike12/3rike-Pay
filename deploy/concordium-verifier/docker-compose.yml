@@ -1,21 +1,40 @@
 # Concordium credential verification service: checks the adult proofs and anchors audit records on chain.
 # From Concordium's "verify access" tutorial. Set CONCORDIUM_VERIFIER_URL to where this runs (host port 8731 by default).
 #
-#   1. Create a Concordium account with a little CCD (testnet CCD is free) and export its key.
-#      Use a dedicated account that holds only what the fees need. Put the key file on the server (chmod 600)
-#      and set CONCORDIUM_VERIFIER_KEY_FILE to its path, or save it as keys/private.export next to this file.
-#   2. docker compose up -d
-#   3. curl http://localhost:8731/health   ->   {"status":"healthy"}
+#   1. Create a Concordium testnet account (free test CCD from the wallet's "Request CCD") and export its key.
+#   2. Put the key in the environment as CONCORDIUM_VERIFIER_KEY (the whole exported JSON on one line, or base64 of it).
+#   3. docker compose up -d
+#   4. curl http://localhost:8731/health   ->   {"status":"healthy"}
 #
-# For mainnet, point the node endpoint at a mainnet node and use a mainnet account (the tutorial only covers testnet).
+# The verifier only reads its key from a file, so the small "verifier-key" step below writes the variable to a
+# private volume first. No key file lives in the repo or on the host. Testnet only: for mainnet, keep the key in a
+# proper secret store and use a mainnet node (the tutorial only covers testnet).
 services:
+  verifier-key:
+    image: busybox:1.36
+    environment:
+      CONCORDIUM_VERIFIER_KEY: ${CONCORDIUM_VERIFIER_KEY:?set CONCORDIUM_VERIFIER_KEY to the exported account key}
+    command:
+      - sh
+      - -c
+      - |
+        case "$$CONCORDIUM_VERIFIER_KEY" in
+          \{*) printf '%s' "$$CONCORDIUM_VERIFIER_KEY" > /keys/private.export ;;
+          *)   printf '%s' "$$CONCORDIUM_VERIFIER_KEY" | base64 -d > /keys/private.export ;;
+        esac
+    volumes:
+      - verifier-keys:/keys
+
   concordium-verifier:
     image: concordium/credential-verification-service:0.1.0
     platform: linux/amd64
     container_name: concordium-verifier
     restart: unless-stopped
+    depends_on:
+      verifier-key:
+        condition: service_completed_successfully
     ports:
-      - "${CONCORDIUM_VERIFIER_PORT:-8731}:8000"   # API on the host port 8731 (change with CONCORDIUM_VERIFIER_PORT). Keep it private: only the bot needs it
+      - "${CONCORDIUM_VERIFIER_PORT:-8731}:8000"   # API on host port 8731. Keep it private: only the bot needs it
       - "${CONCORDIUM_VERIFIER_MONITOR_PORT:-8732}:8001"   # monitoring
     environment:
       CREDENTIAL_VERIFICATION_SERVICE_NODE_GRPC_ENDPOINT: ${CONCORDIUM_GRPC_ENDPOINT:-https://grpc.testnet.concordium.com:20000}
@@ -24,5 +43,7 @@ services:
       LOG_LEVEL: info
       CREDENTIAL_VERIFICATION_SERVICE_ACCOUNT: /keys/private.export
     volumes:
-      # The key stays on the server, never in git. Point CONCORDIUM_VERIFIER_KEY_FILE at it, e.g. /etc/3rike/concordium/private.export (chmod 600).
-      - ${CONCORDIUM_VERIFIER_KEY_FILE:-./keys/private.export}:/keys/private.export:ro
+      - verifier-keys:/keys:ro
+
+volumes:
+  verifier-keys:
