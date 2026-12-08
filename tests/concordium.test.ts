@@ -85,6 +85,7 @@ describe("proof request and check", () => {
   it("accepts a verifier that returns the request itself, and makes its own audit id", async () => {
     const vr = { type: "ConcordiumVerificationRequestV1", context: { nonce: "n" }, subjectClaims: [], transactionRef: "abc" };
     fetchMock.mockResolvedValueOnce(json(vr));
+    fetchMock.mockResolvedValueOnce(json({ status: "finalized" })); // the chain lookup
     const out = await c.createProofRequest("user-1", "topic-1");
     expect(out.request).toEqual(vr);
     expect(out.id).toMatch(/^[0-9a-f-]{36}$/);
@@ -92,6 +93,16 @@ describe("proof request and check", () => {
     expect(await c.checkProof("user-1", out.id, {})).toEqual({ ok: true });
     const sent = JSON.parse(fetchMock.mock.calls.at(-1)![1].body);
     expect(sent).toMatchObject({ auditRecordId: out.id, verificationRequest: vr });
+  });
+
+  it("waits for the request's on-chain record to be final, and gives up quietly", async () => {
+    fetchMock.mockResolvedValueOnce(json({ status: "committed" }));
+    fetchMock.mockResolvedValueOnce(json({ status: "finalized" }));
+    expect(await c.waitForAnchor("abc", "testnet", 1000, 1)).toBe(true);
+    expect(fetchMock.mock.calls.at(-1)![0]).toContain("wallet-proxy.testnet.concordium.com/v0/submissionStatus/abc");
+    fetchMock.mockResolvedValue(json({ status: "received" }));
+    expect(await c.waitForAnchor("abc", "testnet", 20, 5)).toBe(false);
+    fetchMock.mockReset();
   });
 
   it("does not accept someone else's request, or a proof the verifier rejects", async () => {
