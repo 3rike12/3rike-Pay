@@ -9,7 +9,9 @@ import "@/styles/pay.css";
 // Only the proof reaches us: no document and no date of birth.
 
 type Session = { network: "testnet" | "mainnet"; walletConnectProjectId: string; requiredAge: number; verified: boolean };
-type Step = "loading" | "ready" | "waiting" | "working" | "done" | "failed" | "expired";
+// ready: not connected yet. connected: the app is paired, ready to send (or send again). waiting: the request is in the app.
+// working: our server is checking the proof. recheck: the app answered but the check failed, so it can be run again.
+type Step = "loading" | "ready" | "connected" | "waiting" | "working" | "recheck" | "done" | "failed" | "expired";
 
 // How long to wait for the phone to answer before giving up (the person has to open the app and approve).
 const APPROVAL_TIMEOUT_MS = 3 * 60 * 1000;
@@ -29,8 +31,9 @@ function VerifyPage() {
   const [step, setStep] = useState<Step>("loading");
   const [message, setMessage] = useState("");
   const sdkRef = useRef<ConcordiumVerificationWebUI | null>(null);
+  const topicRef = useRef<string | null>(null); // the paired app; the connection event can arrive twice, so it is stored once
   const requestRef = useRef<{ id: string; request: unknown } | null>(null);
-  const handledTopicRef = useRef<string | null>(null); // the connection event can arrive twice; one request per connection
+  const presentationRef = useRef<unknown>(null); // the app's answer, kept so the check can be run again without the phone
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const stopTimer = () => {
     if (timerRef.current) clearTimeout(timerRef.current);
@@ -52,70 +55,63 @@ function VerifyPage() {
       });
   }, []);
 
-  // The wallet connected: ask our server for the request (it decides what is asked), send it to the phone.
-  // The phone answered: our server checks the proof against the request it stored.
+  // Our server checks the app's proof against the request it stored. Can be run again on the same proof.
+  const check = useCallback(async () => {
+    setMessage("");
+    setStep("working");
+    try {
+      const out = await post("/verify", { id: requestRef.current?.id, presentation: presentationRef.current });
+      log("check finished", out.status, out.json);
+      if (out.ok && out.json.verified) {
+        await sdkRef.current?.showSuccessState().catch(() => undefined);
+        setStep("done");
+      } else {
+        await sdkRef.current?.showErrorState().catch(() => undefined);
+        setMessage("The app approved, but we couldn't confirm it yet. Press Check again.");
+        setStep("recheck");
+      }
+    } catch (err) {
+      log("check failed", err);
+      setMessage("The app approved, but we couldn't reach the checker. Press Check again.");
+      setStep("recheck");
+    }
+  }, []);
+
+  // The wallet connected (pairing), or the phone answered (proof).
   useEffect(() => {
     if (!session) return;
-    const onEvent = async (e: Event) => {
+    const onEvent = (e: Event) => {
       const { type, data } = (e as CustomEvent).detail || {};
-      try {
-        if (type === "session_approved") {
-          if (handledTopicRef.current === data?.topic) {
-            log("ignoring a repeated connection event");
-            return;
-          }
-          handledTopicRef.current = data?.topic ?? null;
-          log("wallet connected; methods the app approved:", JSON.stringify(data?.namespaces?.ccd?.methods ?? data?.namespaces), "chains:", JSON.stringify(data?.namespaces?.ccd?.chains));
-          const out = await post("/request", { connectionId: data.topic });
-          if (!out.ok) throw new Error(out.json?.error || "request");
-          requestRef.current = out.json;
-          log("request created, waiting for approval in the app");
-          setStep("waiting");
-          stopTimer();
-          timerRef.current = setTimeout(async () => {
-            log("no answer from the app");
-            await sdkRef.current?.showErrorState().catch(() => undefined);
-            setMessage("Nothing came back from the app. Open the Concordium ID app, check for a request to approve, and try again.");
-            setStep("failed");
-          }, APPROVAL_TIMEOUT_MS);
-          await sdkRef.current?.sendPresentationRequest(out.json.request, data.topic);
-        } else if (type === "presentation_received") {
-          stopTimer();
-          log("proof received from the app, checking it");
-          setStep("working");
-          const out = await post("/verify", { id: requestRef.current?.id, presentation: data });
-          log("check finished", out.status, out.json);
-          if (out.ok && out.json.verified) {
-            await sdkRef.current?.showSuccessState();
-            setStep("done");
-          } else {
-            await sdkRef.current?.showErrorState();
-            setMessage("We couldn't confirm that. Check that your Concordium ID is verified and try again.");
-            setStep("failed");
-          }
-        } else if (type === "error") {
-          stopTimer();
-          log("error from the wallet connection", data?.message, data?.error?.message ?? data?.error);
-          setMessage("The wallet connection failed. Please try again.");
-          setStep("failed");
-        }
-      } catch (err: any) {
+      if (type === "session_approved") {
+        if (topicRef.current === data?.topic) return log("ignoring a repeated connection event");
+        topicRef.current = data?.topic ?? null;
+        log("wallet connected; methods the app approved:", JSON.stringify(data?.namespaces?.ccd?.methods ?? data?.namespaces), "chains:", JSON.stringify(data?.namespaces?.ccd?.chains));
+        setMessage("");
+        setStep("connected");
+      } else if (type === "presentation_received") {
         stopTimer();
-        log("failed", err);
-        setMessage(String(err?.message || "").length < 120 && err?.message !== "request" ? err.message : "Something went wrong. Please try again.");
-        setStep("failed");
+        log("proof received from the app, checking it");
+        presentationRef.current = data;
+        void check();
+      } else if (type === "error") {
+        stopTimer();
+        log("error from the wallet connection", data?.message, data?.error?.message ?? data?.error);
+        setMessage("The request didn't go through. Press Send request to try again.");
+        setStep(topicRef.current ? "connected" : "ready");
       }
     };
     window.addEventListener("verification-web-ui-event", onEvent);
     return () => window.removeEventListener("verification-web-ui-event", onEvent);
-  }, [session]);
+  }, [session, check]);
 
-  const start = useCallback(async () => {
+  // Button 1: pair with the Concordium ID app (QR code or the app link).
+  const connect = useCallback(async () => {
     if (!session) return;
     setMessage("");
     setStep("ready");
-    handledTopicRef.current = null;
+    topicRef.current = null;
     requestRef.current = null;
+    presentationRef.current = null;
     resetSDK();
     sdkRef.current = new ConcordiumVerificationWebUI({
       network: session.network,
@@ -125,24 +121,67 @@ function VerifyPage() {
     await sdkRef.current.renderUIModals(() => undefined);
   }, [session]);
 
+  // Button 2: ask our server for a fresh request (it decides what is asked) and send it to the paired app.
+  // Can be pressed again as often as needed; the pairing stays.
+  const sendRequest = useCallback(async () => {
+    if (!topicRef.current) return;
+    stopTimer();
+    setMessage("");
+    presentationRef.current = null;
+    setStep("waiting");
+    try {
+      const out = await post("/request", { connectionId: topicRef.current });
+      if (!out.ok) throw new Error(out.json?.error || "request");
+      requestRef.current = out.json;
+      log("request created, waiting for approval in the app");
+      timerRef.current = setTimeout(() => {
+        log("no answer from the app");
+        setMessage("Nothing came back from the app. Open the Concordium ID app, then press Send request again.");
+        setStep("connected");
+      }, APPROVAL_TIMEOUT_MS);
+      await sdkRef.current?.sendPresentationRequest(out.json.request, topicRef.current);
+    } catch (err: any) {
+      stopTimer();
+      log("sending failed", err);
+      setMessage("We couldn't send the request to the app. Press Send request to try again.");
+      setStep("connected");
+    }
+  }, []);
+
+  const btn = { padding: "12px 20px", borderRadius: 10, border: 0, background: "#0f5132", color: "#fff", fontSize: 16, marginRight: 10, marginTop: 8 } as const;
+  const ghost = { ...btn, background: "transparent", color: "#0f5132", border: "1px solid #0f5132" } as const;
+
   return (
     <main style={{ maxWidth: 440, margin: "0 auto", padding: "48px 20px", fontFamily: "Poppins, system-ui, sans-serif" }}>
       <h1 style={{ fontFamily: "Hepta Slab, serif", fontSize: 26, margin: "0 0 12px" }}>Confirm you're an adult</h1>
       {step === "loading" && <p>One moment…</p>}
       {step === "expired" && <p>This link has expired. Send <b>verify me</b> to the bot on WhatsApp for a new one.</p>}
-      {(step === "ready" || step === "failed") && session && (
+      {step === "failed" && <p role="alert" style={{ color: "#b3261e" }}>{message}</p>}
+      {session && ["ready", "connected", "waiting", "working", "recheck"].includes(step) && (
         <>
           <p style={{ lineHeight: 1.5 }}>
             Use the Concordium ID app to prove you're {session.requiredAge} or older. Your documents and birth date stay on your phone; we only learn that you passed.
           </p>
           {message && <p role="alert" style={{ color: "#b3261e" }}>{message}</p>}
-          <button onClick={start} style={{ padding: "12px 20px", borderRadius: 10, border: 0, background: "#0f5132", color: "#fff", fontSize: 16 }}>
-            {step === "failed" ? "Try again" : "Verify with Concordium ID"}
+          <ol style={{ paddingLeft: 20, lineHeight: 1.6 }}>
+            <li>Connect your Concordium ID app{topicRef.current ? " ✅" : ""}</li>
+            <li>Send the request, then approve it in the app</li>
+          </ol>
+          <button onClick={connect} style={topicRef.current ? ghost : btn}>
+            {topicRef.current ? "Connect again" : "1. Connect the app"}
           </button>
+          <button onClick={sendRequest} disabled={!topicRef.current || step === "working"} style={{ ...btn, opacity: topicRef.current ? 1 : 0.4 }}>
+            {step === "waiting" ? "2. Send request again" : "2. Send request"}
+          </button>
+          {step === "recheck" && (
+            <button onClick={check} style={btn}>
+              Check again
+            </button>
+          )}
+          {step === "waiting" && <p>Open your Concordium ID app and approve the request. It can take a few seconds to show up.</p>}
+          {step === "working" && <p>Checking your proof…</p>}
         </>
       )}
-      {step === "waiting" && <p>Approve the request in your Concordium ID app. It can take a few seconds to show up.</p>}
-      {step === "working" && <p>Checking your proof…</p>}
       {step === "done" && <p>✅ You're verified. You can go back to WhatsApp.</p>}
     </main>
   );
