@@ -24,8 +24,22 @@ function payRouteDevRewrites(): Plugin {
   };
 }
 
+// The Concordium verification package hard-codes its WalletConnect relay as relay.walletconnect.com and gives no way to
+// change it. Some networks cannot look that name up (ERR_NAME_NOT_RESOLVED), so the phone never gets the app's answer.
+// The same relay is served at relay.walletconnect.org, which is WalletConnect's current address.
+function walletConnectRelayOrg(): Plugin {
+  return {
+    name: "walletconnect-relay-org",
+    enforce: "pre",
+    transform(code, id) {
+      if (!id.includes("verification-web-ui") || !code.includes("wss://relay.walletconnect.com")) return null;
+      return { code: code.replaceAll("wss://relay.walletconnect.com", "wss://relay.walletconnect.org"), map: null };
+    },
+  };
+}
+
 export default defineConfig({
-  plugins: [react(), tailwindcss(), payRouteDevRewrites()],
+  plugins: [react(), tailwindcss(), payRouteDevRewrites(), walletConnectRelayOrg()],
   resolve: {
     alias: { "@": path.resolve(__dirname, "src") },
   },

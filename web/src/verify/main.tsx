@@ -59,7 +59,7 @@ function VerifyPage() {
       const { type, data } = (e as CustomEvent).detail || {};
       try {
         if (type === "session_approved") {
-          log("wallet connected");
+          log("wallet connected; methods the app approved:", JSON.stringify(data?.namespaces?.ccd?.methods ?? data?.namespaces), "chains:", JSON.stringify(data?.namespaces?.ccd?.chains));
           const out = await post("/request", { connectionId: data.topic });
           if (!out.ok) throw new Error(out.json?.error || "request");
           requestRef.current = out.json;
@@ -89,7 +89,7 @@ function VerifyPage() {
           }
         } else if (type === "error") {
           stopTimer();
-          log("error from the wallet connection", data?.message, data?.error);
+          log("error from the wallet connection", data?.message, data?.error?.message ?? data?.error);
           setMessage("The wallet connection failed. Please try again.");
           setStep("failed");
         }
