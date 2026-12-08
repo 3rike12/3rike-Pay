@@ -1,0 +1,25 @@
+# Concordium credential verification service: checks the adult proofs and anchors audit records on chain.
+# From Concordium's "verify access" tutorial. Set CONCORDIUM_VERIFIER_URL to where this runs (port 8000).
+#
+#   1. Create a Concordium account with a little CCD (testnet CCD is free), export its key as keys/private.export
+#   2. docker compose up -d
+#   3. curl http://localhost:8000/health   ->   {"status":"healthy"}
+#
+# For mainnet, point the node endpoint at a mainnet node and use a mainnet account (the tutorial only covers testnet).
+services:
+  concordium-verifier:
+    image: concordium/credential-verification-service:0.1.0
+    platform: linux/amd64
+    container_name: concordium-verifier
+    restart: unless-stopped
+    ports:
+      - "8000:8000"   # API: keep it private, only the bot needs it
+      - "8001:8001"   # monitoring
+    environment:
+      CREDENTIAL_VERIFICATION_SERVICE_NODE_GRPC_ENDPOINT: ${CONCORDIUM_GRPC_ENDPOINT:-https://grpc.testnet.concordium.com:20000}
+      CREDENTIAL_VERIFICATION_SERVICE_API_ADDRESS: 0.0.0.0:8000
+      CREDENTIAL_VERIFICATION_SERVICE_MONITORING_ADDRESS: 0.0.0.0:8001
+      LOG_LEVEL: info
+      CREDENTIAL_VERIFICATION_SERVICE_ACCOUNT: /keys/private.export
+    volumes:
+      - ./keys/private.export:/keys/private.export:ro
