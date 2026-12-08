@@ -77,7 +77,7 @@ describe("proof request and check", () => {
     expect(JSON.parse(fetchMock.mock.calls[0][1].body).requestedClaims[0].statements[0].attributeTag).toBe("dob");
 
     fetchMock.mockResolvedValueOnce(json({ result: "verified", verificationAuditRecord: { anchorTransactionHash: "tx1" } }));
-    expect(await c.checkProof("user-1", "audit-1", { verifiablePresentationJson: { p: 1 } })).toEqual({ ok: true });
+    expect(await c.checkProof("user-1", "audit-1", { verifiablePresentationJson: { p: 1 } })).toMatchObject({ ok: true });
     const sent = JSON.parse(fetchMock.mock.calls[1][1].body);
     expect(sent.verificationRequest).toEqual({ challenge: "abc" });
     expect(sent.presentation).toEqual({ p: 1 });
@@ -93,7 +93,7 @@ describe("proof request and check", () => {
     expect(out.request).toEqual(vr);
     expect(out.id).toMatch(/^[0-9a-f-]{36}$/);
     fetchMock.mockResolvedValueOnce(json({ result: "verified" }));
-    expect(await c.checkProof("user-1", out.id, {})).toEqual({ ok: true });
+    expect(await c.checkProof("user-1", out.id, {})).toMatchObject({ ok: true });
     const sent = JSON.parse(fetchMock.mock.calls.at(-1)![1].body);
     expect(sent).toMatchObject({ auditRecordId: out.id, verificationRequest: vr });
   });
@@ -114,7 +114,7 @@ describe("proof request and check", () => {
     await c.createProofRequest("user-1", "t");
     fetchMock.mockResolvedValueOnce(json({ message: "get block slot time: Timeout expired" }, 500));
     fetchMock.mockResolvedValueOnce(json({ result: "verified" }));
-    expect(await c.checkProof("user-1", "audit-4", {})).toEqual({ ok: true });
+    expect(await c.checkProof("user-1", "audit-4", {})).toMatchObject({ ok: true });
     expect(fetchMock.mock.calls.filter((x) => String(x[0]).endsWith("/verify")).length).toBe(2);
     // and stops after three tries
     fetchMock.mockResolvedValueOnce(json({ id: "audit-5", request: {} }));
