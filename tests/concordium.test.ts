@@ -20,8 +20,11 @@ const { cfg, rows } = vi.hoisted(() => ({ rows: new Map<string, any>(), cfg: {
   },
 } as any }));
 vi.mock("@/config", () => ({ config: cfg }));
+const sendText = vi.hoisted(() => vi.fn(async () => true));
+vi.mock("@/services/whatsapp", () => ({ whatsapp: { sendTextMessage: sendText } }));
 vi.mock("@/db/prisma", () => ({
   prisma: {
+    user: { findUnique: async ({ where }: any) => (where.id === "user-1" ? { phone: "2348000000000" } : null) },
     concordiumProof: {
       create: async ({ data }: any) => void rows.set(data.auditRecordId, { ...data }),
       findUnique: async ({ where }: any) => rows.get(where.auditRecordId) ?? null,
@@ -74,7 +77,7 @@ describe("proof request and check", () => {
     expect(JSON.parse(fetchMock.mock.calls[0][1].body).requestedClaims[0].statements[0].attributeTag).toBe("dob");
 
     fetchMock.mockResolvedValueOnce(json({ result: "verified", verificationAuditRecord: { anchorTransactionHash: "tx1" } }));
-    expect(await c.checkProof("user-1", "audit-1", { verifiablePresentationJson: { p: 1 } })).toEqual({ ok: true });
+    expect(await c.checkProof("user-1", "audit-1", { verifiablePresentationJson: { p: 1 } })).toMatchObject({ ok: true });
     const sent = JSON.parse(fetchMock.mock.calls[1][1].body);
     expect(sent.verificationRequest).toEqual({ challenge: "abc" });
     expect(sent.presentation).toEqual({ p: 1 });
@@ -90,7 +93,7 @@ describe("proof request and check", () => {
     expect(out.request).toEqual(vr);
     expect(out.id).toMatch(/^[0-9a-f-]{36}$/);
     fetchMock.mockResolvedValueOnce(json({ result: "verified" }));
-    expect(await c.checkProof("user-1", out.id, {})).toEqual({ ok: true });
+    expect(await c.checkProof("user-1", out.id, {})).toMatchObject({ ok: true });
     const sent = JSON.parse(fetchMock.mock.calls.at(-1)![1].body);
     expect(sent).toMatchObject({ auditRecordId: out.id, verificationRequest: vr });
   });
@@ -111,7 +114,7 @@ describe("proof request and check", () => {
     await c.createProofRequest("user-1", "t");
     fetchMock.mockResolvedValueOnce(json({ message: "get block slot time: Timeout expired" }, 500));
     fetchMock.mockResolvedValueOnce(json({ result: "verified" }));
-    expect(await c.checkProof("user-1", "audit-4", {})).toEqual({ ok: true });
+    expect(await c.checkProof("user-1", "audit-4", {})).toMatchObject({ ok: true });
     expect(fetchMock.mock.calls.filter((x) => String(x[0]).endsWith("/verify")).length).toBe(2);
     // and stops after three tries
     fetchMock.mockResolvedValueOnce(json({ id: "audit-5", request: {} }));
@@ -120,6 +123,20 @@ describe("proof request and check", () => {
     expect(await c.checkProof("user-1", "audit-5", {})).toEqual({ ok: false });
     expect(fetchMock.mock.calls.length).toBeGreaterThanOrEqual(3);
     fetchMock.mockReset();
+  });
+
+  it("tells the person on WhatsApp the first time they pass, and only then", async () => {
+    sendText.mockClear();
+    fetchMock.mockResolvedValueOnce(json({ id: "audit-6", request: {} }));
+    await c.createProofRequest("user-1", "t");
+    fetchMock.mockResolvedValueOnce(json({ result: "verified" }));
+    expect(await c.checkProof("user-1", "audit-6", {})).toEqual({ ok: true, first: true });
+    expect(await c.checkProof("user-1", "audit-6", {})).toEqual({ ok: true, first: false });
+    expect(await c.notifyVerified("user-1")).toBe(true);
+    expect(sendText).toHaveBeenCalledTimes(1);
+    expect(sendText.mock.calls[0][0]).toBe("2348000000000");
+    expect(String(sendText.mock.calls[0][1])).toContain("verified");
+    expect(await c.notifyVerified("nobody")).toBe(false); // no phone on file: quietly nothing
   });
 
   it("does not accept someone else's request, or a proof the verifier rejects", async () => {
