@@ -2,7 +2,7 @@ import { Router, Request, Response } from "express";
 import rateLimit from "express-rate-limit";
 import { config } from "@/config";
 import { createLogger } from "@/utils/logger";
-import { buildAgentCard, checkProof, createProofRequest, humanCheckEnabled, isVerifiedHuman, notifyVerified, readLink } from "@/services/concordium";
+import { buildAgentCard, checkProof, createProofRequest, getBadgeBlock, humanCheckEnabled, isVerifiedHuman, notifyVerified, readLink } from "@/services/concordium";
 
 const logger = createLogger("concordium-api");
 
@@ -80,7 +80,8 @@ concordiumApiRouter.post("/session/:token/verify", limiter, async (req: Request,
  * The agent card. The registry stores the SHA-256 of this file, so it is sent exactly as built.
  * Hash it with: curl -s <origin>/agent-card.json | sha256sum
  */
-export function agentCardHandler(req: Request, res: Response) {
+export async function agentCardHandler(req: Request, res: Response) {
   const origin = config.app.baseUrl || `${req.protocol}://${req.get("host")}`;
-  res.type("application/json").set("Cache-Control", "public, max-age=300").send(JSON.stringify(buildAgentCard(origin), null, 2));
+  const block = await getBadgeBlock();
+  res.type("application/json").set("Cache-Control", "public, max-age=300").send(JSON.stringify(buildAgentCard(origin, block), null, 2));
 }

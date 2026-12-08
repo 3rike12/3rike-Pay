@@ -280,13 +280,14 @@ export async function stocksAllowed(userId: string): Promise<boolean> {
 export type BadgeState = { valid: boolean; badge: string };
 
 const BADGE_TTL_MS = 60 * 60 * 1000;
+const BADGE_RETRY_MS = 2 * 60 * 1000; // a badge that is not valid yet (for example the card hash is not pinned) is rechecked soon
 let badgeCache: { at: number; state: BadgeState } | null = null;
 
 /** Ask the registry if the configured badge is valid. Cached: the registry is rate limited. */
 export async function checkAgentBadge(now = Date.now()): Promise<BadgeState> {
   const { badge, registryApi } = c();
   if (!badge) return { valid: false, badge: "" };
-  if (badgeCache && now - badgeCache.at < BADGE_TTL_MS) return badgeCache.state;
+  if (badgeCache && now - badgeCache.at < (badgeCache.state.valid ? BADGE_TTL_MS : BADGE_RETRY_MS)) return badgeCache.state;
   let valid = false;
   try {
     const res = await fetch(`${registryApi}/v1/check-badge/${encodeURIComponent(badge)}`, { signal: AbortSignal.timeout(8_000) });
@@ -314,8 +315,38 @@ export async function badgeLine(): Promise<string> {
 // ---------- agent card ----------
 // The registry stores the SHA-256 of this file, so it is served byte for byte as built here.
 
-export function buildAgentCard(origin: string) {
-  const { badge, agentUri } = c();
+/** What the registry says the card must carry for this badge (its `extension` and `registrations_entry`). */
+export type BadgeBlock = { extension?: unknown; registrations_entry?: unknown };
+let blockCache: { at: number; block: BadgeBlock | null } | null = null;
+
+/** Fetched from the registry (not hand-written, so the card matches what it checks) and kept for an hour. */
+export async function getBadgeBlock(now = Date.now()): Promise<BadgeBlock | null> {
+  const { badge, registryApi } = c();
+  if (!badge) return null;
+  if (blockCache && now - blockCache.at < (blockCache.block ? BADGE_TTL_MS : 60_000)) return blockCache.block;
+  try {
+    const res = await fetch(`${registryApi}/v1/get-badge-JSON/${encodeURIComponent(badge)}`, { signal: AbortSignal.timeout(8_000) });
+    if (res.ok) {
+      const j: any = await res.json();
+      if (j?.extension) {
+        blockCache = { at: now, block: { extension: j.extension, registrations_entry: j.registrations_entry } };
+        return blockCache.block;
+      }
+    }
+  } catch (e: any) {
+    logger.warn("Could not get the badge block from the registry", { error: e?.message });
+  }
+  // Keep serving the last good block if there is one, so the card (and its hash) does not change on a blip.
+  blockCache = { at: now, block: blockCache?.block ?? null };
+  return blockCache.block;
+}
+
+export function resetBadgeBlock() {
+  blockCache = null;
+}
+
+export function buildAgentCard(origin: string, block: BadgeBlock | null = null) {
+  const { agentUri } = c();
   const name = (config as any).app?.name || "3rike Pay";
   return {
     type: "https://eips.ethereum.org/EIPS/eip-8004#registration-v1",
@@ -328,14 +359,12 @@ export function buildAgentCard(origin: string) {
     services: [{ name: "WhatsApp", endpoint: origin, version: "1" }],
     x402Support: false,
     active: true,
-    registrations: [],
+    registrations: block?.registrations_entry ? [block.registrations_entry] : [],
     supportedInterfaces: [],
     capabilities: {
       streaming: false,
       pushNotifications: false,
-      extensions: badge
-        ? [{ uri: "https://docs.concordium.com/a2a-extensions/concordium-badge/v1", params: { badge, verifyUrl: `${c().registryApi}/v1/badge-check/${badge}` } }]
-        : [],
+      extensions: block?.extension ? [block.extension] : [],
     },
     defaultInputModes: ["text/plain"],
     defaultOutputModes: ["text/plain"],
