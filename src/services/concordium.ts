@@ -35,7 +35,8 @@ const linkSecret = () => c().linkSecret || (config as any).whatsapp?.accessToken
 async function verifierHealth(): Promise<string> {
   try {
     const res = await fetch(`${c().verifierUrl}/health`, { signal: AbortSignal.timeout(5_000) });
-    return res.ok ? "healthy" : `HTTP ${res.status}`;
+    // Any answer below 500 means the service is up and talking, even a 404: the verifier (0.1.0) has no /health page on its API port.
+    return res.status < 500 ? "healthy" : `HTTP ${res.status}`;
   } catch (e: any) {
     return `unreachable (${e?.name === "TimeoutError" ? "timed out" : e?.cause?.code || e?.message})`;
   }
