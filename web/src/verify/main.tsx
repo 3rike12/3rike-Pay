@@ -159,7 +159,10 @@ function VerifyPage() {
     } catch (err: any) {
       stopTimer();
       log("sending failed", err);
-      setMessage("We couldn't send the request to the app. Press Send request to try again.");
+      // Say which part failed and why, so it can be reported: our server (request) or the connection to the app (send).
+      const why = String(err?.message || err || "").slice(0, 160);
+      const where = requestRef.current ? "sending it to the app" : "asking our server for it";
+      setMessage(`We couldn't send the request (${where}: ${why}). Press Connect again, then Send request.`);
       setStep("connected");
     }
   }, []);
