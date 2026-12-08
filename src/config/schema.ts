@@ -30,6 +30,8 @@ export const RULES: Record<string, Rule> = {
   STOCKS_BLOCK_US: { t: "bool" },
   // Buying needs the Concordium adult proof first ("verify me"). Off until the verifier is set up.
   CONCORDIUM_REQUIRE_FOR_STOCKS: { t: "bool" },
+  CONCORDIUM_NETWORK: e("testnet", "mainnet"),
+  CONCORDIUM_VERIFIER_URL: { t: "url" },
   STOCKS_VENUE: e("", "0x", "demo"),
   STOCKS_0X_BASE_URL: { t: "url" },
   // Contracts the treasury may call or approve. Public addresses; changing them is a reviewed change.
