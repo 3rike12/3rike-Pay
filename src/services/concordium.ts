@@ -46,7 +46,7 @@ export async function logConcordiumStatus(retryWaitsMs: number[] = [15_000, 45_0
   const { verifierUrl, network, requireForStocks, badge } = c();
   if (!humanCheckEnabled()) {
     logger.info("Concordium adult check: off", {
-      reason: !verifierUrl ? "no verifier (set CONCORDIUM_VERIFIER_KEY)" : !c().walletConnectProjectId ? "no WALLETCONNECT_PROJECT_ID" : "no link secret",
+      reason: !verifierUrl ? "no verifier (set CONCORDIUM_VERIFIER_URL)" : !c().walletConnectProjectId ? "no WALLETCONNECT_PROJECT_ID" : "no link secret",
       requireForStocks,
     });
   } else {

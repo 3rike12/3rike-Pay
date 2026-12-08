@@ -110,8 +110,6 @@ services:
       AGENT_DB_URL: postgresql://agent:${SERVICE_PASSWORD_AGENTDB:-${AGENT_DB_PASSWORD:-change-me-agent-memory}}@agent-db:5432/agent_memory
       # The research agent runs on LangGraph with conversation memory by default. Set STOCKS_AGENT_ENGINE=custom to go back.
       STOCKS_AGENT_ENGINE: ${STOCKS_AGENT_ENGINE:-langgraph}
-      # Concordium adult check: where the verifier below is. Used only when CONCORDIUM_VERIFIER_KEY is set (else the check is off).
-      CONCORDIUM_VERIFIER_DEFAULT_URL: http://concordium-verifier:8731
     healthcheck:
       test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:3000/health >/dev/null || exit 1"]
       interval: 30s
@@ -120,41 +118,16 @@ services:
       start_period: 40s # `prisma db push` runs before the server starts
 
   # Concordium credential verification service: checks the "I am an adult" proofs and anchors audit records on chain.
-  # Runs with the stack; nothing to enable. Needs in .env (or Coolify's environment): CONCORDIUM_VERIFIER_KEY, the exported key of a Concordium account holding a little CCD
-  # (testnet CCD is free), as one-line JSON or base64. The service only reads a key FILE, so the small
-  # concordium-key step writes the variable to a private volume first. No key file lives in the repo.
-  # Not published to the host: only the app reaches it, over the private network. Testnet only: for mainnet keep the
-  # key in a proper secret store and use a mainnet node (CONCORDIUM_GRPC_ENDPOINT).
-  # Without the key the check is simply off: this step writes nothing and the verifier stops after a few tries.
-  concordium-key:
-    image: busybox:1.36
-    # A one-shot: it runs once and exits. Without this, Coolify adds "restart: unless-stopped" and runs it forever.
-    restart: "no"
-    environment:
-      CONCORDIUM_VERIFIER_KEY: ${CONCORDIUM_VERIFIER_KEY:-}
-    command:
-      - sh
-      - -c
-      - |
-        [ -n "$$CONCORDIUM_VERIFIER_KEY" ] || { echo "concordium-key: CONCORDIUM_VERIFIER_KEY is empty, nothing written"; exit 0; }
-        case "$$CONCORDIUM_VERIFIER_KEY" in
-          \{*) printf '%s' "$$CONCORDIUM_VERIFIER_KEY" > /keys/private.export ;;
-          *)   printf '%s' "$$CONCORDIUM_VERIFIER_KEY" | base64 -d > /keys/private.export || { echo "concordium-key: the key is neither JSON nor valid base64"; exit 1; } ;;
-        esac
-        echo "concordium-key: key file written. Its size in bytes and first character follow (never the key itself):"
-        wc -c /keys/private.export
-        head -c1 /keys/private.export
-        echo
-    volumes:
-      - concordium_keys:/keys
-
+  # Runs with the stack. It reads its account key from a FILE on the server: /etc/3rike/concordium/private.export
+  # (the exported key of a Concordium account holding a little CCD, JSON starting with "{"). The key is never in the repo
+  # or in an environment variable. If the file is missing the verifier stops after a few tries and the check stays off.
+  # Turn the check on by setting CONCORDIUM_VERIFIER_URL=http://concordium-verifier:8731 for the app.
+  # Not published to the host: only the app reaches it, over the private network. Testnet only: for mainnet use a mainnet
+  # node (CONCORDIUM_GRPC_ENDPOINT) and a proper secret store.
   concordium-verifier:
     image: concordium/credential-verification-service:0.1.0
     platform: linux/amd64
     restart: on-failure:5
-    depends_on:
-      concordium-key:
-        condition: service_completed_successfully
     expose:
       - "8731"
     environment:
@@ -164,7 +137,7 @@ services:
       LOG_LEVEL: info
       CREDENTIAL_VERIFICATION_SERVICE_ACCOUNT: /keys/private.export
     volumes:
-      - concordium_keys:/keys:ro
+      - /etc/3rike/concordium/private.export:/keys/private.export:ro
 
   # The admin service: a login and a live metrics page, as its own container and its own address (ADMIN_DOMAIN).
   # Not part of the API: the app serves no admin route at all. It runs the same image with a different command, reads
@@ -222,6 +195,5 @@ volumes:
   pgdata:
   redisdata:
   agentdata:
-  concordium_keys:
   caddy_data:
   caddy_config:
