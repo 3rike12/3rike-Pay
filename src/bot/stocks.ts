@@ -129,6 +129,8 @@ export interface StockBotDeps {
     /** The current price per share in USD, or null. */
     price(ticker: string): Promise<number | null>;
   };
+  /** A message to send instead of an order when the person has to prove they are an adult first (Concordium). Null when they may go on. */
+  gate?: (user: any) => Promise<string | null>;
   /** The morning brief, on or off. */
   brief: { set(userId: string, on: boolean): Promise<unknown> };
   /** A price chart as a picture with its numbers underneath. False when there is none, so the caller can say it in words. */
@@ -628,6 +630,11 @@ export function createStockBot(deps: StockBotDeps) {
         return true;
       }
       case "buy": {
+        const blocked = deps.gate ? await deps.gate(user).catch(() => null) : null;
+        if (blocked) {
+          await say(phone, blocked);
+          return true;
+        }
         const token = await resolve(phone, stocks, req.query, user.id);
         if (token) await buy(phone, user, token, req.amount, req.currency);
         return true;

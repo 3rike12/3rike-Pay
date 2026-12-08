@@ -17,6 +17,7 @@ function payRouteDevRewrites(): Plugin {
         if (pathname === "/pay") req.url = `/pay-home.html${query}`;
         else if (pathname === "/pay/favicon.png") req.url = `/mark.png${query}`;
         else if (/^\/pay\/[^/]+$/.test(pathname)) req.url = `/pay.html${query}`;
+        else if (/^\/verify\/[^/]+$/.test(pathname)) req.url = `/verify.html${query}`;
         next();
       });
     },
@@ -44,6 +45,7 @@ export default defineConfig({
       input: {
         main: fileURLToPath(new URL("./index.html", import.meta.url)),
         pay: fileURLToPath(new URL("./pay.html", import.meta.url)),
+        verify: fileURLToPath(new URL("./verify.html", import.meta.url)),
       },
     },
   },

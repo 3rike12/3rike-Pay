@@ -1,0 +1,151 @@
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
+import request from "supertest";
+import express from "express";
+
+const { cfg, rows } = vi.hoisted(() => ({ rows: new Map<string, any>(), cfg: {
+  logLevel: "debug",
+  redis: {},
+  whatsapp: { accessToken: "wa-token" },
+  app: { name: "3rike Pay", baseUrl: "https://api.example.com" },
+  concordium: {
+    verifierUrl: "https://verifier.test",
+    network: "testnet",
+    walletConnectProjectId: "wc-id",
+    requiredAge: 18,
+    linkSecret: "s3cret",
+    requireForStocks: false,
+    badge: "Mf22soLh1NuZYFgBK8iSs",
+    registryApi: "https://registry.test",
+    agentUri: "",
+  },
+} as any }));
+vi.mock("@/config", () => ({ config: cfg }));
+vi.mock("@/db/prisma", () => ({
+  prisma: {
+    concordiumProof: {
+      create: async ({ data }: any) => void rows.set(data.auditRecordId, { ...data }),
+      findUnique: async ({ where }: any) => rows.get(where.auditRecordId) ?? null,
+      findFirst: async ({ where }: any) => [...rows.values()].find((r) => r.userId === where.userId && r.status === where.status) ?? null,
+      update: async ({ where, data }: any) => void Object.assign(rows.get(where.auditRecordId), data),
+    },
+  },
+}));
+
+import * as c from "@/services/concordium";
+import { concordiumApiRouter, agentCardHandler } from "@/api/concordium";
+
+const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
+let fetchMock: ReturnType<typeof vi.fn>;
+beforeEach(() => {
+  rows.clear();
+  c.resetBadgeCache();
+  cfg.concordium.requireForStocks = false;
+  fetchMock = vi.fn();
+  vi.stubGlobal("fetch", fetchMock);
+});
+afterEach(() => vi.unstubAllGlobals());
+
+describe("signed links", () => {
+  it("round-trips a user id and rejects tampering and expiry", () => {
+    const t = c.signLink("user-1", 1000);
+    expect(c.readLink(t, 2000)).toBe("user-1");
+    expect(c.readLink(t.replace(/.$/, (x) => (x === "a" ? "b" : "a")), 2000)).toBeNull();
+    expect(c.readLink(t, 1000 + 31 * 60 * 1000)).toBeNull();
+    expect(c.readLink("nonsense")).toBeNull();
+  });
+  it("puts no phone number in the link", () => {
+    expect(c.verifyLinkFor("user-1", "https://x.test/")).toMatch(/^https:\/\/x\.test\/verify\/[\w-]+\.[\w-]+$/);
+  });
+});
+
+describe("what the wallet is asked to prove", () => {
+  it("asks for a birth date on or before today minus the age", () => {
+    expect(c.dobUpperBound(18, new Date("2026-12-08T10:00:00Z"))).toBe("20081208");
+    const [claim] = c.requestedClaims(18, "testnet", new Date("2026-12-08T10:00:00Z"));
+    expect(claim.statements[0]).toMatchObject({ type: "AttributeInRange", attributeTag: "dob", upper: "20081208" });
+    expect(claim.issuers).toContain("did:ccd:testnet:idp:0");
+  });
+});
+
+describe("proof request and check", () => {
+  it("stores OUR request and checks the proof against it, not against what the browser sends", async () => {
+    fetchMock.mockResolvedValueOnce(json({ id: "audit-1", request: { challenge: "abc" } }));
+    await c.createProofRequest("user-1", "topic-1");
+    expect(JSON.parse(fetchMock.mock.calls[0][1].body).requestedClaims[0].statements[0].attributeTag).toBe("dob");
+
+    fetchMock.mockResolvedValueOnce(json({ result: "verified", verificationAuditRecord: { anchorTransactionHash: "tx1" } }));
+    expect(await c.checkProof("user-1", "audit-1", { verifiablePresentationJson: { p: 1 } })).toEqual({ ok: true });
+    const sent = JSON.parse(fetchMock.mock.calls[1][1].body);
+    expect(sent.verificationRequest).toEqual({ challenge: "abc" });
+    expect(sent.presentation).toEqual({ p: 1 });
+    expect(await c.isVerifiedHuman("user-1")).toBe(true);
+    expect(rows.get("audit-1").anchorTx).toBe("tx1");
+  });
+
+  it("does not accept someone else's request, or a proof the verifier rejects", async () => {
+    fetchMock.mockResolvedValueOnce(json({ id: "audit-2", request: {} }));
+    await c.createProofRequest("user-1", "t");
+    expect(await c.checkProof("user-2", "audit-2", {})).toEqual({ ok: false });
+    fetchMock.mockResolvedValueOnce(json({ result: "failed" }));
+    expect(await c.checkProof("user-1", "audit-2", {})).toEqual({ ok: false });
+    expect(await c.isVerifiedHuman("user-1")).toBe(false);
+    expect(rows.get("audit-2").status).toBe("failed");
+  });
+
+  it("treats a verifier outage as not verified", async () => {
+    fetchMock.mockResolvedValueOnce(json({ id: "audit-3", request: {} }));
+    await c.createProofRequest("user-1", "t");
+    fetchMock.mockRejectedValueOnce(new Error("down"));
+    expect(await c.checkProof("user-1", "audit-3", {})).toEqual({ ok: false });
+  });
+
+  it("only blocks stocks when switched on", async () => {
+    expect(await c.stocksAllowed("user-9")).toBe(true);
+    cfg.concordium.requireForStocks = true;
+    expect(await c.stocksAllowed("user-9")).toBe(false);
+  });
+});
+
+describe("agent badge", () => {
+  it("shows the line only while the registry confirms the badge, and caches the answer", async () => {
+    fetchMock.mockResolvedValue(json({ badge_valid: true, extension_conformant: true, verification_present: true, issues: [] }));
+    expect(await c.badgeLine()).toContain("Mf22soLh1NuZYFgBK8iSs");
+    await c.badgeLine();
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+  it("shows nothing when the badge is invalid or the registry is down", async () => {
+    fetchMock.mockResolvedValueOnce(json({ badge_valid: false, issues: ["revoked"] }));
+    expect(await c.badgeLine()).toBe("");
+    c.resetBadgeCache();
+    fetchMock.mockRejectedValueOnce(new Error("down"));
+    expect(await c.badgeLine()).toBe("");
+  });
+});
+
+describe("api", () => {
+  const app = express();
+  app.use(express.json());
+  app.use("/api/concordium", concordiumApiRouter);
+  app.get("/agent-card.json", agentCardHandler);
+
+  it("rejects a bad or expired link", async () => {
+    expect((await request(app).get("/api/concordium/session/bad.token")).status).toBe(410);
+  });
+  it("serves the session, creates the request and verifies", async () => {
+    const t = c.signLink("user-1");
+    const s = await request(app).get(`/api/concordium/session/${t}`);
+    expect(s.body).toMatchObject({ network: "testnet", walletConnectProjectId: "wc-id", verified: false });
+    fetchMock.mockResolvedValueOnce(json({ id: "audit-9", request: { challenge: "z" } }));
+    const r = await request(app).post(`/api/concordium/session/${t}/request`).send({ connectionId: "topic" });
+    expect(r.body).toEqual({ id: "audit-9", request: { challenge: "z" } });
+    fetchMock.mockResolvedValueOnce(json({ result: "verified" }));
+    const v = await request(app).post(`/api/concordium/session/${t}/verify`).send({ id: "audit-9", presentation: { x: 1 } });
+    expect(v.body).toEqual({ verified: true });
+  });
+  it("serves the agent card as stable bytes with the badge", async () => {
+    const a = await request(app).get("/agent-card.json");
+    const b = await request(app).get("/agent-card.json");
+    expect(a.text).toBe(b.text);
+    expect(JSON.parse(a.text).capabilities.extensions[0].params.badge).toBe("Mf22soLh1NuZYFgBK8iSs");
+  });
+});
