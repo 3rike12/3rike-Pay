@@ -128,17 +128,23 @@ services:
   # Without the key the check is simply off: this step writes nothing and the verifier stops after a few tries.
   concordium-key:
     image: busybox:1.36
+    # A one-shot: it runs once and exits. Without this, Coolify adds "restart: unless-stopped" and runs it forever.
+    restart: "no"
     environment:
       CONCORDIUM_VERIFIER_KEY: ${CONCORDIUM_VERIFIER_KEY:-}
     command:
       - sh
       - -c
       - |
-        [ -n "$$CONCORDIUM_VERIFIER_KEY" ] || exit 0
+        [ -n "$$CONCORDIUM_VERIFIER_KEY" ] || { echo "concordium-key: CONCORDIUM_VERIFIER_KEY is empty, nothing written"; exit 0; }
         case "$$CONCORDIUM_VERIFIER_KEY" in
           \{*) printf '%s' "$$CONCORDIUM_VERIFIER_KEY" > /keys/private.export ;;
-          *)   printf '%s' "$$CONCORDIUM_VERIFIER_KEY" | base64 -d > /keys/private.export ;;
+          *)   printf '%s' "$$CONCORDIUM_VERIFIER_KEY" | base64 -d > /keys/private.export || { echo "concordium-key: the key is neither JSON nor valid base64"; exit 1; } ;;
         esac
+        echo "concordium-key: key file written. Its size in bytes and first character follow (never the key itself):"
+        wc -c /keys/private.export
+        head -c1 /keys/private.export
+        echo
     volumes:
       - concordium_keys:/keys
 
