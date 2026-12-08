@@ -116,8 +116,9 @@ describe("proof request and check", () => {
     // and stops after three tries
     fetchMock.mockResolvedValueOnce(json({ id: "audit-5", request: {} }));
     await c.createProofRequest("user-1", "t");
-    fetchMock.mockResolvedValue(json({ message: "down" }, 500));
+    fetchMock.mockImplementation(async () => json({ message: "down" }, 500));
     expect(await c.checkProof("user-1", "audit-5", {})).toEqual({ ok: false });
+    expect(fetchMock.mock.calls.length).toBeGreaterThanOrEqual(3);
     fetchMock.mockReset();
   });
 
