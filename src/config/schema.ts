@@ -32,6 +32,8 @@ export const RULES: Record<string, Rule> = {
   CONCORDIUM_REQUIRE_FOR_STOCKS: { t: "bool" },
   CONCORDIUM_NETWORK: e("testnet", "mainnet"),
   CONCORDIUM_VERIFIER_URL: { t: "url" },
+  // The assistant's registry badge (the token address from the Concordium Agent Registry). Public.
+  CONCORDIUM_AGENT_BADGE: { t: "string" },
   STOCKS_VENUE: e("", "0x", "demo"),
   STOCKS_0X_BASE_URL: { t: "url" },
   // Contracts the treasury may call or approve. Public addresses; changing them is a reviewed change.

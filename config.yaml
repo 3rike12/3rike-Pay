@@ -25,6 +25,8 @@ stocks:
   CONCORDIUM_NETWORK: testnet
   # Where the verifier runs. Not needed with the compose stack: setting CONCORDIUM_KEY_FILE switches the check on and points at it.
   # CONCORDIUM_VERIFIER_URL: http://localhost:8731
+  # The research assistant's Concordium Agent Registry badge (testnet). The card at /agent-card.json carries it, and a "Verified agent" line shows under answers once the registry confirms it.
+  CONCORDIUM_AGENT_BADGE: JyP9Yd9oX5YxUojmsbb9K
   # Which venue fills orders. "demo" = six simulated stocks, no real money. "0x" = real (needs the 0x key and Privy treasury).
   STOCKS_VENUE: 0x
   # STOCKS_0X_BASE_URL: https://api.0x.org
