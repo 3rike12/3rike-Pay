@@ -28,11 +28,13 @@ export const concordiumApiRouter = Router();
 
 function who(req: Request, res: Response): string | null {
   if (!humanCheckEnabled()) {
+    logger.warn("Verify page used while the Concordium check is off");
     res.status(404).json({ error: "Not available" });
     return null;
   }
   const userId = readLink(String(req.params.token));
   if (!userId) {
+    logger.info("Verify link expired or invalid");
     res.status(410).json({ error: "This link has expired. Send “verify” to the bot for a new one." });
     return null;
   }

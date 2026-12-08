@@ -106,6 +106,19 @@ describe("proof request and check", () => {
   });
 });
 
+describe("boot status", () => {
+  it("never throws, whether the verifier is healthy, down or the check is off", async () => {
+    fetchMock.mockResolvedValue(json({ status: "healthy", badge_valid: true, issues: [] }));
+    await expect(c.logConcordiumStatus()).resolves.toBeUndefined();
+    expect(fetchMock.mock.calls.some((a) => String(a[0]).endsWith("/health"))).toBe(true);
+    fetchMock.mockRejectedValue(new Error("down"));
+    await expect(c.logConcordiumStatus()).resolves.toBeUndefined();
+    cfg.concordium.verifierUrl = "";
+    await expect(c.logConcordiumStatus()).resolves.toBeUndefined();
+    cfg.concordium.verifierUrl = "https://verifier.test";
+  });
+});
+
 describe("agent badge", () => {
   it("shows the line only while the registry confirms the badge, and caches the answer", async () => {
     fetchMock.mockResolvedValue(json({ badge_valid: true, extension_conformant: true, verification_present: true, issues: [] }));
