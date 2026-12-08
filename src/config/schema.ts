@@ -28,6 +28,8 @@ export const RULES: Record<string, Rule> = {
   STOCKS_MAX_PRICE_IMPACT_BPS: i(0, 5000),
   STOCKS_NAV_MAX_AGE_SECONDS: i(1),
   STOCKS_BLOCK_US: { t: "bool" },
+  // Buying needs the Concordium adult proof first ("verify me"). Off until the verifier is set up.
+  CONCORDIUM_REQUIRE_FOR_STOCKS: { t: "bool" },
   STOCKS_VENUE: e("", "0x", "demo"),
   STOCKS_0X_BASE_URL: { t: "url" },
   // Contracts the treasury may call or approve. Public addresses; changing them is a reviewed change.

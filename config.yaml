@@ -19,6 +19,8 @@ stocks:
   STOCKS_NAV_MAX_AGE_SECONDS: 86400
   # Every country is open except the United States.
   # STOCKS_BLOCK_US: false
+  # Buying needs the Concordium adult proof first ("verify me"). Only takes effect once CONCORDIUM_VERIFIER_URL is set.
+  CONCORDIUM_REQUIRE_FOR_STOCKS: true
   # Which venue fills orders. "demo" = six simulated stocks, no real money. "0x" = real (needs the 0x key and Privy treasury).
   STOCKS_VENUE: 0x
   # STOCKS_0X_BASE_URL: https://api.0x.org
