@@ -110,9 +110,9 @@ services:
       AGENT_DB_URL: postgresql://agent:${SERVICE_PASSWORD_AGENTDB:-${AGENT_DB_PASSWORD:-change-me-agent-memory}}@agent-db:5432/agent_memory
       # The research agent runs on LangGraph with conversation memory by default. Set STOCKS_AGENT_ENGINE=custom to go back.
       STOCKS_AGENT_ENGINE: ${STOCKS_AGENT_ENGINE:-langgraph}
-      # Concordium adult check: with CONCORDIUM_VERIFIER_KEY set, the verifier below is at this address. The app only
-      # looks whether the key exists (to switch the check on); it never uses its value.
-      CONCORDIUM_VERIFIER_KEY: ${CONCORDIUM_VERIFIER_KEY:-}
+      # Concordium adult check: with CONCORDIUM_KEY_FILE set, the verifier below is at this address. The app only looks
+      # whether it is set (to switch the check on); the file itself is read by the verifier, not the app.
+      CONCORDIUM_KEY_FILE: ${CONCORDIUM_KEY_FILE:-}
       CONCORDIUM_VERIFIER_DEFAULT_URL: http://concordium-verifier:8731
     healthcheck:
       test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:3000/health >/dev/null || exit 1"]
@@ -122,10 +122,11 @@ services:
       start_period: 40s # `prisma db push` runs before the server starts
 
   # Concordium credential verification service: checks the "I am an adult" proofs and anchors audit records on chain.
-  # Runs with the stack. Set CONCORDIUM_VERIFIER_KEY (Coolify's environment or .env) and it is passed to the verifier as
-  # its account. Without it the verifier stops after a few tries and the adult check stays off.
-  # Not published to the host: only the app reaches it, over the private network. Testnet only: for mainnet use a mainnet
-  # node (CONCORDIUM_GRPC_ENDPOINT) and a proper secret store.
+  # It reads its account key from a FILE (private.export, the exported key of a Concordium account holding a little CCD).
+  # Put the file on the server and set CONCORDIUM_KEY_FILE to its absolute path, e.g. /home/ubuntu/concordium/private.export.
+  # Setting it also switches the adult check on in the app. Without it the verifier stops after a few tries and the check
+  # stays off. Not published to the host: only the app reaches it. Testnet only: for mainnet use a mainnet node
+  # (CONCORDIUM_GRPC_ENDPOINT).
   concordium-verifier:
     image: concordium/credential-verification-service:0.1.0
     platform: linux/amd64
@@ -137,7 +138,9 @@ services:
       CREDENTIAL_VERIFICATION_SERVICE_API_ADDRESS: 0.0.0.0:8731
       CREDENTIAL_VERIFICATION_SERVICE_MONITORING_ADDRESS: 0.0.0.0:8732
       LOG_LEVEL: info
-      CREDENTIAL_VERIFICATION_SERVICE_ACCOUNT: ${CONCORDIUM_VERIFIER_KEY:-}
+      CREDENTIAL_VERIFICATION_SERVICE_ACCOUNT: /keys/private.export
+    volumes:
+      - ${CONCORDIUM_KEY_FILE:-/etc/3rike/concordium/private.export}:/keys/private.export:ro
 
   # The admin service: a login and a live metrics page, as its own container and its own address (ADMIN_DOMAIN).
   # Not part of the API: the app serves no admin route at all. It runs the same image with a different command, reads
