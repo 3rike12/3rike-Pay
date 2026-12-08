@@ -1,7 +1,9 @@
 # Concordium credential verification service: checks the adult proofs and anchors audit records on chain.
 # From Concordium's "verify access" tutorial. Set CONCORDIUM_VERIFIER_URL to where this runs (port 8000).
 #
-#   1. Create a Concordium account with a little CCD (testnet CCD is free), export its key as keys/private.export
+#   1. Create a Concordium account with a little CCD (testnet CCD is free) and export its key.
+#      Use a dedicated account that holds only what the fees need. Put the key file on the server (chmod 600)
+#      and set CONCORDIUM_VERIFIER_KEY_FILE to its path, or save it as keys/private.export next to this file.
 #   2. docker compose up -d
 #   3. curl http://localhost:8000/health   ->   {"status":"healthy"}
 #
@@ -22,4 +24,5 @@ services:
       LOG_LEVEL: info
       CREDENTIAL_VERIFICATION_SERVICE_ACCOUNT: /keys/private.export
     volumes:
-      - ./keys/private.export:/keys/private.export:ro
+      # The key stays on the server, never in git. Point CONCORDIUM_VERIFIER_KEY_FILE at it, e.g. /etc/3rike/concordium/private.export (chmod 600).
+      - ${CONCORDIUM_VERIFIER_KEY_FILE:-./keys/private.export}:/keys/private.export:ro
