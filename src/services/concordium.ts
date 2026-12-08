@@ -32,6 +32,32 @@ export const humanCheckEnabled = () => !!c().verifierUrl && !!c().walletConnectP
 
 const linkSecret = () => c().linkSecret || (config as any).whatsapp?.accessToken || "";
 
+/** One clear line at boot: is the adult check on, is the verifier reachable, is the badge set. Never throws. */
+export async function logConcordiumStatus(): Promise<void> {
+  const { verifierUrl, network, requireForStocks, badge } = c();
+  if (!humanCheckEnabled()) {
+    logger.info("Concordium adult check: off", {
+      reason: !verifierUrl ? "no verifier (set CONCORDIUM_VERIFIER_KEY)" : !c().walletConnectProjectId ? "no WALLETCONNECT_PROJECT_ID" : "no link secret",
+      requireForStocks,
+    });
+  } else {
+    let health = "unreachable";
+    try {
+      const res = await fetch(`${verifierUrl}/health`, { signal: AbortSignal.timeout(5_000) });
+      health = res.ok ? "healthy" : `HTTP ${res.status}`;
+    } catch (e: any) {
+      health = `unreachable (${e?.message})`;
+    }
+    const line = { verifierUrl, network, health, requireForStocks };
+    if (health === "healthy") logger.info("Concordium adult check: on", line);
+    else logger.error("Concordium adult check: ON but the verifier is not healthy. Buying will be blocked for everyone until it is.", line);
+  }
+  if (badge) {
+    const b = await checkAgentBadge().catch(() => ({ valid: false, badge }));
+    logger[b.valid ? "info" : "warn"](`Concordium agent badge: ${b.valid ? "valid" : "NOT confirmed by the registry"}`, { badge });
+  }
+}
+
 // ---------- signed link ----------
 // The link carries the user id (never the phone) and an expiry, signed so it cannot be forged.
 
@@ -59,6 +85,7 @@ export function readLink(token: string, now = Date.now()): string | null {
 }
 
 export function verifyLinkFor(userId: string, origin: string): string {
+  logger.info("Concordium verify link issued", { userId });
   return `${origin.replace(/\/$/, "")}/verify/${signLink(userId)}`;
 }
 
@@ -95,7 +122,10 @@ async function verifierPost(path: string, body: unknown): Promise<any> {
   } catch {
     /* not JSON */
   }
-  if (!res.ok) throw new Error(`Verifier answered ${res.status}${json?.message ? `: ${json.message}` : ""}`);
+  if (!res.ok) {
+    logger.warn("Verifier returned an error", { path, status: res.status, body: text.slice(0, 300) });
+    throw new Error(`Verifier answered ${res.status}${json?.message ? `: ${json.message}` : ""}`);
+  }
   return json;
 }
 
@@ -111,17 +141,24 @@ export async function createProofRequest(userId: string, connectionId: string) {
   });
   const id = out?.id;
   const request = out?.request;
-  if (!id || !request) throw new Error("The verifier did not return a request");
+  if (!id || !request) {
+    logger.warn("Verifier gave no request id", { keys: Object.keys(out || {}) });
+    throw new Error("The verifier did not return a request");
+  }
   await prisma.concordiumProof.create({
     data: { userId, network, requiredAge, auditRecordId: String(id), request, status: "pending" },
   });
+  logger.info("Concordium proof requested", { userId, auditRecordId: String(id), network });
   return { id: String(id), request };
 }
 
 /** Check the wallet's proof against the request WE stored. Marks the person verified when it passes. */
 export async function checkProof(userId: string, auditRecordId: string, presentation: unknown): Promise<{ ok: boolean }> {
   const row = await prisma.concordiumProof.findUnique({ where: { auditRecordId } });
-  if (!row || row.userId !== userId) return { ok: false };
+  if (!row || row.userId !== userId) {
+    logger.warn("Concordium proof rejected: unknown request or not this person's", { userId, auditRecordId, known: !!row });
+    return { ok: false };
+  }
   if (row.status === "verified") return { ok: true };
   // Some wallets wrap the presentation.
   const vp = (presentation as any)?.verifiablePresentationJson ?? presentation;
@@ -135,6 +172,7 @@ export async function checkProof(userId: string, auditRecordId: string, presenta
   const result = out?.result;
   const passed = result === "verified" || result?.type === "verified" || result?.status === "verified";
   if (!passed) {
+    logger.warn("Concordium proof did not pass", { userId, auditRecordId, result: JSON.stringify(result ?? null).slice(0, 200) });
     await prisma.concordiumProof.update({ where: { auditRecordId }, data: { status: "failed" } });
     return { ok: false };
   }
@@ -142,7 +180,7 @@ export async function checkProof(userId: string, auditRecordId: string, presenta
     where: { auditRecordId },
     data: { status: "verified", verifiedAt: new Date(), anchorTx: out?.verificationAuditRecord?.anchorTransactionHash ?? null },
   });
-  logger.info("Concordium proof verified", { userId });
+  logger.info("Concordium proof verified", { userId, auditRecordId, anchorTx: out?.verificationAuditRecord?.anchorTransactionHash ?? null });
   return { ok: true };
 }
 
@@ -154,7 +192,9 @@ export async function isVerifiedHuman(userId: string): Promise<boolean> {
 /** Stocks need a proof only when CONCORDIUM_REQUIRE_FOR_STOCKS is on and the check is set up. */
 export async function stocksAllowed(userId: string): Promise<boolean> {
   if (!c().requireForStocks || !humanCheckEnabled()) return true;
-  return isVerifiedHuman(userId);
+  const ok = await isVerifiedHuman(userId);
+  if (!ok) logger.info("Buy blocked: adult proof needed", { userId });
+  return ok;
 }
 
 // ---------- verified agent ----------

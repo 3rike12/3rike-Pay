@@ -8,6 +8,7 @@ import { createPrivySigner } from "@/services/privySigner";
 import { startStockScheduler } from "@/services/stockScheduler";
 import { registerConfiguredVenue } from "@/services/stockVenueSetup";
 import { verifyConfiguredModel } from "@/services/llm";
+import { logConcordiumStatus } from "@/services/concordium";
 import { sendStockAlert, startAgentMemoryMaintenance } from "@/bot";
 import express from "express";
 import cors from "cors";
@@ -152,6 +153,7 @@ async function main() {
 
   // Stocks need a trading venue; without a complete configuration they stay off.
   registerConfiguredVenue();
+  void logConcordiumStatus(); // one line at boot: adult check on/off, verifier health, badge
   void verifyConfiguredModel(); // logs a clear line at boot if the research model is not available to the key
 
   // Resolving any stock order left unfinished. Does nothing until a venue is configured.
