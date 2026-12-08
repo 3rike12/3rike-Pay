@@ -1,4 +1,4 @@
-import { createHmac, timingSafeEqual } from "node:crypto";
+import { createHmac, randomUUID, timingSafeEqual } from "node:crypto";
 import { prisma } from "@/db/prisma";
 import { config } from "@/config";
 import { createLogger } from "@/utils/logger";
@@ -150,10 +150,12 @@ export async function createProofRequest(userId: string, connectionId: string) {
     public_info: { merchant: (config as any).app?.name || "3rike Pay" },
     requestedClaims: requestedClaims(requiredAge, network),
   });
-  const id = out?.id;
-  const request = out?.request;
+  // The verifier (0.1.0) answers with the verification request itself (type, context, subjectClaims, transactionRef);
+  // Concordium's tutorial describes {id, request}. Accept both. When it gives no id, the audit record id is ours.
+  const request = out?.request ?? (out?.transactionRef || out?.subjectClaims ? out : null);
+  const id = out?.id ?? out?.auditRecordId ?? (request ? randomUUID() : null);
   if (!id || !request) {
-    logger.warn("Verifier gave no request id", { keys: Object.keys(out || {}) });
+    logger.warn("Verifier gave no usable request", { keys: Object.keys(out || {}) });
     throw new Error("The verifier did not return a request");
   }
   await prisma.concordiumProof.create({

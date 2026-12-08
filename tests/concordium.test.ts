@@ -82,6 +82,18 @@ describe("proof request and check", () => {
     expect(rows.get("audit-1").anchorTx).toBe("tx1");
   });
 
+  it("accepts a verifier that returns the request itself, and makes its own audit id", async () => {
+    const vr = { type: "ConcordiumVerificationRequestV1", context: { nonce: "n" }, subjectClaims: [], transactionRef: "abc" };
+    fetchMock.mockResolvedValueOnce(json(vr));
+    const out = await c.createProofRequest("user-1", "topic-1");
+    expect(out.request).toEqual(vr);
+    expect(out.id).toMatch(/^[0-9a-f-]{36}$/);
+    fetchMock.mockResolvedValueOnce(json({ result: "verified" }));
+    expect(await c.checkProof("user-1", out.id, {})).toEqual({ ok: true });
+    const sent = JSON.parse(fetchMock.mock.calls.at(-1)![1].body);
+    expect(sent).toMatchObject({ auditRecordId: out.id, verificationRequest: vr });
+  });
+
   it("does not accept someone else's request, or a proof the verifier rejects", async () => {
     fetchMock.mockResolvedValueOnce(json({ id: "audit-2", request: {} }));
     await c.createProofRequest("user-1", "t");
