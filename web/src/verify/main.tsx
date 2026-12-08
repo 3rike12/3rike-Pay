@@ -82,10 +82,12 @@ function VerifyPage() {
     if (!session) return;
     const onEvent = (e: Event) => {
       const { type, data } = (e as CustomEvent).detail || {};
-      if (type === "session_approved") {
+      if (type === "session_approved" || type === "active_session") {
+        // session_approved: a new pairing. active_session: the person chose "Continue" on a pairing this browser remembered.
         if (topicRef.current === data?.topic) return log("ignoring a repeated connection event");
         topicRef.current = data?.topic ?? null;
-        log("wallet connected; methods the app approved:", JSON.stringify(data?.namespaces?.ccd?.methods ?? data?.namespaces), "chains:", JSON.stringify(data?.namespaces?.ccd?.chains));
+        log(type, "wallet connected; methods the app approved:", JSON.stringify(data?.namespaces?.ccd?.methods ?? data?.namespaces), "chains:", JSON.stringify(data?.namespaces?.ccd?.chains));
+        ConcordiumVerificationWebUI.closeModal(); // the SDK's popup would cover our buttons
         setMessage("");
         setStep("connected");
       } else if (type === "presentation_received") {
