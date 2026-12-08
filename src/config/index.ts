@@ -313,7 +313,7 @@ export const config = {
   concordium: {
     verifierUrl: (process.env.CONCORDIUM_VERIFIER_URL || "").replace(/\/$/, ""),
     network: process.env.CONCORDIUM_NETWORK === "mainnet" ? "mainnet" : "testnet",
-    walletConnectProjectId: process.env.CONCORDIUM_WALLETCONNECT_PROJECT_ID || "",
+    walletConnectProjectId: process.env.CONCORDIUM_WALLETCONNECT_PROJECT_ID || process.env.WALLETCONNECT_PROJECT_ID || "",
     requiredAge: Number(process.env.CONCORDIUM_REQUIRED_AGE) || 18,
     linkSecret: process.env.CONCORDIUM_LINK_SECRET || "",
     requireForStocks: process.env.CONCORDIUM_REQUIRE_FOR_STOCKS === "true",
