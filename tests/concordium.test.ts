@@ -105,6 +105,23 @@ describe("proof request and check", () => {
     fetchMock.mockReset();
   });
 
+  it("asks the verifier again when its node call times out, and then passes", async () => {
+    c.setVerifyRetryDelay(1);
+    fetchMock.mockResolvedValueOnce(json({ id: "audit-4", request: {} }));
+    await c.createProofRequest("user-1", "t");
+    fetchMock.mockResolvedValueOnce(json({ message: "get block slot time: Timeout expired" }, 500));
+    fetchMock.mockResolvedValueOnce(json({ result: "verified" }));
+    expect(await c.checkProof("user-1", "audit-4", {})).toEqual({ ok: true });
+    expect(fetchMock.mock.calls.filter((x) => String(x[0]).endsWith("/verify")).length).toBe(2);
+    // and stops after three tries
+    fetchMock.mockResolvedValueOnce(json({ id: "audit-5", request: {} }));
+    await c.createProofRequest("user-1", "t");
+    fetchMock.mockImplementation(async () => json({ message: "down" }, 500));
+    expect(await c.checkProof("user-1", "audit-5", {})).toEqual({ ok: false });
+    expect(fetchMock.mock.calls.length).toBeGreaterThanOrEqual(3);
+    fetchMock.mockReset();
+  });
+
   it("does not accept someone else's request, or a proof the verifier rejects", async () => {
     fetchMock.mockResolvedValueOnce(json({ id: "audit-2", request: {} }));
     await c.createProofRequest("user-1", "t");

@@ -193,6 +193,10 @@ export async function createProofRequest(userId: string, connectionId: string) {
   return { id: String(id), request };
 }
 
+const VERIFY_ATTEMPTS = 3;
+let VERIFY_RETRY_MS = 2_000;
+export const setVerifyRetryDelay = (ms: number) => { VERIFY_RETRY_MS = ms; };
+
 /** Check the wallet's proof against the request WE stored. Marks the person verified when it passes. */
 export async function checkProof(userId: string, auditRecordId: string, presentation: unknown): Promise<{ ok: boolean }> {
   const row = await prisma.concordiumProof.findUnique({ where: { auditRecordId } });
@@ -205,12 +209,22 @@ export async function checkProof(userId: string, auditRecordId: string, presenta
   logger.info("Concordium proof received, checking", { userId, auditRecordId });
   const vp = (presentation as any)?.verifiablePresentationJson ?? presentation;
   let out: any;
-  try {
-    // Checking a proof can wait for the chain, so it gets longer than the other calls.
-    out = await verifierPost("/verifiable-presentations/verify", { auditRecordId, presentation: vp, verificationRequest: row.request }, 60_000);
-  } catch (e: any) {
-    logger.warn("Concordium verify failed", { error: e?.message });
-    return { ok: false };
+  // Checking a proof can wait for the chain, so it gets longer than the other calls. The verifier asks a Concordium
+  // node and that call sometimes times out (an HTTP 500); the phone's answer is still good, so ask again a few times.
+  for (let attempt = 1; ; attempt++) {
+    try {
+      out = await verifierPost("/verifiable-presentations/verify", { auditRecordId, presentation: vp, verificationRequest: row.request }, 60_000);
+      break;
+    } catch (e: any) {
+      const retryable = /answered 5\d\d|timeout|timed out|unreachable|fetch failed/i.test(String(e?.message));
+      if (retryable && attempt < VERIFY_ATTEMPTS) {
+        logger.warn("Concordium verify failed, trying again", { attempt, error: e?.message });
+        await new Promise((r) => setTimeout(r, VERIFY_RETRY_MS));
+        continue;
+      }
+      logger.warn("Concordium verify failed", { attempt, error: e?.message });
+      return { ok: false };
+    }
   }
   const result = out?.result;
   const passed = result === "verified" || result?.type === "verified" || result?.status === "verified";
