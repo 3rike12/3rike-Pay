@@ -119,12 +119,12 @@ export function requestedClaims(age: number, network: "testnet" | "mainnet", tod
   ];
 }
 
-async function verifierPost(path: string, body: unknown): Promise<any> {
+async function verifierPost(path: string, body: unknown, timeoutMs = 20_000): Promise<any> {
   const res = await fetch(`${c().verifierUrl}${path}`, {
     method: "POST",
     headers: { "content-type": "application/json" },
     body: JSON.stringify(body),
-    signal: AbortSignal.timeout(20_000),
+    signal: AbortSignal.timeout(timeoutMs),
   });
   const text = await res.text();
   let json: any = null;
@@ -174,10 +174,12 @@ export async function checkProof(userId: string, auditRecordId: string, presenta
   }
   if (row.status === "verified") return { ok: true };
   // Some wallets wrap the presentation.
+  logger.info("Concordium proof received, checking", { userId, auditRecordId });
   const vp = (presentation as any)?.verifiablePresentationJson ?? presentation;
   let out: any;
   try {
-    out = await verifierPost("/verifiable-presentations/verify", { auditRecordId, presentation: vp, verificationRequest: row.request });
+    // Checking a proof can wait for the chain, so it gets longer than the other calls.
+    out = await verifierPost("/verifiable-presentations/verify", { auditRecordId, presentation: vp, verificationRequest: row.request }, 60_000);
   } catch (e: any) {
     logger.warn("Concordium verify failed", { error: e?.message });
     return { ok: false };
