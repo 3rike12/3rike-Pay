@@ -1,4 +1,5 @@
 import { payApiRouter } from "@/api/pay";
+import { concordiumApiRouter, agentCardHandler } from "@/api/concordium";
 import { startCryptoSweeper } from "@/services/cryptoSweep";
 import { startCryptoQueue, stopCryptoQueue } from "@/services/cryptoQueue";
 import { relay } from "@/services/relay";
@@ -86,6 +87,8 @@ app.get("/metrics", (req: express.Request, res: express.Response) => {
 // API Routes
 // ============================================
 app.use("/api/pay", payApiRouter);
+app.use("/api/concordium", concordiumApiRouter);
+app.get("/agent-card.json", agentCardHandler);
 app.use("/webhook", webhooksRouter);
 app.use("/webhook/notify", notifyRouter);
 app.use("/webhook/flow/kyc", flowRouter);

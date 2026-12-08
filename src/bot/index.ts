@@ -46,6 +46,7 @@ import { STOCK_CURRENCY, previewFund, fundStockWallet } from "@/services/stockWa
 import { createConfiguredLlm } from "@/services/llm";
 import { createIntentEngine } from "@/services/stockIntentModel";
 import { renderResearch } from "@/services/stockResearch";
+import { badgeLine, humanCheckEnabled, isVerifiedHuman, stocksAllowed, verifyLinkFor } from "@/services/concordium";
 import { statsFor } from "@/services/priceHistory";
 import { buildPortfolioFacts } from "@/services/portfolioContext";
 import { buildPlans } from "@/services/planBuilder";
@@ -169,6 +170,10 @@ function toolDepsFor(userId: string, currency: string): ToolDeps {
 
 // Stocks: plain-language buying, selling and looking, with a confirm step before anything is charged.
 const stockBot = createStockBot({
+  gate: async (user) =>
+    (await stocksAllowed(user.id).catch(() => true))
+      ? null
+      : "Before you buy stocks, please confirm you're an adult. It takes a minute with the Concordium ID app: send *verify me*.",
   // Over the cap the pattern parser takes over (undefined = "could not decide").
   understand: intentEngine ? async (text, ctx) => ((await intentLimiter.allow(ctx.userId)) ? intentEngine(text, ctx) : undefined) : null,
   send: (phone, text) => whatsapp.sendTextMessage(phone, text),
@@ -239,7 +244,10 @@ const stockBot = createStockBot({
         deps: toolDepsFor(userId, currency),
       };
       const answer = agentEngine === "langgraph" ? await askAgentLangGraph(await getLangGraph(), request) : await askAgent(researchModel, request);
-      if (answer.kind === "ok") return { kind: "text", text: renderResearch(answer, answer.news, (answer as any).cited), suggestions: answer.suggestions };
+      if (answer.kind === "ok") {
+        const badge = await badgeLine().catch(() => "");
+        return { kind: "text", text: renderResearch(answer, answer.news, (answer as any).cited) + (badge ? `\n${badge}` : ""), suggestions: answer.suggestions };
+      }
       if (answer.kind === "fallback") return { kind: "text", text: answer.text };
       return { kind: "off" };
     },
@@ -1233,7 +1241,21 @@ async function handleCashoutConfirm(phone: string, user: any, flowData: FlowData
   }
 }
 
+/** "verify": a link to prove you are an adult with the Concordium ID app. Nothing about you is sent to us except that it passed. */
+async function handleVerifyCommand(phone: string, user: any) {
+  if (!humanCheckEnabled()) return whatsapp.sendTextMessage(phone, "Identity checks aren't switched on right now.");
+  if (await isVerifiedHuman(user.id)) return whatsapp.sendTextMessage(phone, "You're verified. ✅ Nothing more to do.");
+  const origin = config.app.baseUrl;
+  if (!origin) return whatsapp.sendTextMessage(phone, "Identity checks aren't available right now. Please try again later.");
+  return whatsapp.sendTextMessage(
+    phone,
+    `Prove you're an adult with the Concordium ID app. Your documents and birth date stay on your phone; we only learn that you passed.\n\n${verifyLinkFor(user.id, origin)}\n\nThe link works for 30 minutes.`
+  );
+}
+
 const SLASH_COMMANDS: Record<string, SlashHandler> = {
+  verifyme: (phone, user) => handleVerifyCommand(phone, user),
+  concordium: (phone, user) => handleVerifyCommand(phone, user),
   withdraw: (phone, user, args) => handleWithdrawCommand(phone, user, args || ""),
   topup: (phone, user, args) => handleTopUpCommand(phone, user, args || ""),
   addmoney: (phone, user, args) => handleTopUpCommand(phone, user, args || ""),
@@ -1579,6 +1601,10 @@ async function handleIdle(phone: string, user: any, action?: string, text?: stri
 
   // Stocks come first among the free-text handlers: it recognises only messages that are
   // clearly about stocks and returns false for everything else, so nothing below is hijacked.
+  if (text && !action && /^\s*(verify me|verify my (age|identity)|concordium( id)?)\s*[.!]?\s*$/i.test(text)) {
+    await handleVerifyCommand(phone, user);
+    return true;
+  }
   if (text && !action && (await stockBot.tryHandle(phone, user, text))) return true;
 
   // The same for a stock confirmation: the order was already placed, cancelled or expired. Say so; never open the menu.

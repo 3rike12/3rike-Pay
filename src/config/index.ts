@@ -302,6 +302,26 @@ export const config = {
     })
   ) as Record<string, { minUsd?: number; maxUsd?: number }>,
 
+  /**
+   * Concordium. Two independent pieces:
+   *  - verified humans: a person proves they are an adult with the Concordium ID app, and we keep only
+   *    that they passed (no documents). Needs a verifier service (CONCORDIUM_VERIFIER_URL) and a
+   *    WalletConnect project id for the web page.
+   *  - verified agent: the research assistant is registered in the Concordium Agent Registry, and its
+   *    badge (CONCORDIUM_AGENT_BADGE) is shown under its answers once the registry confirms it.
+   */
+  concordium: {
+    verifierUrl: (process.env.CONCORDIUM_VERIFIER_URL || "").replace(/\/$/, ""),
+    network: process.env.CONCORDIUM_NETWORK === "mainnet" ? "mainnet" : "testnet",
+    walletConnectProjectId: process.env.CONCORDIUM_WALLETCONNECT_PROJECT_ID || process.env.WALLETCONNECT_PROJECT_ID || "",
+    requiredAge: Number(process.env.CONCORDIUM_REQUIRED_AGE) || 18,
+    linkSecret: process.env.CONCORDIUM_LINK_SECRET || "",
+    requireForStocks: process.env.CONCORDIUM_REQUIRE_FOR_STOCKS === "true",
+    badge: process.env.CONCORDIUM_AGENT_BADGE || "",
+    registryApi: (process.env.CONCORDIUM_REGISTRY_API || "https://agent-registry-mcp.concordium.com").replace(/\/$/, ""),
+    agentUri: process.env.CONCORDIUM_AGENT_URI || "",
+  },
+
   app: {
     name: process.env.APP_NAME || "3rike Pay",
     /** Public origin used to build buyer pay links, e.g. https://pay.example.com */

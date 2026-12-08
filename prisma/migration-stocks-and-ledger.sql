@@ -325,3 +325,20 @@ ALTER TABLE "RailEvent" ADD CONSTRAINT "RailEvent_intentId_fkey" FOREIGN KEY ("i
 -- AddForeignKey
 ALTER TABLE "PositionEntry" ADD CONSTRAINT "PositionEntry_positionId_fkey" FOREIGN KEY ("positionId") REFERENCES "StockPosition"("id") ON DELETE RESTRICT ON UPDATE CASCADE;
 
+
+-- Concordium proofs (adult check made in the Concordium ID app)
+CREATE TABLE IF NOT EXISTS "ConcordiumProof" (
+  "id" TEXT NOT NULL,
+  "userId" TEXT NOT NULL,
+  "network" TEXT NOT NULL,
+  "requiredAge" INTEGER NOT NULL,
+  "auditRecordId" TEXT NOT NULL,
+  "request" JSONB NOT NULL DEFAULT '{}',
+  "status" TEXT NOT NULL DEFAULT 'pending',
+  "anchorTx" TEXT,
+  "verifiedAt" TIMESTAMP(3),
+  "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  CONSTRAINT "ConcordiumProof_pkey" PRIMARY KEY ("id")
+);
+CREATE UNIQUE INDEX IF NOT EXISTS "ConcordiumProof_auditRecordId_key" ON "ConcordiumProof"("auditRecordId");
+CREATE INDEX IF NOT EXISTS "ConcordiumProof_userId_status_idx" ON "ConcordiumProof"("userId", "status");

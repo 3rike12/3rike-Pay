@@ -619,3 +619,26 @@ model StellarLink {
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 }
+
+// ============================================
+// Concordium proofs of "an adult, from a real identity"
+//
+// A zero-knowledge proof made in the person's Concordium ID app. We keep only
+// that it passed (and the on-chain audit record), never a document or a date of birth.
+// `request` is the verification request WE made, kept so the proof is always checked
+// against our own requirements, never ones the browser sends back.
+// ============================================
+model ConcordiumProof {
+  id             String    @id @default(uuid())
+  userId         String
+  network        String
+  requiredAge    Int
+  auditRecordId  String    @unique
+  request        Json
+  status         String    @default("pending") // pending | verified | failed
+  anchorTx       String?
+  verifiedAt     DateTime?
+  createdAt      DateTime  @default(now())
+
+  @@index([userId, status])
+}

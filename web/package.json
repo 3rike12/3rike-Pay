@@ -11,6 +11,7 @@
     "typecheck": "tsc -b --noEmit"
   },
   "dependencies": {
+    "@concordium/verification-web-ui": "^0.2.1",
     "@tanstack/react-query": "^5.107.1",
     "@walletconnect/ethereum-provider": "^2.26.0",
     "lenis": "^1.1.18",
