@@ -222,10 +222,24 @@ describe("api", () => {
     const v = await request(app).post(`/api/concordium/session/${t}/verify`).send({ id: "audit-9", presentation: { x: 1 } });
     expect(v.body).toEqual({ verified: true });
   });
-  it("serves the agent card as stable bytes with the badge", async () => {
+  it("serves the agent card as stable bytes, carrying exactly the block the registry gives for the badge", async () => {
+    c.resetBadgeBlock();
+    const ext = { uri: "https://docs.concordium.com/a2a-extensions/concordium-badge/v1", params: { tokenAddress: "ccd:x/cis-2:Mf22soLh1NuZYFgBK8iSs" } };
+    const reg = { agentId: 7, agentRegistry: "ccd:x:1.0" };
+    fetchMock.mockResolvedValueOnce(json({ extension: ext, registrations_entry: reg }));
     const a = await request(app).get("/agent-card.json");
-    const b = await request(app).get("/agent-card.json");
+    const b = await request(app).get("/agent-card.json"); // served from the kept block, no second lookup
     expect(a.text).toBe(b.text);
-    expect(JSON.parse(a.text).capabilities.extensions[0].params.badge).toBe("Mf22soLh1NuZYFgBK8iSs");
+    const card = JSON.parse(a.text);
+    expect(card.capabilities.extensions).toEqual([ext]);
+    expect(card.registrations).toEqual([reg]);
+    expect(String(fetchMock.mock.calls.at(-1)![0])).toContain("/v1/get-badge-JSON/Mf22soLh1NuZYFgBK8iSs");
+  });
+  it("serves a plain card (no badge block) when the registry cannot be reached", async () => {
+    c.resetBadgeBlock();
+    fetchMock.mockRejectedValueOnce(new Error("down"));
+    const card = JSON.parse((await request(app).get("/agent-card.json")).text);
+    expect(card.capabilities.extensions).toEqual([]);
+    expect(card.registrations).toEqual([]);
   });
 });
