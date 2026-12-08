@@ -9,7 +9,11 @@ import "@/styles/pay.css";
 // Only the proof reaches us: no document and no date of birth.
 
 type Session = { network: "testnet" | "mainnet"; walletConnectProjectId: string; requiredAge: number; verified: boolean };
-type Step = "loading" | "ready" | "working" | "done" | "failed" | "expired";
+type Step = "loading" | "ready" | "waiting" | "working" | "done" | "failed" | "expired";
+
+// How long to wait for the phone to answer before giving up (the person has to open the app and approve).
+const APPROVAL_TIMEOUT_MS = 3 * 60 * 1000;
+const log = (...a: unknown[]) => console.info("[verify]", ...a);
 
 const apiBase = (window as any).PAY_CONFIG?.apiBase || "";
 const token = decodeURIComponent(location.pathname.split("/").filter(Boolean).pop() || "");
@@ -26,6 +30,11 @@ function VerifyPage() {
   const [message, setMessage] = useState("");
   const sdkRef = useRef<ConcordiumVerificationWebUI | null>(null);
   const requestRef = useRef<{ id: string; request: unknown } | null>(null);
+  const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const stopTimer = () => {
+    if (timerRef.current) clearTimeout(timerRef.current);
+    timerRef.current = null;
+  };
 
   useEffect(() => {
     fetch(url(""))
@@ -50,13 +59,26 @@ function VerifyPage() {
       const { type, data } = (e as CustomEvent).detail || {};
       try {
         if (type === "session_approved") {
+          log("wallet connected");
           const out = await post("/request", { connectionId: data.topic });
           if (!out.ok) throw new Error(out.json?.error || "request");
           requestRef.current = out.json;
+          log("request created, waiting for approval in the app");
+          setStep("waiting");
+          stopTimer();
+          timerRef.current = setTimeout(async () => {
+            log("no answer from the app");
+            await sdkRef.current?.showErrorState().catch(() => undefined);
+            setMessage("Nothing came back from the app. Open the Concordium ID app, check for a request to approve, and try again.");
+            setStep("failed");
+          }, APPROVAL_TIMEOUT_MS);
           await sdkRef.current?.sendPresentationRequest(out.json.request, data.topic);
         } else if (type === "presentation_received") {
+          stopTimer();
+          log("proof received from the app, checking it");
           setStep("working");
           const out = await post("/verify", { id: requestRef.current?.id, presentation: data });
+          log("check finished", out.status, out.json);
           if (out.ok && out.json.verified) {
             await sdkRef.current?.showSuccessState();
             setStep("done");
@@ -66,10 +88,14 @@ function VerifyPage() {
             setStep("failed");
           }
         } else if (type === "error") {
+          stopTimer();
+          log("error from the wallet connection", data?.message, data?.error);
           setMessage("The wallet connection failed. Please try again.");
           setStep("failed");
         }
       } catch (err: any) {
+        stopTimer();
+        log("failed", err);
         setMessage(String(err?.message || "").length < 120 && err?.message !== "request" ? err.message : "Something went wrong. Please try again.");
         setStep("failed");
       }
@@ -107,6 +133,7 @@ function VerifyPage() {
           </button>
         </>
       )}
+      {step === "waiting" && <p>Approve the request in your Concordium ID app. It can take a few seconds to show up.</p>}
       {step === "working" && <p>Checking your proof…</p>}
       {step === "done" && <p>✅ You're verified. You can go back to WhatsApp.</p>}
     </main>
