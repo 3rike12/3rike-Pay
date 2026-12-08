@@ -110,9 +110,8 @@ services:
       AGENT_DB_URL: postgresql://agent:${SERVICE_PASSWORD_AGENTDB:-${AGENT_DB_PASSWORD:-change-me-agent-memory}}@agent-db:5432/agent_memory
       # The research agent runs on LangGraph with conversation memory by default. Set STOCKS_AGENT_ENGINE=custom to go back.
       STOCKS_AGENT_ENGINE: ${STOCKS_AGENT_ENGINE:-langgraph}
-      # Concordium adult check: when CONCORDIUM_VERIFIER_KEY is set, the verifier below is this stack's concordium-verifier.
-      # Empty without the key, which leaves the check off.
-      CONCORDIUM_VERIFIER_URL: ${CONCORDIUM_VERIFIER_URL:-${CONCORDIUM_VERIFIER_KEY:+http://concordium-verifier:8000}}
+      # Concordium adult check: where the verifier below is. Used only when CONCORDIUM_VERIFIER_KEY is set (else the check is off).
+      CONCORDIUM_VERIFIER_DEFAULT_URL: http://concordium-verifier:8000
     healthcheck:
       test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:3000/health >/dev/null || exit 1"]
       interval: 30s
