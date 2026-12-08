@@ -141,6 +141,33 @@ async function verifierPost(path: string, body: unknown, timeoutMs = 20_000): Pr
 }
 
 /** Ask the verifier for a presentation request for this person's wallet session, and remember it. */
+/**
+ * The app only accepts a request whose on-chain record is final, and the verifier answers as soon as the record is
+ * submitted. Wait (up to maxMs) until the chain says finalized before handing the request to the phone. Never throws:
+ * on a timeout or an unreachable lookup it carries on, as before.
+ */
+export async function waitForAnchor(ref: string, network: "testnet" | "mainnet", maxMs = 60_000, pollMs = 2_000): Promise<boolean> {
+  const started = Date.now();
+  const base = `https://wallet-proxy.${network}.concordium.com/v0/submissionStatus/`;
+  let last = "unknown";
+  while (Date.now() - started < maxMs) {
+    try {
+      const res = await fetch(base + encodeURIComponent(ref), { signal: AbortSignal.timeout(5_000) });
+      const body: any = await res.json().catch(() => ({}));
+      last = body?.status ?? `HTTP ${res.status}`;
+      if (last === "finalized") {
+        logger.info("Concordium request record finalized", { waitedMs: Date.now() - started });
+        return true;
+      }
+    } catch (e: any) {
+      last = e?.name || "error";
+    }
+    await new Promise((r) => setTimeout(r, pollMs));
+  }
+  logger.warn("Concordium request record not final in time, sending anyway", { waitedMs: Date.now() - started, last });
+  return false;
+}
+
 export async function createProofRequest(userId: string, connectionId: string) {
   const { network, requiredAge } = c();
   const out = await verifierPost("/verifiable-presentations/create-verification-request", {
@@ -158,6 +185,7 @@ export async function createProofRequest(userId: string, connectionId: string) {
     logger.warn("Verifier gave no usable request", { keys: Object.keys(out || {}) });
     throw new Error("The verifier did not return a request");
   }
+  if ((request as any)?.transactionRef) await waitForAnchor(String((request as any).transactionRef), network);
   await prisma.concordiumProof.create({
     data: { userId, network, requiredAge, auditRecordId: String(id), request, status: "pending" },
   });
