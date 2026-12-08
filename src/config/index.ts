@@ -311,8 +311,9 @@ export const config = {
    *    badge (CONCORDIUM_AGENT_BADGE) is shown under its answers once the registry confirms it.
    */
   concordium: {
-    // Where the verifier runs (in the compose stack: http://concordium-verifier:8731). Not set: the check is off.
-    verifierUrl: (process.env.CONCORDIUM_VERIFIER_URL || "").replace(/\/$/, ""),
+    // An explicit CONCORDIUM_VERIFIER_URL wins. With only CONCORDIUM_VERIFIER_KEY set, the verifier is the compose stack's
+    // (CONCORDIUM_VERIFIER_DEFAULT_URL), or the local port outside Docker. Neither: the check is off.
+    verifierUrl: (process.env.CONCORDIUM_VERIFIER_URL || (process.env.CONCORDIUM_VERIFIER_KEY ? process.env.CONCORDIUM_VERIFIER_DEFAULT_URL || "http://localhost:8731" : "")).replace(/\/$/, ""),
     network: process.env.CONCORDIUM_NETWORK === "mainnet" ? "mainnet" : "testnet",
     walletConnectProjectId: process.env.CONCORDIUM_WALLETCONNECT_PROJECT_ID || process.env.WALLETCONNECT_PROJECT_ID || "",
     requiredAge: Number(process.env.CONCORDIUM_REQUIRED_AGE) || 18,
