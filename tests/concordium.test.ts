@@ -109,12 +109,17 @@ describe("proof request and check", () => {
 describe("boot status", () => {
   it("never throws, whether the verifier is healthy, down or the check is off", async () => {
     fetchMock.mockResolvedValue(json({ status: "healthy", badge_valid: true, issues: [] }));
-    await expect(c.logConcordiumStatus()).resolves.toBeUndefined();
+    await expect(c.logConcordiumStatus([0, 0])).resolves.toBeUndefined();
     expect(fetchMock.mock.calls.some((a) => String(a[0]).endsWith("/health"))).toBe(true);
     fetchMock.mockRejectedValue(new Error("down"));
-    await expect(c.logConcordiumStatus()).resolves.toBeUndefined();
+    await expect(c.logConcordiumStatus([0, 0])).resolves.toBeUndefined();
+    // starts late: down at first, healthy on the second look
+    fetchMock.mockReset();
+    fetchMock.mockRejectedValueOnce(new Error("down")).mockResolvedValue(json({ status: "healthy" }));
+    await c.logConcordiumStatus([0, 0]);
+    expect(fetchMock.mock.calls.filter((a) => String(a[0]).endsWith("/health")).length).toBe(2);
     cfg.concordium.verifierUrl = "";
-    await expect(c.logConcordiumStatus()).resolves.toBeUndefined();
+    await expect(c.logConcordiumStatus([0, 0])).resolves.toBeUndefined();
     cfg.concordium.verifierUrl = "https://verifier.test";
   });
 });

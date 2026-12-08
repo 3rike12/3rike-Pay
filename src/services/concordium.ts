@@ -32,8 +32,17 @@ export const humanCheckEnabled = () => !!c().verifierUrl && !!c().walletConnectP
 
 const linkSecret = () => c().linkSecret || (config as any).whatsapp?.accessToken || "";
 
+async function verifierHealth(): Promise<string> {
+  try {
+    const res = await fetch(`${c().verifierUrl}/health`, { signal: AbortSignal.timeout(5_000) });
+    return res.ok ? "healthy" : `HTTP ${res.status}`;
+  } catch (e: any) {
+    return `unreachable (${e?.name === "TimeoutError" ? "timed out" : e?.cause?.code || e?.message})`;
+  }
+}
+
 /** One clear line at boot: is the adult check on, is the verifier reachable, is the badge set. Never throws. */
-export async function logConcordiumStatus(): Promise<void> {
+export async function logConcordiumStatus(retryWaitsMs: number[] = [15_000, 45_000, 120_000]): Promise<void> {
   const { verifierUrl, network, requireForStocks, badge } = c();
   if (!humanCheckEnabled()) {
     logger.info("Concordium adult check: off", {
@@ -41,12 +50,13 @@ export async function logConcordiumStatus(): Promise<void> {
       requireForStocks,
     });
   } else {
-    let health = "unreachable";
-    try {
-      const res = await fetch(`${verifierUrl}/health`, { signal: AbortSignal.timeout(5_000) });
-      health = res.ok ? "healthy" : `HTTP ${res.status}`;
-    } catch (e: any) {
-      health = `unreachable (${e?.message})`;
+    // The bot often starts before the verifier does, so a first miss is not yet a problem: look again a few times.
+    let health = await verifierHealth();
+    for (const waitMs of retryWaitsMs) {
+      if (health === "healthy") break;
+      logger.info("Concordium verifier not ready yet, checking again", { health, inMs: waitMs });
+      await new Promise((r) => setTimeout(r, waitMs));
+      health = await verifierHealth();
     }
     const line = { verifierUrl, network, health, requireForStocks };
     if (health === "healthy") logger.info("Concordium adult check: on", line);
