@@ -2,7 +2,7 @@ import { Router, Request, Response } from "express";
 import rateLimit from "express-rate-limit";
 import { config } from "@/config";
 import { createLogger } from "@/utils/logger";
-import { buildAgentCard, checkProof, createProofRequest, humanCheckEnabled, isVerifiedHuman, readLink } from "@/services/concordium";
+import { buildAgentCard, checkProof, createProofRequest, humanCheckEnabled, isVerifiedHuman, notifyVerified, readLink } from "@/services/concordium";
 
 const logger = createLogger("concordium-api");
 
@@ -71,8 +71,9 @@ concordiumApiRouter.post("/session/:token/verify", limiter, async (req: Request,
   if (!userId) return;
   const id = String(req.body?.id || "");
   if (!id || !req.body?.presentation) return void res.status(400).json({ error: "id and presentation are required" });
-  const { ok } = await checkProof(userId, id, req.body.presentation);
+  const { ok, first } = await checkProof(userId, id, req.body.presentation);
   res.status(ok ? 200 : 422).json({ verified: ok });
+  if (ok && first) void notifyVerified(userId); // after answering the page; the WhatsApp message is best effort
 });
 
 /**

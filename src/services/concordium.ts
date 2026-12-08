@@ -198,13 +198,34 @@ let VERIFY_RETRY_MS = 2_000;
 export const setVerifyRetryDelay = (ms: number) => { VERIFY_RETRY_MS = ms; };
 
 /** Check the wallet's proof against the request WE stored. Marks the person verified when it passes. */
-export async function checkProof(userId: string, auditRecordId: string, presentation: unknown): Promise<{ ok: boolean }> {
+/** Tell the person on WhatsApp that they passed (the web page only says so on the page). Best effort: never throws. */
+export async function notifyVerified(userId: string): Promise<boolean> {
+  try {
+    const user = await prisma.user.findUnique({ where: { id: userId }, select: { phone: true } });
+    if (!user?.phone) return false;
+    const { whatsapp } = await import("@/services/whatsapp");
+    const sent = await whatsapp.sendTextMessage(
+      user.phone,
+      c().requireForStocks
+        ? "✅ You're verified as an adult. Thank you! You can now buy stocks: just tell me what you'd like to buy."
+        : "✅ You're verified as an adult. Thank you!",
+    );
+    logger.info("Sent the verified message", { userId, sent });
+    return !!sent;
+  } catch (e: any) {
+    logger.warn("Could not send the verified message", { userId, error: e?.message });
+    return false;
+  }
+}
+
+/** `first` is true only the first time this person passes, so the confirmation is sent once. */
+export async function checkProof(userId: string, auditRecordId: string, presentation: unknown): Promise<{ ok: boolean; first?: boolean }> {
   const row = await prisma.concordiumProof.findUnique({ where: { auditRecordId } });
   if (!row || row.userId !== userId) {
     logger.warn("Concordium proof rejected: unknown request or not this person's", { userId, auditRecordId, known: !!row });
     return { ok: false };
   }
-  if (row.status === "verified") return { ok: true };
+  if (row.status === "verified") return { ok: true, first: false };
   // Some wallets wrap the presentation.
   logger.info("Concordium proof received, checking", { userId, auditRecordId });
   const vp = (presentation as any)?.verifiablePresentationJson ?? presentation;
@@ -238,7 +259,7 @@ export async function checkProof(userId: string, auditRecordId: string, presenta
     data: { status: "verified", verifiedAt: new Date(), anchorTx: out?.verificationAuditRecord?.anchorTransactionHash ?? null },
   });
   logger.info("Concordium proof verified", { userId, auditRecordId, anchorTx: out?.verificationAuditRecord?.anchorTransactionHash ?? null });
-  return { ok: true };
+  return { ok: true, first: true };
 }
 
 export async function isVerifiedHuman(userId: string): Promise<boolean> {

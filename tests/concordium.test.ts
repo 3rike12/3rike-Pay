@@ -20,8 +20,11 @@ const { cfg, rows } = vi.hoisted(() => ({ rows: new Map<string, any>(), cfg: {
   },
 } as any }));
 vi.mock("@/config", () => ({ config: cfg }));
+const sendText = vi.hoisted(() => vi.fn(async () => true));
+vi.mock("@/services/whatsapp", () => ({ whatsapp: { sendTextMessage: sendText } }));
 vi.mock("@/db/prisma", () => ({
   prisma: {
+    user: { findUnique: async ({ where }: any) => (where.id === "user-1" ? { phone: "2348000000000" } : null) },
     concordiumProof: {
       create: async ({ data }: any) => void rows.set(data.auditRecordId, { ...data }),
       findUnique: async ({ where }: any) => rows.get(where.auditRecordId) ?? null,
@@ -120,6 +123,20 @@ describe("proof request and check", () => {
     expect(await c.checkProof("user-1", "audit-5", {})).toEqual({ ok: false });
     expect(fetchMock.mock.calls.length).toBeGreaterThanOrEqual(3);
     fetchMock.mockReset();
+  });
+
+  it("tells the person on WhatsApp the first time they pass, and only then", async () => {
+    sendText.mockClear();
+    fetchMock.mockResolvedValueOnce(json({ id: "audit-6", request: {} }));
+    await c.createProofRequest("user-1", "t");
+    fetchMock.mockResolvedValueOnce(json({ result: "verified" }));
+    expect(await c.checkProof("user-1", "audit-6", {})).toEqual({ ok: true, first: true });
+    expect(await c.checkProof("user-1", "audit-6", {})).toEqual({ ok: true, first: false });
+    expect(await c.notifyVerified("user-1")).toBe(true);
+    expect(sendText).toHaveBeenCalledTimes(1);
+    expect(sendText.mock.calls[0][0]).toBe("2348000000000");
+    expect(String(sendText.mock.calls[0][1])).toContain("verified");
+    expect(await c.notifyVerified("nobody")).toBe(false); // no phone on file: quietly nothing
   });
 
   it("does not accept someone else's request, or a proof the verifier rejects", async () => {
