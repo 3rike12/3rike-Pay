@@ -326,6 +326,8 @@ export const config = {
 
   app: {
     name: process.env.APP_NAME || "3rike Pay",
+    /** Web pages that may call the API from a browser (comma separated; *.domain = any subdomain). */
+    corsOrigins: process.env.CORS_ORIGINS || "*.3rike.com,3rike.com",
     /** Public origin used to build buyer pay links, e.g. https://pay.example.com */
     baseUrl: (process.env.PUBLIC_BASE_URL || "").replace(/\/$/, ""),
     currency: process.env.APP_CURRENCY || "NGN",

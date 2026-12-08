@@ -59,6 +59,8 @@ money:
   # RAIL_AUTORAMP_MAX_USD: 1500
 
 app:
+  # Web pages that may call the API from a browser: any 3rike.com page and its subdomains. Comma separated; *.domain = any subdomain.
+  CORS_ORIGINS: "*.3rike.com,3rike.com"
   # APP_NAME: 3rike Pay
   # APP_CURRENCY: NGN
   LOG_LEVEL: debug
