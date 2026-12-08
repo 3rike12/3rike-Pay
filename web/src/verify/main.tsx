@@ -30,6 +30,7 @@ function VerifyPage() {
   const [message, setMessage] = useState("");
   const sdkRef = useRef<ConcordiumVerificationWebUI | null>(null);
   const requestRef = useRef<{ id: string; request: unknown } | null>(null);
+  const handledTopicRef = useRef<string | null>(null); // the connection event can arrive twice; one request per connection
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const stopTimer = () => {
     if (timerRef.current) clearTimeout(timerRef.current);
@@ -59,6 +60,11 @@ function VerifyPage() {
       const { type, data } = (e as CustomEvent).detail || {};
       try {
         if (type === "session_approved") {
+          if (handledTopicRef.current === data?.topic) {
+            log("ignoring a repeated connection event");
+            return;
+          }
+          handledTopicRef.current = data?.topic ?? null;
           log("wallet connected; methods the app approved:", JSON.stringify(data?.namespaces?.ccd?.methods ?? data?.namespaces), "chains:", JSON.stringify(data?.namespaces?.ccd?.chains));
           const out = await post("/request", { connectionId: data.topic });
           if (!out.ok) throw new Error(out.json?.error || "request");
@@ -108,6 +114,8 @@ function VerifyPage() {
     if (!session) return;
     setMessage("");
     setStep("ready");
+    handledTopicRef.current = null;
+    requestRef.current = null;
     resetSDK();
     sdkRef.current = new ConcordiumVerificationWebUI({
       network: session.network,
