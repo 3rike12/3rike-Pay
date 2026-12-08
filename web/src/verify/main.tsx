@@ -17,6 +17,20 @@ type Step = "loading" | "ready" | "connected" | "waiting" | "working" | "recheck
 const APPROVAL_TIMEOUT_MS = 3 * 60 * 1000;
 const log = (...a: unknown[]) => console.info("[verify]", ...a);
 
+// The SDK opens its own "Verification in Progress" popup just AFTER it reports a connection, which would sit on top of our
+// buttons. Close it now and again shortly after, once the SDK has opened it.
+const closeSdkPopup = () => {
+  const close = () => {
+    try {
+      ConcordiumVerificationWebUI.closeModal();
+    } catch {
+      /* nothing open */
+    }
+  };
+  close();
+  for (const ms of [150, 500, 1200]) setTimeout(close, ms);
+};
+
 const apiBase = (window as any).PAY_CONFIG?.apiBase || "";
 const token = decodeURIComponent(location.pathname.split("/").filter(Boolean).pop() || "");
 const url = (path: string) => `${apiBase}/api/concordium/session/${encodeURIComponent(token)}${path}`;
@@ -87,7 +101,7 @@ function VerifyPage() {
         if (topicRef.current === data?.topic) return log("ignoring a repeated connection event");
         topicRef.current = data?.topic ?? null;
         log(type, "wallet connected; methods the app approved:", JSON.stringify(data?.namespaces?.ccd?.methods ?? data?.namespaces), "chains:", JSON.stringify(data?.namespaces?.ccd?.chains));
-        ConcordiumVerificationWebUI.closeModal(); // the SDK's popup would cover our buttons
+        closeSdkPopup();
         setMessage("");
         setStep("connected");
       } else if (type === "presentation_received") {
