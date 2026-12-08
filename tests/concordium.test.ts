@@ -113,6 +113,11 @@ describe("boot status", () => {
     expect(fetchMock.mock.calls.some((a) => String(a[0]).endsWith("/health"))).toBe(true);
     fetchMock.mockRejectedValue(new Error("down"));
     await expect(c.logConcordiumStatus([0, 0])).resolves.toBeUndefined();
+    // a verifier with no /health page still answers: that is up, not unhealthy
+    fetchMock.mockReset();
+    fetchMock.mockResolvedValue(new Response("not found", { status: 404 }));
+    await c.logConcordiumStatus([0, 0]);
+    expect(fetchMock.mock.calls.filter((a) => String(a[0]).endsWith("/health")).length).toBe(1);
     // starts late: down at first, healthy on the second look
     fetchMock.mockReset();
     fetchMock.mockRejectedValueOnce(new Error("down")).mockResolvedValue(json({ status: "healthy" }));
