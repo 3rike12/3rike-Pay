@@ -1,36 +1,86 @@
-import { Link } from "react-router-dom";
+import { useEffect, useRef } from "react";
+import { Link, useLocation } from "react-router-dom";
 import { useDocumentMeta } from "@/lib/useDocumentMeta";
+import { Board, wordStates } from "@/signal/board";
+import { Words } from "@/signal/motion";
+import "@/styles/signal-docs.css";
 
+/** How long the board holds a word, and how long it takes to sweep to the other. */
+const HOLD = 2400;
+const SWEEP = 1100;
+
+/**
+ * The page that isn't there, said by the board: it shows 404, sweeps to
+ * NO ROUTE, and back, and its lamps warm under the pointer.
+ */
 export default function NotFound() {
   useDocumentMeta({
     title: "Page not found — 3rike Pay",
     description: "That page doesn't exist.",
   });
 
+  const { pathname } = useLocation();
+  const canvas = useRef<HTMLCanvasElement>(null);
+
+  useEffect(() => {
+    if (!canvas.current) return;
+    const still = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    const board = new Board(canvas.current, {
+      pointer: true,
+      build: wordStates(["404", "NO ROUTE"]),
+      drive: () => {
+        if (still) return { from: 0, to: 0, t: 0 };
+        const at = performance.now() % ((HOLD + SWEEP) * 2);
+        const back = at >= HOLD + SWEEP;
+        const into = back ? at - HOLD - SWEEP : at;
+        return { from: back ? 1 : 0, to: back ? 0 : 1, t: Math.max(0, (into - HOLD) / SWEEP) };
+      },
+    });
+    let alive = true;
+    let raf = 0;
+    const frame = (now: number): void => {
+      board.last = now;
+      if (board.visible) board.draw(now);
+      raf = requestAnimationFrame(frame);
+    };
+    raf = requestAnimationFrame(frame);
+    void document.fonts?.load("700 40px Geist").then(() => {
+      if (alive) board.resize();
+    });
+    return () => {
+      alive = false;
+      cancelAnimationFrame(raf);
+      board.destroy();
+    };
+  }, []);
+
   return (
-    <section className="shell flex min-h-[72vh] flex-col justify-center py-32">
-      {/* An empty state is an invitation to act, not an apology. */}
-      <p className="eyebrow mb-5 text-green-deep">No such page</p>
-      <h1 className="display-section max-w-[18ch] font-display text-balance">
-        This one isn&rsquo;t here. The money still is.
-      </h1>
-      <p className="mt-6 max-w-[42ch] text-[1.0625rem] leading-relaxed text-ink-700">
-        Head back to the start, or go straight to the chat and send something.
-      </p>
-      <div className="mt-9 flex flex-wrap gap-3">
-        <Link
-          to="/"
-          className="rounded-full bg-green px-6 py-3.5 text-[0.9375rem] font-semibold text-ink shadow-[0_8px_22px_-10px_rgba(1,194,89,0.9)] transition-all duration-300 ease-brand hover:bg-green-hover active:scale-[0.98]"
-        >
-          Back to home
-        </Link>
-        <Link
-          to="/business"
-          className="rounded-full border border-ink/15 bg-paper-pure/60 px-6 py-3.5 text-[0.9375rem] font-semibold transition-all duration-300 ease-brand hover:border-ink/35 hover:bg-paper-pure"
-        >
-          For business
-        </Link>
+    <section className="sgd-lost">
+      <div className="sgd-lost-say">
+        {/* An empty state is an invitation to act, not an apology. */}
+        <h1 className="sg-display" data-fx="words">
+          <Words>
+            This one isn&rsquo;t here.
+            <br />
+            The money <em>still is.</em>
+          </Words>
+        </h1>
+        <p className="sg-lede">Head back to the start, or go straight to the chat and send something.</p>
+        <div className="sgd-lost-row">
+          <Link to="/" className="sg-btn sg-lamp">
+            Back to home
+          </Link>
+          <Link to="/business" className="sg-btn sg-ghost">
+            For business
+          </Link>
+        </div>
       </div>
+
+      <p className="sgd-lost-read">
+        <b>You asked for</b>
+        <i>{pathname}</i>
+      </p>
+      <canvas ref={canvas} className="sg-board sgd-lost-board" aria-hidden="true" />
     </section>
   );
 }

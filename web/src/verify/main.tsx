@@ -167,40 +167,42 @@ function VerifyPage() {
     }
   }, []);
 
-  const btn = { padding: "12px 20px", borderRadius: 10, border: 0, background: "#0f5132", color: "#fff", fontSize: 16, marginRight: 10, marginTop: 8 } as const;
-  const ghost = { ...btn, background: "transparent", color: "#0f5132", border: "1px solid #0f5132" } as const;
+  // How these look lives in pay.css (the .verify block), shared with the pay page.
+  const btn = "v-btn";
+  const ghost = "v-btn v-ghost";
 
   return (
-    <main style={{ maxWidth: 440, margin: "0 auto", padding: "48px 20px", fontFamily: "Poppins, system-ui, sans-serif" }}>
-      <h1 style={{ fontFamily: "Hepta Slab, serif", fontSize: 26, margin: "0 0 12px" }}>Confirm you're an adult</h1>
+    <main className="verify">
+      <div className="brand"><img src="/mark.png" alt="" /><span>3rike Pay</span></div>
+      <h1>Confirm you're an adult</h1>
       {step === "loading" && <p>One moment…</p>}
       {step === "expired" && <p>This link has expired. Send <b>verify me</b> to the bot on WhatsApp for a new one.</p>}
-      {step === "failed" && <p role="alert" style={{ color: "#b3261e" }}>{message}</p>}
+      {step === "failed" && <p role="alert" className="v-alert">{message}</p>}
       {session && ["ready", "connected", "waiting", "working", "recheck"].includes(step) && (
         <>
-          <p style={{ lineHeight: 1.5 }}>
+          <p>
             Use the Concordium ID app to prove you're {session.requiredAge} or older. Your documents and birth date stay on your phone; we only learn that you passed.
           </p>
-          {message && <p role="alert" style={{ color: "#b3261e" }}>{message}</p>}
-          <ol style={{ paddingLeft: 20, lineHeight: 1.6 }}>
+          {message && <p role="alert" className="v-alert">{message}</p>}
+          <ol className="v-steps">
             <li>Connect your Concordium ID app{topicRef.current ? " ✅" : ""}</li>
             <li>Send the request, then approve it in the app</li>
           </ol>
-          <button onClick={connect} style={topicRef.current ? ghost : btn}>
+          <button onClick={connect} className={topicRef.current ? ghost : btn}>
             {topicRef.current ? "Connect again" : "1. Connect the app"}
           </button>
-          <button onClick={sendRequest} disabled={!topicRef.current || step === "working"} style={{ ...btn, opacity: topicRef.current ? 1 : 0.4 }}>
+          <button onClick={sendRequest} disabled={!topicRef.current || step === "working"} className={btn} style={{ opacity: topicRef.current ? 1 : 0.4 }}>
             {step === "waiting" ? "2. Send request again" : "2. Send request"}
           </button>
           {step === "recheck" && (
-            <button onClick={check} style={btn}>
+            <button onClick={check} className={btn}>
               Check again
             </button>
           )}
           {step === "waiting" && (
             <>
               <p>Open your Concordium ID app and approve the request. It can take a few seconds to show up.</p>
-              <a href="concordiumid://" style={{ ...ghost, display: "block", textAlign: "center", textDecoration: "none" }}>
+              <a href="concordiumid://" className={`${ghost} v-block`}>
                 Open the Concordium ID app
               </a>
             </>
@@ -208,7 +210,7 @@ function VerifyPage() {
           {step === "working" && <p>Checking your proof…</p>}
         </>
       )}
-      {step === "done" && <p>✅ You're verified. You can go back to WhatsApp.</p>}
+      {step === "done" && <p className="v-done">✅ You're verified. You can go back to WhatsApp.</p>}
     </main>
   );
 }

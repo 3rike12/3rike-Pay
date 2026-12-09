@@ -1,10 +1,11 @@
-import { useEffect } from "react";
+import { useEffect, useRef, type CSSProperties, type ReactNode } from "react";
 import { Link, Navigate, useParams } from "react-router-dom";
-import { cn } from "@/lib/cn";
 import { useDocumentMeta } from "@/lib/useDocumentMeta";
 import { WHATSAPP_URL } from "@/lib/site";
-import { WhatsAppGlyph, ArrowGlyph } from "@/components/primitives/Button";
 import { DOC_SECTIONS, type Block, type DocSection } from "@/data/docs";
+import { Board, wordStates } from "@/signal/board";
+import { Words } from "@/signal/motion";
+import "@/styles/signal-docs.css";
 
 /**
  * The user manual.
@@ -19,34 +20,53 @@ import { DOC_SECTIONS, type Block, type DocSection } from "@/data/docs";
  * WhatsApp formats it, so what a reader sees on this page is what they will
  * see in the chat. That is the whole reason the transcripts are styled as
  * threads and not as code blocks.
+ *
+ * The sections read as stops on a line: the one you are at is lit, and the
+ * number plate beside the title sweeps to the new number when you move on.
+ * Every slash command in the text is set the way the landing page sets what
+ * you type, in mono with a lamp underline.
  */
 
 /* ---------------------------------------------------------------- blocks -- */
 
-/** WhatsApp's own `*bold*`. Same formatter the chat bubbles use. */
-function formatted(text: string) {
-  return text.split(/(\*[^*\n]+\*)/g).map((part, index) =>
-    part.startsWith("*") && part.endsWith("*") && part.length > 2 ? (
-      <strong key={index} className="font-semibold">
-        {part.slice(1, -1)}
-      </strong>
-    ) : (
-      <span key={index}>{part}</span>
-    )
-  );
+const pad = (n: number): string => String(n).padStart(2, "0");
+
+/** A slash command, at the start of the text or after a space or an opening mark. */
+const COMMAND = /(^|[\s("'\[“•])(\/[a-z][a-z-]*[a-z])(?![\w/])/g;
+
+function withCommands(text: string, key: string): ReactNode[] {
+  const out: ReactNode[] = [];
+  const find = new RegExp(COMMAND.source, "g");
+  let last = 0;
+  for (let hit = find.exec(text); hit; hit = find.exec(text)) {
+    const at = hit.index + hit[1].length;
+    if (at > last) out.push(text.slice(last, at));
+    out.push(
+      <code key={`${key}-${at}`} className="sgd-cmd">
+        {hit[2]}
+      </code>
+    );
+    last = at + hit[2].length;
+  }
+  if (last < text.length) out.push(text.slice(last));
+  return out;
 }
 
-const NOTE_TONES = {
-  green: "border-green/35 bg-mint",
-  amber: "border-amber/40 bg-amber/[0.09]",
-  blue: "border-ink/12 bg-paper-pure",
-} as const;
+/** WhatsApp's own `*bold*`, plus the commands. `typed` text is already a command, so it is left alone. */
+function formatted(text: string, typed = false) {
+  return text.split(/(\*[^*\n]+\*)/g).map((part, index) => {
+    const bold = part.startsWith("*") && part.endsWith("*") && part.length > 2;
+    const words = bold ? part.slice(1, -1) : part;
+    const inner = typed ? words : withCommands(words, String(index));
+    return bold ? <strong key={index}>{inner}</strong> : <span key={index}>{inner}</span>;
+  });
+}
 
-function Note({ title, text, tone = "green" }: { title: string; text: string; tone?: keyof typeof NOTE_TONES }) {
+function Note({ title, text, tone = "green" }: { title: string; text: string; tone?: "green" | "amber" | "blue" }) {
   return (
-    <aside className={cn("rounded-[1.25rem] border p-5 md:p-6", NOTE_TONES[tone])}>
-      <p className="font-display text-[1.0625rem] font-bold tracking-[-0.02em]">{title}</p>
-      <p className="mt-2 text-[0.9375rem] leading-[1.7] text-ink-700">{text}</p>
+    <aside className="sgd-note" data-tone={tone} data-fx="rise">
+      <b>{title}</b>
+      <p>{formatted(text)}</p>
     </aside>
   );
 }
@@ -54,43 +74,27 @@ function Note({ title, text, tone = "green" }: { title: string; text: string; to
 /** A transcript. The reader should recognise it as their own chat window. */
 function Chat({ lines }: { lines: { from: "you" | "bot"; text: string }[] }) {
   return (
-    <div className="wa-paper flex flex-col gap-2 overflow-hidden rounded-[1.25rem] border border-rule p-3.5 shadow-soft md:p-4">
-      {lines.map((line, index) => {
-        const outgoing = line.from === "you";
-        return (
-          <div key={index} className={cn("flex", outgoing ? "justify-end" : "justify-start")}>
-            <div
-              className={cn(
-                "max-w-[92%] px-2.5 py-2 shadow-[0_1px_1px_rgba(11,20,26,0.13)] sm:max-w-[85%]",
-                outgoing ? "bubble-out bg-wa-lite-out" : "bubble-in bg-wa-lite-in"
-              )}
-            >
-              <p className="mb-1 font-chat text-[0.625rem] font-semibold uppercase tracking-[0.1em] text-wa-lite-dim">
-                {outgoing ? "You" : "3rike Pay"}
-              </p>
-              <p className="whitespace-pre-wrap font-chat text-[0.8125rem] leading-[1.5] text-wa-lite-text">
-                {formatted(line.text)}
-              </p>
-            </div>
-          </div>
-        );
-      })}
+    <div className="sgd-thread" data-fx="stagger">
+      {lines.map((line, index) => (
+        <div key={index} className="sgd-line" data-from={line.from}>
+          <p className="sgd-bubble">
+            <span className="sgd-who">{line.from === "you" ? "You" : "3rike Pay"}</span>
+            {formatted(line.text, line.from === "you")}
+          </p>
+        </div>
+      ))}
     </div>
   );
 }
 
 function Table({ head, rows }: { head: readonly string[]; rows: string[][] }) {
   return (
-    <div className="-mx-5 overflow-x-auto px-5 sm:mx-0 sm:px-0">
-      <table className="w-full min-w-[32rem] border-collapse text-left">
+    <div className="sgd-scroll">
+      <table className="sgd-table" data-cols={head.length}>
         <thead>
           <tr>
             {head.map((cell) => (
-              <th
-                key={cell}
-                scope="col"
-                className="border-b border-ink/15 pb-2.5 pr-5 align-bottom text-[0.75rem] font-semibold uppercase tracking-[0.1em] text-ink last:pr-0"
-              >
+              <th key={cell} scope="col">
                 {cell}
               </th>
             ))}
@@ -98,17 +102,9 @@ function Table({ head, rows }: { head: readonly string[]; rows: string[][] }) {
         </thead>
         <tbody>
           {rows.map((row, index) => (
-            <tr key={index} className="align-top">
+            <tr key={index}>
               {row.map((cell, cellIndex) => (
-                <td
-                  key={cellIndex}
-                  className={cn(
-                    "border-b border-rule py-3.5 pr-5 text-[0.9375rem] leading-[1.65] last:pr-0",
-                    cellIndex === 0 ? "font-medium text-ink" : "text-ink-700"
-                  )}
-                >
-                  {formatted(cell)}
-                </td>
+                <td key={cellIndex}>{formatted(cell)}</td>
               ))}
             </tr>
           ))}
@@ -121,21 +117,16 @@ function Table({ head, rows }: { head: readonly string[]; rows: string[][] }) {
 /** The arithmetic behind a receipt, lined up so it can be checked. */
 function Ledger({ rows, total }: { rows: [string, string][]; total: [string, string] }) {
   return (
-    <dl className="overflow-hidden rounded-[1.25rem] border border-rule bg-paper-pure px-5 shadow-soft md:px-6">
+    <dl className="sgd-ledger" data-fx="rise">
       {rows.map(([label, value]) => (
-        <div
-          key={label}
-          className="flex items-baseline justify-between gap-6 border-b border-rule py-3.5"
-        >
-          <dt className="text-[0.9375rem] text-ink-700">{label}</dt>
-          <dd className="tnum text-[0.9375rem] font-medium text-ink">{value}</dd>
+        <div key={label}>
+          <dt>{label}</dt>
+          <dd>{value}</dd>
         </div>
       ))}
-      <div className="flex items-baseline justify-between gap-6 py-4">
-        <dt className="text-[0.9375rem] font-semibold text-ink">{total[0]}</dt>
-        <dd className="tnum font-display text-[1.375rem] font-bold tracking-[-0.02em] text-green-deep">
-          {total[1]}
-        </dd>
+      <div className="sgd-total">
+        <dt>{total[0]}</dt>
+        <dd>{total[1]}</dd>
       </div>
     </dl>
   );
@@ -147,55 +138,30 @@ function Blocks({ blocks }: { blocks: Block[] }) {
       {blocks.map((block, index) => {
         switch (block.k) {
           case "p":
-            return (
-              <p key={index} className="text-[1rem] leading-[1.75] text-ink-700">
-                {formatted(block.text)}
-              </p>
-            );
+            return <p key={index}>{formatted(block.text)}</p>;
 
           case "h3":
-            return (
-              <h2
-                key={index}
-                className="mt-2 font-display text-[1.25rem] font-bold tracking-[-0.02em] md:text-[1.375rem]"
-              >
-                {block.text}
-              </h2>
-            );
+            return <h3 key={index}>{block.text}</h3>;
 
           case "ul":
             return (
-              <ul key={index} className="flex flex-col gap-3">
+              <ul key={index} className="sgd-dots">
                 {block.items.map((item, itemIndex) => (
-                  <li key={itemIndex} className="flex gap-3">
-                    <span
-                      aria-hidden
-                      className="mt-[0.5625rem] size-[0.4375rem] shrink-0 rounded-full bg-green"
-                    />
-                    <span className="text-[1rem] leading-[1.7] text-ink-700">
-                      {formatted(item)}
-                    </span>
-                  </li>
+                  <li key={itemIndex}>{formatted(item)}</li>
                 ))}
               </ul>
             );
 
           case "steps":
             return (
-              <ol key={index} className="flex flex-col gap-5">
+              <ol key={index} className="sgd-steps">
                 {block.items.map((step, stepIndex) => (
-                  <li key={stepIndex} className="flex gap-4">
-                    <span className="tnum grid size-7 shrink-0 place-items-center rounded-full bg-green text-[0.8125rem] font-bold text-ink">
-                      {stepIndex + 1}
-                    </span>
-                    <span className="min-w-0 flex-1">
-                      <span className="block font-display text-[1.0625rem] font-bold tracking-[-0.02em]">
-                        {step.title}
-                      </span>
-                      <span className="mt-1 block text-[0.9375rem] leading-[1.7] text-ink-700">
-                        {step.text}
-                      </span>
-                    </span>
+                  <li key={stepIndex}>
+                    <span>{stepIndex + 1}</span>
+                    <div>
+                      <b>{formatted(step.title)}</b>
+                      <p>{formatted(step.text)}</p>
+                    </div>
                   </li>
                 ))}
               </ol>
@@ -218,40 +184,24 @@ function Blocks({ blocks }: { blocks: Block[] }) {
   );
 }
 
-/* --------------------------------------------------------------- sidebar -- */
+/* ----------------------------------------------------------------- stops -- */
 
-function SideNav({ current, onPick }: { current: DocSection; onPick?: () => void }) {
+function Stops({ at, onPick }: { at: number; onPick?: () => void }) {
   return (
-    <ol className="flex flex-col gap-0.5">
-      {DOC_SECTIONS.map((section) => {
-        const active = section.id === current.id;
-        return (
-          <li key={section.id}>
-            <Link
-              to={`/doc/${section.id}`}
-              onClick={onPick}
-              aria-current={active ? "page" : undefined}
-              className={cn(
-                "flex items-baseline gap-2.5 rounded-xl px-3 py-2 text-[0.875rem] transition-colors duration-200",
-                active
-                  ? "bg-ink font-semibold text-paper"
-                  : "font-medium text-ink-700 hover:bg-ink/[0.055] hover:text-ink"
-              )}
-            >
-              <span
-                className={cn(
-                  "tnum shrink-0 text-[0.75rem] tabular-nums",
-                  // Not `text-grey`: 2.91:1 on paper, which fails AA at 12px.
-                  active ? "text-green" : "text-ink-700"
-                )}
-              >
-                {String(section.n).padStart(2, "0")}
-              </span>
-              <span className="min-w-0">{section.short}</span>
-            </Link>
-          </li>
-        );
-      })}
+    <ol className="sgd-stops" style={{ "--at": at, "--n": DOC_SECTIONS.length } as CSSProperties}>
+      {DOC_SECTIONS.map((section, index) => (
+        <li key={section.id}>
+          <Link
+            to={`/doc/${section.id}`}
+            onClick={onPick}
+            aria-current={index === at ? "page" : undefined}
+            data-past={index < at ? "" : undefined}
+          >
+            <span className="sgd-n">{pad(section.n)}</span>
+            <span>{section.short}</span>
+          </Link>
+        </li>
+      ))}
     </ol>
   );
 }
@@ -277,116 +227,151 @@ export default function Doc() {
   }, [slug]);
 
   if (!section) return <Navigate to="/doc" replace />;
+  return <Manual section={section} index={index} />;
+}
+
+function Manual({ section, index }: { section: DocSection; index: number }) {
+  const plate = useRef<HTMLCanvasElement>(null);
+  const rail = useRef<HTMLDivElement>(null);
+  const fold = useRef<HTMLDetailsElement>(null);
+  // Which two numbers the plate is between, and when it started moving.
+  const sweep = useRef({ from: index, to: index, start: 0 });
+
+  useEffect(() => {
+    const s = sweep.current;
+    if (s.to !== index) {
+      s.from = s.to;
+      s.to = index;
+      s.start = performance.now();
+    }
+    if (fold.current) fold.current.open = false;
+  }, [index]);
+
+  // The number plate.
+  useEffect(() => {
+    if (!plate.current) return;
+    const board = new Board(plate.current, {
+      build: wordStates(DOC_SECTIONS.map((each) => pad(each.n))),
+      drive: () => {
+        const s = sweep.current;
+        return { from: s.from, to: s.to, t: s.start ? Math.min(1, (performance.now() - s.start) / 900) : 1 };
+      },
+    });
+    let alive = true;
+    let raf = 0;
+    const frame = (now: number): void => {
+      board.last = now;
+      if (board.visible) board.draw(now);
+      raf = requestAnimationFrame(frame);
+    };
+    raf = requestAnimationFrame(frame);
+    void document.fonts?.load("700 40px Geist").then(() => {
+      if (alive) board.resize();
+    });
+    return () => {
+      alive = false;
+      cancelAnimationFrame(raf);
+      board.destroy();
+    };
+  }, []);
+
+  // How far down this section you have read, for the lit length of the line.
+  useEffect(() => {
+    let raf = 0;
+    const read = (): void => {
+      raf = 0;
+      const room = document.documentElement.scrollHeight - window.innerHeight;
+      const done = room > 0 ? Math.min(1, Math.max(0, window.scrollY / room)) : 0;
+      rail.current?.style.setProperty("--read", done.toFixed(3));
+    };
+    const onScroll = (): void => {
+      if (!raf) raf = requestAnimationFrame(read);
+    };
+    window.addEventListener("scroll", onScroll, { passive: true });
+    read();
+    return () => {
+      window.removeEventListener("scroll", onScroll);
+      cancelAnimationFrame(raf);
+    };
+  }, [index]);
 
   const previous = index > 0 ? DOC_SECTIONS[index - 1] : undefined;
   const next = index < DOC_SECTIONS.length - 1 ? DOC_SECTIONS[index + 1] : undefined;
 
   return (
-    <div className="shell max-w-[82rem] pb-24 pt-28 md:pt-32">
+    <div className="sg-wrap sgd-page">
       {/* Masthead. Says what this is and how current it is, once, rather than
           repeating a title on all eighteen pages. */}
-      <div className="border-b border-rule pb-8">
-        <p className="eyebrow flex items-center gap-2.5 text-green-deep">
-          <span aria-hidden className="inline-block h-px w-7 bg-current opacity-50" />
-          Documentation
+      <header className="sgd-mast">
+        <h1 data-fx="words">
+          <Words>
+            3rike Pay user <em>manual.</em>
+          </Words>
+        </h1>
+        <p className="sgd-meta">
+          <span>Revision 1, October 2026</span>
+          <span>{DOC_SECTIONS.length} sections</span>
         </p>
-        <div className="mt-5 flex flex-col gap-4 md:flex-row md:items-end md:justify-between md:gap-10">
-          <h1 className="font-display text-[1.875rem] font-bold tracking-[-0.03em] md:text-[2.25rem]">
-            3rike&nbsp;Pay user manual
-          </h1>
-          <p className="tnum text-[0.8125rem] text-ink-700 md:pb-2">
-            Revision 1 · October 2026 · {DOC_SECTIONS.length} sections
-          </p>
-        </div>
-      </div>
+      </header>
 
-      <div className="mt-10 grid gap-10 lg:grid-cols-[15.5rem_minmax(0,1fr)] lg:gap-16">
+      <div className="sgd-cols">
         {/* ---- Contents ---- */}
-        <nav aria-label="Documentation sections" className="lg:sticky lg:top-28 lg:self-start">
-          {/* Below lg the eighteen rows would bury the section you came to
+        <nav aria-label="Documentation sections" className="sgd-index">
+          {/* On a phone the eighteen rows would bury the section you came to
               read, so they fold into a disclosure that names where you are. */}
-          <details className="group rounded-[1.25rem] border border-rule bg-paper-pure p-2 lg:hidden">
-            <summary className="flex cursor-pointer list-none items-center justify-between gap-4 rounded-xl px-3 py-2.5 [&::-webkit-details-marker]:hidden">
-              <span className="min-w-0">
-                <span className="block text-[0.6875rem] font-semibold uppercase tracking-[0.12em] text-ink-700">
-                  Contents
-                </span>
-                <span className="mt-0.5 block truncate font-display text-[1rem] font-bold tracking-[-0.02em]">
-                  {String(section.n).padStart(2, "0")}. {section.short}
+          <details ref={fold} className="sgd-fold">
+            <summary>
+              <span>
+                <small>Contents</small>
+                <span className="sgd-fold-at">
+                  <span className="sgd-n">{pad(section.n)}</span>
+                  {section.short}
                 </span>
               </span>
-              <ArrowGlyph
-                className="size-3.5 shrink-0 text-ink-700 transition-transform duration-300 group-open:rotate-180"
-              />
             </summary>
-            <div className="mt-1 border-t border-rule pt-2">
-              <SideNav current={section} />
-            </div>
+            <Stops at={index} />
           </details>
 
-          <div className="hidden lg:block">
-            <p className="px-3 pb-3 text-[0.6875rem] font-semibold uppercase tracking-[0.12em] text-ink-700">
-              Contents
-            </p>
-            <SideNav current={section} />
-
-            <a
-              href={WHATSAPP_URL}
-              rel="noreferrer"
-              className="mt-5 flex items-center justify-center gap-2 rounded-full bg-green px-4 py-3 text-[0.875rem] font-semibold text-ink transition-colors duration-300 ease-brand hover:bg-green-hover"
-            >
-              <WhatsAppGlyph className="size-4" />
+          <div ref={rail} className="sgd-rail" data-lenis-prevent>
+            <Stops at={index} />
+            <a className="sg-btn sg-lamp sgd-open" href={WHATSAPP_URL} target="_blank" rel="noopener noreferrer">
               Open the chat
             </a>
           </div>
         </nav>
 
         {/* ---- The section ---- */}
-        <article className="min-w-0 max-w-[46rem]">
-          <p className="tnum text-[0.8125rem] font-medium text-green-deep">
-            Section {section.n} of {DOC_SECTIONS.length}
-          </p>
-          <h2 className="display-section mt-3 font-display text-balance">{section.title}</h2>
+        <article className="sgd-article">
+          <header className="sgd-head">
+            <canvas ref={plate} className="sgd-plate" aria-hidden="true" />
+            <div>
+              <p className="sgd-count">
+                Section {section.n} of {DOC_SECTIONS.length}
+              </p>
+              <h2>{section.title}</h2>
+            </div>
+          </header>
 
-          {section.lede && (
-            <p className="mt-5 text-[1.0625rem] leading-[1.7] text-ink md:text-[1.125rem]">
-              {formatted(section.lede)}
-            </p>
-          )}
+          {section.lede && <p className="sgd-lead">{formatted(section.lede)}</p>}
 
-          <div className="mt-10 flex flex-col gap-6">
+          <div className="sgd-body">
             <Blocks blocks={section.blocks} />
           </div>
 
-          {/* ---- Prev / next ---- */}
-          <div className="mt-16 grid gap-3 border-t border-rule pt-8 sm:grid-cols-2">
+          {/* ---- Previous and next ---- */}
+          <div className="sgd-turn" data-fx="rise">
             {previous ? (
-              <Link
-                to={`/doc/${previous.id}`}
-                className="lift group flex flex-col gap-1 rounded-[1.25rem] border border-rule bg-paper-pure p-5 hover:border-ink/15"
-              >
-                <span className="text-[0.75rem] font-semibold uppercase tracking-[0.1em] text-ink-700">
-                  Previous
-                </span>
-                <span className="font-display text-[1.0625rem] font-bold tracking-[-0.02em]">
-                  {previous.title}
-                </span>
+              <Link to={`/doc/${previous.id}`}>
+                <span>Previous</span>
+                <b>{previous.title}</b>
               </Link>
             ) : (
-              <span aria-hidden />
+              <span aria-hidden="true" />
             )}
-
             {next && (
-              <Link
-                to={`/doc/${next.id}`}
-                className="lift group flex flex-col gap-1 rounded-[1.25rem] border border-rule bg-paper-pure p-5 text-right hover:border-ink/15 sm:col-start-2"
-              >
-                <span className="text-[0.75rem] font-semibold uppercase tracking-[0.1em] text-ink-700">
-                  Next
-                </span>
-                <span className="font-display text-[1.0625rem] font-bold tracking-[-0.02em]">
-                  {next.title}
-                </span>
+              <Link to={`/doc/${next.id}`} className="sgd-next">
+                <span>Next</span>
+                <b>{next.title}</b>
               </Link>
             )}
           </div>

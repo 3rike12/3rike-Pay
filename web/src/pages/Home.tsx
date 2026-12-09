@@ -1,40 +1,12 @@
 import { useDocumentMeta } from "@/lib/useDocumentMeta";
-import { Hero } from "@/components/sections/Hero";
-import { BankBand } from "@/components/sections/BankBand";
-import { HowItWorks } from "@/components/sections/HowItWorks";
-import { Language } from "@/components/sections/Language";
-import { Stocks } from "@/components/sections/Stocks";
-import { Capabilities } from "@/components/sections/Capabilities";
-import { Security } from "@/components/sections/Security";
-import { Testimonials } from "@/components/sections/Testimonials";
-import { Faq } from "@/components/sections/Faq";
-import { CtaBand } from "@/components/sections/CtaBand";
-import { FAQS } from "@/data/content";
+import Landing from "@/signal/Landing";
 
-/**
- * Band rhythm, deliberately alternating so no two neighbours share a ground:
- * paper hero → night banks → paper steps → wash language → night capabilities
- * → pure security → paper quotes → paper FAQ → night close.
- */
 export default function Home() {
   useDocumentMeta({
-    title: "3rike Pay — send money the way you'd say it",
+    title: "3rike Pay — send money and buy stocks the way you'd say it",
     description:
-      "Type one line in WhatsApp and it reaches any Nigerian bank account. Nothing to download, nothing to fill in.",
+      "A wallet and a broker in one WhatsApp chat. Buy US stocks, send to any Nigerian bank, and top up by bank transfer, mobile money or crypto.",
   });
 
-  return (
-    <>
-      <Hero />
-      <BankBand />
-      <HowItWorks />
-      <Language />
-      <Capabilities />
-      <Stocks />
-      <Security />
-      <Testimonials />
-      <Faq items={FAQS} />
-      <CtaBand />
-    </>
-  );
+  return <Landing />;
 }
