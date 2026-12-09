@@ -1,232 +1,303 @@
-# 3rike Pay: a WhatsApp wallet for Africa, with tokenized stocks on Base
+<p align="center">
+  <img src="web/public/mark.png" width="80" alt="3rike Pay mark" />
+</p>
 
-> **Base Builder Quest (Stocks Maxxing Season), track: Agentic Stock Finance.** See [docs/BASE_STOCKSMAXXING.md](docs/BASE_STOCKSMAXXING.md).
+<h1 align="center">3rike Pay</h1>
 
-**What it is.** A WhatsApp wallet for people and small merchants in Africa. Anyone can **add money from any chain and token**, **request a payment** with a link or QR code, hold **one balance in their own currency (KES, TZS or NGN)**, **cash out to a Nigerian bank account**, and **buy tokenized US stocks on Base** after an AI assistant has researched them. Every incoming payment lands as **USDC on Base** in a treasury, so nobody has to run a wallet or bridge anything.
+<p align="center"><b>Proof on both ends of the chat.</b><br/>A WhatsApp wallet for money and US stocks. The person proves they're an adult with Concordium ID,<br/>and the research agent proves who it is in Concordium's Agent Registry.</p>
 
-**How money moves in.** Every payment, invoice or top-up, goes through [Relay](https://relay.link):
-- A quote with `useDepositAddress` turns "customer holds token X on chain Y" into "treasury receives USDC on Base", with one strict deposit address per invoice. (`src/services/relay.ts`)
-- The quote is `EXACT_OUTPUT`: the merchant receives exactly the invoice value, and the customer's input absorbs the fee. A $1 bridge costs about 2 cents, so there is no large minimum.
-- Settlement is by polling Relay's status endpoint; `SUCCESS` credits the merchant ledger, a refund or failure is shown to the customer. (`src/services/cryptoInvoice.ts`)
-- No API key is needed. `RELAY_API_KEY` only raises the rate limit.
+<p align="center">
+  <a href="VIDEO_URL"><img alt="Watch the demo video, 2 minutes 50 seconds" src="https://img.shields.io/badge/demo%20video-2%3A50-5ef0b4?style=flat-square&labelColor=05080b&logo=youtube&logoColor=white" /></a>
+  <a href="https://testnet.ccdscan.io/?dentity=account&daddress=3RaYBHbwKXTs8WS7bQPHhJkFKkD5hh7Vhv4Uwj893iNJRNE6Ha"><img alt="Live on Concordium testnet" src="https://img.shields.io/badge/live-Concordium%20testnet-5ef0b4?style=flat-square&labelColor=05080b" /></a>
+  <a href="https://agent-registry-mcp.concordium.com/v1/check-badge/JyP9Yd9oX5YxUojmsbb9K"><img alt="Agent 2043, badge valid" src="https://img.shields.io/badge/agent-%232043%20%C2%B7%20badge%20valid-5ef0b4?style=flat-square&labelColor=05080b" /></a>
+  <a href="#how-it-works"><img alt="Age check: 18+ zero-knowledge proof" src="https://img.shields.io/badge/age%20check-18%2B%20zero--knowledge-edebe4?style=flat-square&labelColor=05080b" /></a>
+  <img alt="1664 tests passing" src="https://img.shields.io/badge/tests-1664%20passing-edebe4?style=flat-square&labelColor=05080b" />
+  <img alt="MIT licence" src="https://img.shields.io/badge/licence-MIT-edebe4?style=flat-square&labelColor=05080b" />
+</p>
 
-**Stocks and the assistant.** `price of tesla` sends a chart, `buy 5000 of tesla` shows every cost and waits for a typed YES, `my stocks` shows profit and loss, `watch tesla 3%` sends a price alert, and a research assistant (read-only tools, every number checked against its sources) answers questions and prepares orders. Orders go through the 0x Swap API on Base from the Privy treasury wallet. Details: [docs/BASE_STOCKSMAXXING.md](docs/BASE_STOCKSMAXXING.md).
+<p align="center">
+  <a href="https://wa.me/2348109379285?text=verify%20me"><b>Try it on WhatsApp</b></a> ·
+  <a href="VIDEO_URL"><b>Demo video</b></a> ·
+  <a href="#60-second-tour-for-judges"><b>Judge tour</b></a> ·
+  <a href="#testnet-proof"><b>Testnet proof</b></a> ·
+  <a href="#see-it"><b>Screenshots</b></a> ·
+  <a href="#run-it-yourself"><b>Run it</b></a>
+</p>
 
-## Try it (no WhatsApp, no API keys, no funds)
+<p align="center">
+  <a href="https://wa.me/2348109379285?text=verify%20me"><img src=".github/media/banner.jpg" width="100%" alt="3rike Pay: proof on both ends of the chat. Verified on Concordium" /></a>
+</p>
 
-Requires Node 18+. Steps 1 to 5 only call the public Relay API (quotes mint a deposit address; nothing moves until someone sends funds).
+A chat can't see who's typing, or who is answering. 3rike Pay asks both ends of the chat for proof, and keeps nothing it
+doesn't need.
 
-1. `npm install`
-2. `cp .env.example .env` then set two values in `.env`:
-   - `DATABASE_URL=file:./prisma/dev.db`
-   - `RELAY_RECIPIENT=<an address you control>` (an `0x...` address on Base)
-3. `npm run db:generate:sqlite && npm run db:push:sqlite`
-4. In one terminal run `npm run dev` (API); in another run `npm run dev:web` (Vite site).
-5. `npm run demo:invoice` prints a reference. Open `http://localhost:5173/pay/<reference>`, choose **USDC on arb** (or ETH on base), then press **Get payment details**. The page shows the amount, network, deposit address, QR code, and payment status.
-6. *(Optional, real money, about $3.50)* Send exactly the amount shown, on the network shown, to the address. See: the tracker moves to "Payment received, converting" and then **Paid**; the merchant's ledger balance increases. Check with `npm run treasury:report`.
+| Who | What they prove | What stays private |
+|---|---|---|
+| **The person** | That they are 18 or older, with one zero-knowledge proof from the Concordium ID app. | Their documents and birth date never leave the phone. 3rike Pay keeps only that the check passed. |
+| **The research agent** | That it is agent **#2043** in Concordium's Agent Registry, and that its public profile matches the hash on chain. | Nothing. The profile is public on purpose, so anyone can check it. |
+| **Each check** | Concordium's verifier anchors an audit record of the request on chain before the app sees it. | The proof itself stays between the app, the verifier and 3rike Pay. |
 
-### Or with Docker (API + Redis + Postgres, one command)
+Built for the **Concordium hackathon**.
 
-1. `cp .env.example .env`, then set in `.env`:
-   - `DATABASE_URL=postgresql://threerike:threerike@postgres:5432/threerike_pay`
-   - `RELAY_RECIPIENT=<an address you control>`
-   - `COMPOSE_FILE=docker-compose.yml:docker-compose.local.yml` (publishes ports on your machine)
-2. `docker compose --profile local-db up --build` (wait until `docker compose ps` shows the app as healthy)
-3. `docker compose exec app node dist/cli/demoInvoice.js` prints a reference. With the Vite site running locally, open `http://localhost:5173/pay/<reference>` to view the payment page.
-4. `docker compose logs app | grep -i queue` : See: `Durable crypto payment queue started`. Redis is wired in, so payment tracking runs on a BullMQ queue that survives restarts.
+- Try it: WhatsApp **+234 810 937 9285**, send `verify me` ([open chat](https://wa.me/2348109379285?text=verify%20me))
+- Demo video: VIDEO_URL (2 minutes 50 seconds)
+- Agent: **#2043**, badge `JyP9Yd9oX5YxUojmsbb9K`, owner account [`3RaYBHbw…NJRNE6Ha` on CCDScan](https://testnet.ccdscan.io/?dentity=account&daddress=3RaYBHbwKXTs8WS7bQPHhJkFKkD5hh7Vhv4Uwj893iNJRNE6Ha)
+- Agent card: https://api-pay.3rike.com/agent-card.json
+- Licence: MIT
 
-The app runs `prisma db push` on boot, so `DATABASE_URL` must point at a database you intend it to change.
-
-### Production: Vercel website + EC2 API
-
-The Vercel project serves the marketing site at `https://3rike.com` and the payment flow at `/pay` and `/pay/<reference>`. The API runs separately on EC2 at `https://api-pay.3rike.com`.
-
-**Vercel**
-
-1. Use the existing `3rike-pay` Vercel project with its root directory set to the repository root so it reads `vercel.json`.
-2. Ensure Production has `PAY_API_URL=https://api-pay.3rike.com`. The CLI can inspect/update it with `vercel env ls production` and `vercel env update PAY_API_URL production --value https://api-pay.3rike.com --type config --yes`.
-3. Add `3rike.com` to the project with `vercel domains add 3rike.com 3rike-pay`, then inspect the required records with `vercel domains inspect 3rike.com`. Apply those records at the DNS provider, keeping existing mail and provider-verification records. The `/pay` rewrites continue to serve the invoice UI.
-
-**EC2 API**
-
-1. Point `api-pay.3rike.com` to the EC2 public IP. Allow inbound TCP 80 and 443 for Caddy, and restrict SSH to your admin IP. Do not expose the app, Redis, or database ports publicly.
-2. Clone the repository on EC2, create `.env` from `.env.example`, and set production values. In particular, use a reachable Postgres `DATABASE_URL`, `PUBLIC_BASE_URL=https://pay.3rike.com`, `API_DOMAIN=api-pay.3rike.com`, a strong `AGENT_DB_PASSWORD`, and the existing provider secrets.
-3. Run `docker compose --profile edge up -d --build`. The image builds only the API; Caddy obtains and renews TLS certificates and proxies the API domain to the private app port. Redis and agent memory stay on the Compose network and persistent volumes.
-4. For later releases, run `git pull` and `docker compose --profile edge up -d --build`, then inspect `docker compose ps` and `docker compose logs --tail=100 app caddy`.
-
-The API already permits browser cross-origin requests. WhatsApp invoice links use `PUBLIC_BASE_URL`, which is `https://pay.3rike.com` (the Vercel project that serves `/pay` and `/invest`).
-
-Other checks:
-- `npm test` : the unit tests (the 6 that need a local Redis skip themselves when none is running).
-- Other currencies: `npm run demo:invoice -- NGN 20000`.
-- Relay's quotes are for mainnet, so step 6 uses a small amount of real money.
-
-### Add money (top-up)
-
-`/topup 13000` (or the "Add money" menu row) creates a pay link for the merchant
-themselves. They pay from any wallet on any chain, Relay settles it to
-USDC on Base in the treasury, and their balance is credited when it lands. A top-up is
-an invoice paid by its own merchant, so it reuses the pay page, the payment
-tracking and the settle path, minus the platform fee.
-
-### Cash out to a Nigerian bank (AutoRamp off-ramp)
-
-`/cashout 13000 gtbank 0123456789` converts the merchant's balance (in their one
-currency, KES / TZS / NGN) to naira and pays it to a verified bank account.
-The ledger is debited first; AutoRamp's `offramp.completed` / `offramp.failed`
-webhook settles it, and a failure credits the balance back.
-
-The treasury must send the USDC (Base) to the deposit address AutoRamp returns.
-With the `PRIVY_*` variables set, a Privy server wallet signs and sends it
-(`src/services/privySigner.ts`; pair it with a Privy policy that allows only the
-USDC contract and a per-transaction cap). Without them, cash-outs are parked as
-`awaiting_signature` and `npm run cashout:pending` lists the exact USDC amount
-and address for an operator to fund by hand.
-
-### Basic KYC (Toden)
-
-Set `TODEN_SECRET_KEY` (the workflow id is in `src/config/toden.json`) and payouts (`/cashout`,
-`/withdraw`) require a verified merchant. `/verify` sends a hosted link
-(ID document + selfie + liveness); Toden's signed webhook
-(`POST /webhook/toden`, `X-Myaza-Signature-V2`, secret `TODEN_WEBHOOK_SECRET`)
-marks the merchant verified or tells them why not. Unset, KYC is skipped.
-
-## How the code is laid out
-
-- `src/services/relay.ts`, `src/rails/relay.ts`: money in and crypto payouts (quotes, status, token list)
-- `src/services/cryptoInvoice.ts`, `src/api/pay.ts`, `web/src/pay`: the invoice, the pay page and its API
-- `src/rails/`: every provider (Relay, AutoRamp) reports progress in its own words; one state machine maps them onto seven shared states (`created`, `awaiting_funds`, `processing`, `settled`, `refunded`, `failed`, `expired`), so a duplicate webhook is a no-op
-- `src/services/treasury.ts`, `withdrawal.ts`, `privySigner.ts`, `cashout.ts`: treasury accounting, crypto withdrawals, bank cash-out
-- `src/bot/stocks.ts`, `src/services/stock*.ts`, `src/services/agent/`: tokenized stocks and the research assistant
-- `evals/`, `scripts/eval-agent.ts`: accuracy cases for the assistant
-
-**How a payment is detected.** Relay has no webhooks, so we poll its status endpoint. With `REDIS_URL` set, a BullMQ queue (`src/services/cryptoQueue.ts`) owns this: one self-rescheduling job per invoice, retries with back-off, a rate limiter, and a repeating sweep that re-adds any invoice that lost its job. Without Redis an in-process timer chain and sweeper do the same job.
-
-**Known limits.** Prices use a static FX table (`FX_RATES`) unless AutoRamp supplies a live NGN rate; origin chains are EVM only (the refund address must be valid on the customer's chain); every top-up gets its own deposit address; a payer who holds USDC on Base pays a little over the invoice (Relay's fee, about 1.5% on a $2 payment).
+> The Concordium integration runs on testnet, so the checks involve no real money. The proofs come from the real
+> Concordium ID app and are checked by Concordium's own credential verification service. Nothing is mocked.
 
 ---
 
-# 3rike Pay
+## Demo video
 
-WhatsApp payment bot for sending money to Nigerian bank accounts. Built with Node.js, Express, Prisma, Redis, and the WhatsApp Cloud API. Integrated with AutoRamp for bank transfers and virtual account issuing.
+<p align="center">
+  <a href="VIDEO_URL"><img src=".github/media/demo-video.jpg" width="100%" alt="Watch the 3rike Pay demo video on YouTube" /></a>
+</p>
 
-## Features
+**[Watch it on YouTube](VIDEO_URL)**. It runs 2 minutes 50 seconds. Everything from 1:07 is screen recordings of the live
+bot and verify page.
 
-- **WhatsApp chat bot** — users send, check balance, and verify identity from WhatsApp.
-- **WhatsApp Flows** — KYC onboarding and transfer PIN authorization happen inside encrypted WhatsApp Forms.
-- **Natural transfer** — users can type things like `send 5k to 1234567890 gtbank` or `transfer four thousand naira to 1234567890 access`.
-- **AutoRamp integration** — name enquiry, sub-account creation, and transfers.
-- **Redis sessions** — ephemeral user state with per-state TTL (KYC 30 min, transfer 10 min, default 24 h).
-- **Dry-run mode** — test the full flow without real money or DB writes.
-- **WhatsApp templates** — `transfer_complete`, `transfer_failed`, `onboarding_message`.
+| Time | What it shows |
+|---|---|
+| 0:00 | The problem: a chat can't see who's typing |
+| 0:30 | 3rike Pay, verified on Concordium |
+| 0:44 | The person: one zero-knowledge fact, over 18 |
+| 0:57 | The agent: #2043 in the Agent Registry, its profile hash on chain |
+| 1:07 | The real app: asking to buy, and the bot asking for proof first |
+| 1:21 | The private link and the Concordium ID app |
+| 1:30 | Approving one fact, and the verifier's check |
+| 1:43 | Verified in WhatsApp, stocks unlocked |
+| 1:48 | The research answer with its "Verified agent" line |
+| 2:07 | A one-cent buy, then "My stocks" |
+| 2:23 | Under the hood |
+| 2:37 | Try it |
 
-## Tech Stack
+## The problem
 
-- Node.js + TypeScript
-- Express
-- Prisma ORM (SQLite/Postgres)
-- Redis (sessions + pending transfer state)
-- WhatsApp Cloud API
-- AutoRamp API
+On WhatsApp, one text can send money or buy a stock. But a chat has no slot for an ID card, so a bot can't tell an adult
+from a kid on a parent's phone. And when an AI answers questions about money, anyone can give a bot a trustworthy name.
 
-## Quick Start
+The usual fixes are both bad. Ask for a passport and you hold documents you never wanted to keep. Ask for nothing and
+anyone trades. 3rike Pay asks for one fact, proven, and checks the agent's identity on every answer.
 
-```bash
-# 1. Install dependencies
+## 60-second tour for judges
+
+1. **Check the agent, no app needed.** Open the
+   [badge check](https://agent-registry-mcp.concordium.com/v1/check-badge/JyP9Yd9oX5YxUojmsbb9K). It returns
+   `"badge_valid": true`, `"token_id": 2043` and `"hash_matches_on_chain": true`. The owner account is on
+   [CCDScan](https://testnet.ccdscan.io/?dentity=account&daddress=3RaYBHbwKXTs8WS7bQPHhJkFKkD5hh7Vhv4Uwj893iNJRNE6Ha).
+2. **Open 3rike Pay on [WhatsApp](https://wa.me/2348109379285?text=Hi)** and send `Hi`. Ask to buy a stock, for example
+   `buy 1 usd of rkt`. The bot asks you to prove you're an adult first.
+3. **Send `verify me`.** Open the link (it works for 30 minutes), press **Connect the app**, and approve the request in
+   the Concordium ID app. It shows exactly what is shared: **Over 18 Years Old**. The page and WhatsApp both confirm.
+   You need the Concordium ID app set to testnet, with a testnet identity.
+4. **Ask about a stock**, for example `Tell me about Apple`. Under the answer: `Verified agent · Concordium badge
+   JyP9Yd9oX5YxUojmsbb9K`.
+
+No Concordium ID app to hand? Steps 1 and 4 and the [screenshots](#see-it) need none.
+
+## See it
+
+Every frame below is a screen recording of the live bot and verify page on Concordium testnet, made on 9 December 2026
+on the team's own phone. No mock-ups.
+
+<table>
+  <tr>
+    <td width="25%"><img src=".github/media/gate.jpg" alt="The bot asking for an adult proof before a buy" /><br/><sub><b>Proof first.</b> Asked to buy, the bot asks for an adult proof.</sub></td>
+    <td width="25%"><img src=".github/media/link.jpg" alt="The private verify link" /><br/><sub><b>A private link.</b> Signed, no phone number in it, valid for 30 minutes.</sub></td>
+    <td width="25%"><img src=".github/media/adult.jpg" alt="The verify page" /><br/><sub><b>The verify page.</b> Built on <code>@concordium/verification-web-ui</code>.</sub></td>
+    <td width="25%"><img src=".github/media/approve.jpg" alt="The Concordium ID app asking to share Over 18" /><br/><sub><b>One fact.</b> The app shows what is shared: Over 18 Years Old.</sub></td>
+  </tr>
+  <tr>
+    <td><img src=".github/media/approved.jpg" alt="Verification approved" /><br/><sub><b>Approved.</b> Concordium's verifier checked the proof.</sub></td>
+    <td><img src=".github/media/verified.jpg" alt="The verified message in WhatsApp" /><br/><sub><b>Back in WhatsApp.</b> Verified as an adult, stocks unlocked.</sub></td>
+    <td><img src=".github/media/chart.jpg" alt="A stock chart from the research assistant" /><br/><sub><b>Research.</b> Chart, price and range for RKT.</sub></td>
+    <td><img src=".github/media/badge.jpg" alt="The verified agent line under an answer" /><br/><sub><b>Verified agent.</b> The badge line under the answer, with its sources.</sub></td>
+  </tr>
+  <tr>
+    <td><img src=".github/media/quote.jpg" alt="A quote for a one-cent buy" /><br/><sub><b>A clear quote.</b> What you pay, what you get, the fee, held for 5 minutes.</sub></td>
+    <td><img src=".github/media/bought.jpg" alt="Bought" /><br/><sub><b>Bought.</b> After a typed yes.</sub></td>
+    <td><img src=".github/media/stocks.jpg" alt="My stocks" /><br/><sub><b>My stocks.</b> What you hold and how it's doing.</sub></td>
+    <td></td>
+  </tr>
+</table>
+
+## How it works
+
+```mermaid
+sequenceDiagram
+    autonumber
+    actor U as Person on WhatsApp
+    participant B as 3rike Pay
+    participant W as Verify page
+    participant V as Concordium verifier
+    participant C as Concordium testnet
+    participant I as Concordium ID app
+    participant R as Agent Registry
+
+    U->>B: buy 1 usd of rkt
+    B-->>U: Prove you're an adult first. Send "verify me"
+    U->>B: verify me
+    B-->>U: A signed link, valid for 30 minutes
+    U->>W: Open the link, connect the app
+    W->>B: Ask for a request for this connection
+    B->>V: Create it: birth date on or before today minus 18
+    V->>C: Anchor the request's audit record
+    B->>C: Wait until the record is final, then store the request
+    W->>I: Show the request
+    U->>I: Approve "Over 18 Years Old"
+    I-->>W: Zero-knowledge proof
+    W->>B: The proof
+    B->>V: Check it against the stored request
+    V-->>B: Passed
+    B-->>U: You're verified as an adult. Stocks unlocked
+    U->>B: Tell me about Apple
+    B->>R: check-badge JyP9Yd9oX5YxUojmsbb9K
+    R-->>B: badge_valid
+    B-->>U: The answer, and "Verified agent · Concordium badge"
+```
+
+- **The link names no one.** It carries a user id and an expiry, signed with HMAC-SHA256. Never a phone number.
+- **The server writes the question.** It builds the request and stores it, so the page can't ask for less than an adult
+  proof.
+- **The request is anchored first.** Concordium's verifier records the request on chain, and the server waits until
+  that record is final before the app is asked.
+- **The proof is checked against our copy.** The verifier checks the app's answer against the request stored for that
+  person. A request made for someone else is refused.
+- **We keep one fact.** A row that says the person passed, with its audit record id. WhatsApp confirms once, the first
+  time.
+- **The agent's line is earned.** Before the line is added, the bot asks the registry's `check-badge`. The line appears
+  only when `badge_valid` is true and there are no issues. A valid answer is cached for an hour; an invalid one is
+  asked again after two minutes.
+- **The card is served byte for byte.** The registry stores the SHA-256 of `agent-card.json`, so the card is built the
+  same way every time and carries exactly the block the registry gives for the badge.
+
+## How Concordium is used
+
+| Concordium piece | What 3rike Pay does with it |
+|---|---|
+| **Concordium ID app** | Holds the person's identity and makes the age proof. 3rike Pay never sees the identity. |
+| **Verify and Access** | The verify page (`web/src/verify`, served at `pay.3rike.com/verify`) uses `@concordium/verification-web-ui` to connect to the app over WalletConnect. |
+| **Credential verification service** | `concordium/credential-verification-service:0.1.0` runs next to the API (`docker-compose.yml`, testnet node). It creates the request, anchors its audit record and checks the proof. |
+| **Agent Registry** | The research assistant is token **2043**, owned by account `3RaYBHbw…NJRNE6Ha`, pointing at `https://api-pay.3rike.com/agent-card.json`. |
+| **Verified by Concordium badge** | Badge `JyP9Yd9oX5YxUojmsbb9K`, embedded in the card as an extension and checked through `check-badge` before every "Verified agent" line. |
+
+## Testnet proof
+
+Checked on 9 December 2026.
+
+| What | Where |
+|---|---|
+| Agent owner account | [`3RaYBHbwKXTs8WS7bQPHhJkFKkD5hh7Vhv4Uwj893iNJRNE6Ha`](https://testnet.ccdscan.io/?dentity=account&daddress=3RaYBHbwKXTs8WS7bQPHhJkFKkD5hh7Vhv4Uwj893iNJRNE6Ha) on CCDScan |
+| Registry entry | Token **2043**, status `Active` |
+| Badge check | [`check-badge/JyP9Yd9oX5YxUojmsbb9K`](https://agent-registry-mcp.concordium.com/v1/check-badge/JyP9Yd9oX5YxUojmsbb9K): `badge_valid: true`, all 14 checks true, no issues |
+| Agent card | [`agent-card.json`](https://api-pay.3rike.com/agent-card.json), SHA-256 `f86c26acf813b6dd1cd294d8f4deea9a97e548bdb1ec39880efd89c979b40d44`, the same as `metadata_hash_hex` on chain |
+
+### What has been verified
+
+| Check | Result |
+|---|---|
+| **The full flow on a phone, on testnet**: a buy asked for proof, `verify me`, the link, approval in the Concordium ID app, the WhatsApp confirmation, a research answer with the badge line, a one-cent buy | Passed on 9 December 2026. Recorded in the [demo video](VIDEO_URL) and the [screenshots](#see-it). |
+| **The registry's own check of the agent** | `badge_valid: true`, no issues, and the card's hash matches the one on chain. |
+| **The card we serve against the chain** | The SHA-256 of the live card equals the registry's `metadata_hash_hex`. |
+| **Unit tests for the Concordium code** (23, in `tests/concordium.test.ts` and `tests/concordiumKeyfile.test.ts`) | All pass. They cover links that are tampered with or expired, no phone number in a link, the age claim, the proof checked against our stored request, someone else's request refused, a verifier outage treated as not verified, waiting for the anchor, retries, one WhatsApp confirmation, the badge line only while valid, the card's stable bytes, and the verifier's key file. |
+| **The whole suite** | 1,664 tests in 89 files, all passing (`npm test`). |
+
+## Security model
+
+- **No document or birth date reaches 3rike Pay.** The app proves one fact. The server stores the request, the audit
+  record id and the result.
+- **A link can't be forged, or used after 30 minutes.** It is signed, and the API answers an old or altered link with
+  "This link has expired".
+- **The browser can't lower the bar.** The server builds the request. The page only passes it to the app.
+- **A proof can't be borrowed.** It is checked against the request stored for the person who opened the link.
+- **An outage locks, it doesn't open.** If the verifier can't be reached, the person is not verified, and with the
+  check switched on nobody can buy until it is back.
+- **The bot can't claim a badge it doesn't have.** The line is built from the registry's answer, and it is blank when
+  the badge is invalid or the registry is down.
+- **The verify API is rate limited** to 30 requests a minute.
+
+## Honest limits
+
+- **Testnet only.** The code also takes `CONCORDIUM_NETWORK=mainnet`, but it hasn't been run there.
+- **Verified once, verified for good.** The proof isn't asked for again.
+- **One verifier.** If it is down, nobody can verify, and with the check on, nobody can buy.
+- **A badge is cached for up to an hour.** A badge that stops checking out could still show for up to an hour.
+- **Trying the age check needs the Concordium ID app on testnet**, with a testnet identity.
+- **The assistant gives general information, not advice.** Its card says it is read-only: it never trades for anyone.
+- **Tokenized stocks follow the share's price; they are not the share.** The bot says so in every quote.
+- **The minimum stock order is $0.01 for testing** (`STOCKS_MIN_ORDER_USD` in `config.yaml`).
+- **No outside security review yet.**
+
+## Run it yourself
+
+Requires Node 18+.
+
+```sh
 npm install
-
-# 2. Copy env vars
-cp .env.example .env
-
-# 3. Fill in .env
-#   - DATABASE_URL
-#   - WHATSAPP_* tokens
-#   - AUTORAMP_API_KEY
-#   - REDIS_URL (optional but recommended)
-#   - DRY_RUN=true for testing
-
-# 4. Push DB schema
-npm run db:push:sqlite
-
-# 5. Start dev server
-npm run dev
+cp .env.example .env                     # set DATABASE_URL=file:./prisma/dev.db and RELAY_RECIPIENT=<your Base address>
+npm run db:generate:sqlite && npm run db:push:sqlite
+npm run dev                              # the API
+npm run dev:web                          # the site and the verify page, in a second terminal
+npm test                                 # 1,664 tests
 ```
 
-## Environment Variables
+**The Concordium check.** Set these in `.env`, then start the stack with `docker compose up --build`, which also runs
+the verifier on testnet:
 
-Key env vars (see `.env.example` for full list):
-
-| Variable | Purpose |
-|----------|---------|
-| `DATABASE_URL` | SQLite or Postgres connection string |
-| `WHATSAPP_ACCESS_TOKEN` | Permanent token for WhatsApp Cloud API |
-| `WHATSAPP_PHONE_NUMBER_ID` | WhatsApp phone number ID |
-| `WHATSAPP_BUSINESS_ACCOUNT_ID` | WABA ID |
-| `WHATSAPP_VERIFY_TOKEN` | Webhook verification token |
-| `AUTORAMP_API_KEY` | AutoRamp API key |
-| `REDIS_URL` | Redis connection (e.g. `redis://localhost:6379`) |
-| `DRY_RUN` | `true` to skip real money/DB side effects |
-
-## Webhook Endpoints
-
-| Endpoint | Purpose |
-|----------|---------|
-| `GET /webhook/whatsapp` | WhatsApp webhook verification |
-| `POST /webhook/whatsapp` | Incoming WhatsApp messages/status |
-| `POST /webhook/autoramp` | AutoRamp events |
-| `POST /webhook/flow/kyc` | KYC WhatsApp Flow payload |
-| `POST /webhook/flow/transfer` | Transfer PIN Flow payload |
-
-## Dry-Run Commands
-
-When `DRY_RUN=true`, these commands are active:
-
-- `/dry kyc` — open KYC Flow
-- `/dry send <natural transfer>` — test a transfer, e.g. `/dry send 5k to 1234567890 gtbank`
-- `/dry airtime` — placeholder
-- `/clear` — reset session
-
-## Natural Transfer Examples
-
-Users can type:
-
-```text
-send 5000 naira to 1234567890 gtbank
-transfer 4k to 1234567890 opay
-pay five thousand naira to 1234567890 access bank
+```sh
+CONCORDIUM_KEY_FILE=/abs/path/private.export   # the testnet account key the verifier signs with; setting it switches the check on
+WALLETCONNECT_PROJECT_ID=...                    # for the verify page (free at dashboard.reown.com)
+CONCORDIUM_REQUIRE_FOR_STOCKS=true              # buying needs the proof (config.yaml already sets this)
+CONCORDIUM_AGENT_BADGE=JyP9Yd9oX5YxUojmsbb9K    # shows the verified-agent line while the badge checks out
 ```
 
-The bot extracts amount, 10-digit account number, and bank name, does name enquiry, then sends a Yes/No confirmation.
+`node scripts/concordium-keyfile.js` builds the key file from an exported testnet key. At boot the API logs one line
+saying whether the adult check is on, whether the verifier is healthy, and whether the badge is valid.
 
-## Project Structure
+**With Docker** (API, Redis, Postgres and the verifier): set `DATABASE_URL=postgresql://threerike:threerike@postgres:5432/threerike_pay`
+and `COMPOSE_FILE=docker-compose.yml:docker-compose.local.yml` in `.env`, then `docker compose --profile local-db up --build`.
+The app runs `prisma db push` on boot, so `DATABASE_URL` must point at a database you intend it to change.
 
-```
-src/
-  api/              # Express routes (webhooks, flows, notify)
-  bot/              # Conversation state machine
-  config/           # JSON configs: messages, flows, templates, customMessages
-  services/         # WhatsApp, AutoRamp, database, Redis, sessions
-  utils/            # helpers, flow crypto, pin hashing, message builder
-flows/              # WhatsApp Flow JSON definitions
-prisma/             # Prisma schema
-```
+## Deploy
 
-## Scripts
+- **Website.** Vercel serves `https://3rike.com` and the pay and verify pages, from `vercel.json` at the root, with
+  `PAY_API_URL=https://api-pay.3rike.com`.
+- **API.** On EC2: point `api-pay.3rike.com` at the server, open ports 80 and 443 only, set `.env` (including
+  `PUBLIC_BASE_URL=https://pay.3rike.com` and `API_DOMAIN=api-pay.3rike.com`), then
+  `docker compose --profile edge up -d --build`. Caddy gets the TLS certificates. To release, `git pull` and run the same
+  command.
 
-```bash
-npm run dev             # Start dev server
-npm run typecheck       # TypeScript check
-npm run build           # Build for production
-npm run start           # Run production build
-npm run db:push:sqlite  # Push Prisma schema to SQLite
-```
+## The rest of 3rike Pay
 
-## Important Notes
+- **Money in.** Pay links and top-ups from any chain and token, through [Relay](https://relay.link). Each invoice gets
+  its own deposit address and lands as USDC on Base in the treasury (`src/services/relay.ts`, `cryptoInvoice.ts`).
+- **One balance** in KES, TZS or NGN, and **cash-out to a Nigerian bank account** through AutoRamp
+  (`/cashout 13000 gtbank 0123456789`).
+- **Stocks.** `price of tesla` sends a chart, a buy shows every cost and waits for a typed yes, `my stocks` shows
+  profit and loss, and `watch tesla 3%` sends a price alert (`src/bot/stocks.ts`, `src/services/stock*.ts`).
+- **The research assistant** answers with read-only tools, and every number it states is checked against its sources
+  (`src/services/agent/`, accuracy cases in `evals/`).
+- **KYC for payouts** through Toden, when `TODEN_SECRET_KEY` is set.
 
-- WhatsApp Flow encryption keys can be set via `FLOW_PRIVATE_KEY`, `FLOW_PRIVATE_KEY_BASE64`, or `FLOW_PRIVATE_KEY_PATH`.
-- Flow IDs and template names are configured in `src/config/flows.json` and `src/config/templates.json`.
-- Templates must be approved in Meta Business Manager before use outside the 24h window.
+| Path | What |
+|---|---|
+| `src/services/concordium.ts` | Signed links, the age request, the proof check, the badge check and the agent card |
+| `src/api/concordium.ts` | The verify page's API and `/agent-card.json` |
+| `web/src/verify/` | The verify page, on `@concordium/verification-web-ui` |
+| `scripts/concordium-keyfile.js` | Builds the verifier's key file |
+| `src/bot/`, `src/services/` | The WhatsApp bot, payments, stocks and the assistant |
+| `tests/` | The test suite |
 
-## License
+## What's next
 
-ISC
+- **One naira "add money" journey into stocks**, so a short balance in the buy flow leads straight to a top-up and back.
+- **Say "from ₦1,500"** in the bot and on the landing page, and confirm it with one real $1 trade.
+- **Run the assistant's accuracy cases before each deploy.**
+- **Try voice notes on a real phone.**
+
+## Licence
+
+[MIT](LICENSE). The Geist, Geist Mono and Instrument Serif typefaces in the pictures are under the SIL Open Font License.
