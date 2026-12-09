@@ -9,7 +9,7 @@
 
 stocks:
   # Smallest and largest single order, in USD.
-  STOCKS_MIN_ORDER_USD: 1
+  STOCKS_MIN_ORDER_USD: 0.01
   STOCKS_MAX_ORDER_USD: 500
   # The most a buy may fill below its quote, in basis points (100 = 1%).
   STOCKS_MAX_SLIPPAGE_BPS: 100
