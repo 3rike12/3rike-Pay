@@ -1,6 +1,7 @@
+import { useRef } from "react";
 import { Route, Routes } from "react-router-dom";
-import { Nav } from "@/components/layout/Nav";
-import { Footer } from "@/components/layout/Footer";
+import { SiteFooter, SiteNav } from "@/signal/Chrome";
+import { useScrollFx } from "@/signal/motion";
 import { useLenis } from "@/lib/useLenis";
 import Home from "@/pages/Home";
 import Business from "@/pages/Business";
@@ -8,22 +9,23 @@ import Terms from "@/pages/Terms";
 import Privacy from "@/pages/Privacy";
 import Doc from "@/pages/Doc";
 import NotFound from "@/pages/NotFound";
+import "@/styles/signal.css";
 
 export default function App() {
   useLenis();
+  // One scroll loop drives every [data-fx] element on whichever page is showing.
+  const root = useRef<HTMLDivElement>(null);
+  useScrollFx(root);
 
   return (
-    <>
-      <a
-        href="#main"
-        className="sr-only focus:not-sr-only focus:fixed focus:left-4 focus:top-4 focus:z-[60] focus:bubble-out focus:bg-ink focus:px-4 focus:py-2.5 focus:text-[0.875rem] focus:font-semibold focus:text-paper"
-      >
+    <div className="sg" ref={root}>
+      <a href="#main" className="sg-skip">
         Skip to content
       </a>
 
-      <Nav />
+      <SiteNav />
 
-      <main id="main" className="scroll-mt-24">
+      <main id="main">
         <Routes>
           <Route path="/" element={<Home />} />
           <Route path="/business" element={<Business />} />
@@ -35,7 +37,7 @@ export default function App() {
         </Routes>
       </main>
 
-      <Footer />
-    </>
+      <SiteFooter />
+    </div>
   );
 }
