@@ -197,7 +197,14 @@ function VerifyPage() {
               Check again
             </button>
           )}
-          {step === "waiting" && <p>Open your Concordium ID app and approve the request. It can take a few seconds to show up.</p>}
+          {step === "waiting" && (
+            <>
+              <p>Open your Concordium ID app and approve the request. It can take a few seconds to show up.</p>
+              <a href="concordiumid://" style={{ ...ghost, display: "block", textAlign: "center", textDecoration: "none" }}>
+                Open the Concordium ID app
+              </a>
+            </>
+          )}
           {step === "working" && <p>Checking your proof…</p>}
         </>
       )}
