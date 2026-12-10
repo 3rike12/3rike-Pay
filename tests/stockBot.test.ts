@@ -395,6 +395,22 @@ describe("gifting", () => {
     expect(toldFriend[0][1]).toContain("You got a gift");
   });
 
+  it("a number of shares is gifted as shares, and the confirm shows what it is worth", async () => {
+    held.set(TSLA.address, 4n * ONE);
+    bot = giftBot();
+    await bot.tryHandle(PHONE, NG, "gift 2 shares of tesla to 08099990000");
+    expect(last()).toContain("You give: 2 shares (about USD 824.69)");
+    await bot.handleConfirm(PHONE, NG, session!, "yes");
+    expect(gifts[0]).toMatchObject({ units: 2n * ONE });
+  });
+
+  it("a dollar amount is gifted as its worth, and says how many shares that is", async () => {
+    held.set(TSLA.address, 4n * ONE);
+    bot = giftBot();
+    await bot.tryHandle(PHONE, NG, "gift $100 of tesla to 08099990000");
+    expect(last()).toMatch(/You give: [\d.]+ shares \(about USD [\d.]+\)/);
+  });
+
   it("sends the picture with the gift, naming the sender, or hiding them when anonymous", async () => {
     held.set(TSLA.address, 4n * ONE);
     const cards: any[] = [];

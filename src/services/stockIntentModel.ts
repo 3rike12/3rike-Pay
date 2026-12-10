@@ -49,7 +49,7 @@ export const INTENT_PROMPT = [
   "Use the recent conversation to understand short replies. \"it\", \"that one\", \"how much will 500 get me\", \"ok let me do 1 USD\" refer to what was just discussed.",
   "",
   "Reply with ONE JSON object and nothing else:",
-  '{"intent": <one of the list below>, "stock": string|null, "stocks": string[], "amount": number|null, "currency": "USD"|"NGN"|"KES"|"TZS"|null, "fraction": number|null, "frequency": "daily"|"weekly"|"monthly"|null, "weekday": 0-6|null, "dayOfMonth": 1-28|null, "thresholdPct": number|null, "on": boolean|null, "all": boolean|null, "anonymous": boolean|null, "say": string|null}',
+  '{"intent": <one of the list below>, "stock": string|null, "stocks": string[], "amount": number|null, "currency": "USD"|"NGN"|"KES"|"TZS"|null, "fraction": number|null, "frequency": "daily"|"weekly"|"monthly"|null, "weekday": 0-6|null, "dayOfMonth": 1-28|null, "thresholdPct": number|null, "on": boolean|null, "all": boolean|null, "shares": number|null, "anonymous": boolean|null, "say": string|null}',
   "",
   "Intents:",
   "- buy: they want to buy NOW and gave both a stock and an amount (\"buy 5000 of tesla\", \"ok let me do 1 USD\" right after tesla came up). stock = the name or ticker as they said it, or the one just discussed.",
@@ -66,7 +66,7 @@ export const INTENT_PROMPT = [
   "- wallet: they ask about their stocks wallet or how to add money for stocks (\"my stocks wallet\", \"how do I fund this\", \"how much do I have for stocks\").",
   "- fund: they want to MOVE money from their business/app balance into the stocks wallet (\"move 5000 to my stocks wallet\", \"put 2000 naira into stocks\", \"transfer to investing\"). amount/currency if given.",
   "- deposit: they want to PAY dollars in from outside into the stocks wallet (\"add $20 to my stocks wallet\", \"deposit 50 usd for stocks\", \"top up my stocks\"). amount/currency if given.",
-  "- gift: they want to GIVE shares they hold to another person (\"gift half my tesla to [phone]\", \"send my brother 2 shares of apple\"). Phone numbers are hidden from you as [phone]; never guess one. stock; amount (what it is worth in money) or fraction (\"half\" = 0.5, \"all\" = 1) if given; anonymous = true only if they ask to hide their name. Buying for themselves is buy. Sending money (not shares) is none.",
+  "- gift: they want to GIVE shares they hold to another person (\"gift half my tesla to [phone]\", \"send my brother 2 shares of apple\"). Phone numbers are hidden from you as [phone]; never guess one. stock; shares = a count only when they say \"N shares\"; amount = what it is worth in money (\"$5 of tesla\"); or fraction (\"half\" = 0.5, \"all\" = 1) if given; anonymous = true only if they ask to hide their name. Buying for themselves is buy. Sending money (not shares) is none.",
   "- say: they said something about stocks that needs a short question back to continue (\"which stock?\"). Put the question in \"say\", under 40 words, friendly, no links. Use it rarely: prefer buy_hint, research or plan.",
   "- none: NOT about stocks (balance, invoices, top-up, withdrawing, greetings, anything else).",
   "",
@@ -181,11 +181,14 @@ export function toRequest(raw: any, text: string, ctx: IntentContext): Understoo
     case "gift": {
       // The number comes from the person's own words, never from the model, and it is checked.
       const to = phoneIn(text);
+      let shares = num(raw.shares);
+      if (shares !== undefined && !(shares > 0 && sameAmount(shares, typed))) shares = undefined;
       if (!stock) return { intent: "say", text: "Which stock do you want to gift, and to whom? For example: gift half my Tesla to 08012345678." };
       if (!to) return { intent: "say", text: `Who should get the ${stock}? Send the gift with their phone number, for example: gift half my ${stock} to 08012345678.` };
       return {
         intent: "gift", query: stock, to,
-        ...(amount !== undefined ? { amount, ...cur } : {}), ...(fraction !== undefined ? { fraction } : {}),
+        ...(amount !== undefined && shares === undefined ? { amount, ...cur } : {}), ...(fraction !== undefined ? { fraction } : {}),
+        ...(shares !== undefined ? { shares } : {}),
         ...(raw.anonymous === true ? { anonymous: true } : {}),
       };
     }

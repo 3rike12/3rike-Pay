@@ -40,7 +40,7 @@ export type StockRequest =
   /** The friend tapped "My gift" on the gift message: welcome them and show what they hold. */
   | { intent: "gift_welcome" }
   /** "gift half my Tesla to 08012345678": give shares to another person on 3riKE. */
-  | { intent: "gift"; query: string; to: string; amount?: number; currency?: NamedCurrency; fraction?: number; anonymous?: boolean }
+  | { intent: "gift"; query: string; to: string; amount?: number; currency?: NamedCurrency; fraction?: number; /** "2 shares": a number of shares, not money. */ shares?: number; anonymous?: boolean }
   /** A question that needs the research assistant. `queries` are the stocks named, in the person's words. */
   | { intent: "research"; question: string; queries: string[] }
   /** "I have 5000 a week, what should I buy?": a budget and no particular stock. */
@@ -276,9 +276,13 @@ export function parseGiftRequest(input: string): Extract<StockRequest, { intent:
   const thing = m[2];
   // "send" and "transfer" also mean money and invoices, so they only count when it is plainly about shares.
   if ((verb === "send" || verb === "transfer") && !/\b(shares?|stocks?|of)\b/i.test(thing)) return null;
-  const { text: noCurrency, currency } = takeCurrency(thing);
-  const fraction = /\b(all|everything|entire|whole)\b/i.test(noCurrency) ? 1 : /\bhalf\b/i.test(noCurrency) ? 0.5 : /\bquarter\b/i.test(noCurrency) ? 0.25 : undefined;
-  const { text: rest, amount } = fraction ? { text: noCurrency, amount: undefined } : takeAmount(noCurrency);
+  const { text: noCurrency0, currency } = takeCurrency(thing);
+  // "2 shares of tesla": a number of shares. Anything else with a number ("$5 of tesla", "0.01 rkt") is money's worth.
+  const sharesMatch = noCurrency0.match(/(\d+(?:\.\d+)?)\s*shares?\b/i);
+  const shares = sharesMatch ? Number(sharesMatch[1]) : undefined;
+  const noCurrency = sharesMatch ? noCurrency0.replace(sharesMatch[0], " ") : noCurrency0;
+  const fraction = shares !== undefined ? undefined : /\b(all|everything|entire|whole)\b/i.test(noCurrency) ? 1 : /\bhalf\b/i.test(noCurrency) ? 0.5 : /\bquarter\b/i.test(noCurrency) ? 0.25 : undefined;
+  const { text: rest, amount } = fraction !== undefined || shares !== undefined ? { text: noCurrency, amount: undefined } : takeAmount(noCurrency);
   const query = cleanQuery(rest.replace(/\b(all|everything|entire|whole|half|quarter|my|of|worth|some|a|the|shares?|stocks?|in)\b/gi, " "));
   if (!query || notAStock(query)) return null;
   return {
@@ -287,6 +291,7 @@ export function parseGiftRequest(input: string): Extract<StockRequest, { intent:
     to: m[3].replace(/[\s-]/g, ""),
     ...(amount !== undefined ? { amount, ...(currency ? { currency } : {}) } : {}),
     ...(fraction !== undefined ? { fraction } : {}),
+    ...(shares !== undefined && shares > 0 ? { shares } : {}),
     ...(anonymous ? { anonymous: true } : {}),
   };
 }

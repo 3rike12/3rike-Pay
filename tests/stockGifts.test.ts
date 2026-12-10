@@ -129,3 +129,15 @@ describe("the logo on the gift card", () => {
     expect(png.subarray(0, 4).toString("hex")).toBe("89504e47");
   });
 });
+
+describe("shares or dollars", () => {
+  it("\"2 shares\" is a count of shares, not money", () => {
+    expect(parseGiftRequest("gift 2 shares of tesla to 08012345678")).toEqual({ intent: "gift", query: "tesla", to: "08012345678", shares: 2 });
+    expect(parseGiftRequest("send 0.5 shares of apple to 08012345678")).toMatchObject({ query: "apple", shares: 0.5 });
+  });
+  it("a bare number or a dollar sign is what it is worth", () => {
+    expect(parseGiftRequest("Gift 0.01rkt to 08033069673")).toMatchObject({ query: "rkt", amount: 0.01 });
+    expect(parseGiftRequest("gift $5 of nvidia to 08012345678")).toMatchObject({ query: "nvidia", amount: 5, currency: "USD" });
+    expect(parseGiftRequest("gift 5 shares of nvidia to 08012345678")).not.toHaveProperty("amount");
+  });
+});

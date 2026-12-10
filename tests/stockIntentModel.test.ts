@@ -80,3 +80,12 @@ describe("gifts read by the model", () => {
     expect(msg).not.toMatch(/0801|0809876/);
   });
 });
+
+describe("gift shares or money, from the model", () => {
+  it("keeps a count of shares and drops a money amount that is really the same number", () => {
+    expect(toRequest({ intent: "gift", stock: "tesla", shares: 2, amount: 2 }, "gift 2 shares of tesla to 08012345678", ctx)).toEqual({ intent: "gift", query: "tesla", to: "08012345678", shares: 2 });
+  });
+  it("ignores a share count the person never typed", () => {
+    expect(toRequest({ intent: "gift", stock: "tesla", shares: 7 }, "gift tesla to 08012345678", ctx)).toEqual({ intent: "gift", query: "tesla", to: "08012345678" });
+  });
+});
