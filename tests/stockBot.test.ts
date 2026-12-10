@@ -429,6 +429,24 @@ describe("gifting", () => {
     expect(told[0]).toContain("You got a gift");
   });
 
+  it("tapping My gift welcomes them and shows what they hold", async () => {
+    held.set(TSLA.address, 2n * ONE);
+    bot = giftBot();
+    await bot.tryHandle(PHONE, NG, "My gift");
+    const all = sent.join("\n---\n");
+    expect(all).toContain("Got it!");
+    expect(all).toContain("Your gift has landed");
+    expect(all).toContain("TSLA");
+    expect(all).toContain("Ask me anything about stocks");
+  });
+
+  it("tapping My gift with nothing held yet still says hello", async () => {
+    bot = giftBot();
+    await bot.tryHandle(PHONE, NG, "My gift");
+    expect(last()).toContain("Welcome to 3riKE");
+    expect(last()).toContain("price of Tesla");
+  });
+
   it("says so when nobody on 3riKE has that number", async () => {
     held.set(TSLA.address, 4n * ONE);
     bot = giftBot();

@@ -2,7 +2,7 @@ import { describe, it, expect, vi } from "vitest";
 
 vi.mock("@/config", () => ({ config: { logLevel: "silent" } }));
 
-import { parseStockRequest } from "@/utils/stockNlu";
+import { parseStockRequest, parseGiftWelcome } from "@/utils/stockNlu";
 
 const buy = (query: string, amount: number, currency?: string) => ({ intent: "buy", query, amount, ...(currency ? { currency } : {}) });
 
@@ -327,8 +327,10 @@ describe("everyday and Pidgin phrasings", () => {
 });
 
 describe("the gift button's label", () => {
-  it("\"my gift\" shows what they hold", () => {
-    expect(parseStockRequest("my gift")).toEqual({ intent: "holdings" });
-    expect(parseStockRequest("My gifts")).toEqual({ intent: "holdings" });
+  it("\"my gift\" and \"claim my gift\" are the welcome, nothing else is", () => {
+    expect(parseGiftWelcome("My gift")).toEqual({ intent: "gift_welcome" });
+    expect(parseGiftWelcome("claim my gift")).toEqual({ intent: "gift_welcome" });
+    expect(parseGiftWelcome("my gift is bigger than yours")).toBeNull();
+    expect(parseGiftWelcome("gift my tesla")).toBeNull();
   });
 });

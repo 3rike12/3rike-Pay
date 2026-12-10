@@ -1,5 +1,5 @@
 import type { IntentEngine, Turn } from "@/services/stockIntentModel";
-import { parseStockRequest, parseGiftRequest, parseBareAmount, type StockRequest, type NamedCurrency } from "@/utils/stockNlu";
+import { parseStockRequest, parseGiftRequest, parseGiftWelcome, parseBareAmount, type StockRequest, type NamedCurrency } from "@/utils/stockNlu";
 import { parseStockRequestSmart, looksLikeFollowUp, refersBack, isInterjection, mentionsStocks } from "@/nlp/stockIntents";
 import { findStock, knownStockWords, type StockToken } from "@/services/stocks";
 import { createLogger } from "@/utils/logger";
@@ -628,7 +628,7 @@ export function createStockBot(deps: StockBotDeps) {
 
   async function handleOne(phone: string, user: any, text: string): Promise<boolean> {
     // A gift to a phone number is read by pattern first: it is exact, and the model might take it for a sale.
-    let req: StockRequest | null | undefined = parseGiftRequest(text) ?? undefined;
+    let req: StockRequest | null | undefined = parseGiftRequest(text) ?? parseGiftWelcome(text) ?? undefined;
     if (req === undefined && deps.understand && text) {
       const addr = deps.recent.get(user.id);
       const held = await deps.positions.list(user.id).catch(() => [] as Array<{ tokenAddress: string }>);
@@ -673,6 +673,18 @@ export function createStockBot(deps: StockBotDeps) {
       case "holdings":
         await holdings(phone, user, stocks);
         return true;
+      case "gift_welcome": {
+        // They tapped "My gift": this reply opens the chat with us, so say hello and show what they hold.
+        const held = await deps.positions.list(user.id).catch(() => []);
+        if (held.length === 0) {
+          await say(phone, "🎁 *Got it!* Welcome to 3riKE.\n\nYour gift will show up under *my stocks* as soon as it arrives. Meanwhile, ask me about any stock, like *price of Tesla*.");
+          return true;
+        }
+        await say(phone, "🎁 *Got it!* Your gift has landed. Welcome to 3riKE.\n\nHere's what you hold:");
+        await holdings(phone, user, stocks);
+        await say(phone, "Ask me anything about stocks, like *price of Tesla*, *buy $5 of Nvidia*, or *gift half my Tesla to 0801…*. Send *help* any time to see what I can do.");
+        return true;
+      }
       case "quote": {
         const token = await resolve(phone, stocks, req.query, user.id);
         if (token) await quote(phone, token);

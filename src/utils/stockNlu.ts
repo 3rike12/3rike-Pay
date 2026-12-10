@@ -37,6 +37,8 @@ export type StockRequest =
   | { intent: "recurring_buy"; query: string; amount: number; currency?: NamedCurrency; schedule: Schedule }
   | { intent: "sell"; query: string; amount?: number; currency?: NamedCurrency; fraction?: number }
   | { intent: "holdings" }
+  /** The friend tapped "My gift" on the gift message: welcome them and show what they hold. */
+  | { intent: "gift_welcome" }
   /** "gift half my Tesla to 08012345678": give shares to another person on 3riKE. */
   | { intent: "gift"; query: string; to: string; amount?: number; currency?: NamedCurrency; fraction?: number; anonymous?: boolean }
   /** A question that needs the research assistant. `queries` are the stocks named, in the person's words. */
@@ -238,6 +240,11 @@ const SELL = /\b(sell|selling|dump|exit)\b|\bcash ?out\b|\boffload\b/i;
  * The stock named is returned as the person's own words (`query`), for the
  * caller to resolve.
  */
+/** The label of the gift message's button, as it comes back when tapped (or typed). */
+export function parseGiftWelcome(input: string): Extract<StockRequest, { intent: "gift_welcome" }> | null {
+  return /^\s*(?:my gifts?|claim (?:my )?gifts?)\s*[.!]?\s*$/i.test(input || "") ? { intent: "gift_welcome" } : null;
+}
+
 const GIFT_RE = /^(?:(?:please|pls|abeg|oya|can you|i want to|i wanna|let me)\s+)*(gift|give|send|transfer)\s+(.+?)\s+(?:to|for)\s+(\+?\d[\d\s-]{6,18}\d)\s*[.!]?$/i;
 
 /** "gift half my Tesla to 08012345678", "give 2 shares of Apple to +2348012345678". Null when it is not a gift of a stock. */
