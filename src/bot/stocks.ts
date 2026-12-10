@@ -65,6 +65,8 @@ export interface PendingStockOrder {
   /** gift: who receives it. */
   toUserId?: string;
   toPhone?: string;
+  /** gift: that number is not on 3riKE yet, so the shares are held for it. */
+  newMember?: boolean;
   /** gift: the sender chose not to be named. */
   anonymous?: boolean;
   expiresAt: number;
@@ -110,6 +112,8 @@ export interface StockBotDeps {
   gift?: {
     findUser(phone: string): Promise<{ id: string; phone: string } | null>;
     give(p: { reference: string; fromUserId: string; toUserId: string; tokenAddress: string; units: bigint }): Promise<unknown>;
+    /** Keep shares for a number that is not on 3riKE yet. Throws an error named GiftRefused (with a message for the person) over the daily limit. */
+    hold?(p: { reference: string; fromUserId: string; toPhone: string; tokenAddress: string; units: bigint; anonymous: boolean; senderName: string | null }): Promise<unknown>;
   };
   orders: {
     previewBuy(p: { token: StockToken; cashAmount: number; currency: string }): Promise<BuyPreview>;
@@ -180,12 +184,12 @@ const userSafe = (error: unknown, fallback: string) => (error instanceof OrderRe
 const YES = /^(y|yes|yep|yeah|confirm|ok|okay|sure|do it|go ahead|proceed)[.!]*$/i;
 const NO = /^(n|no|nope|cancel|stop|abort|never ?mind|dont|don't)[.!]*$/i;
 
-const sharesText = (units: bigint, t: Pick<StockToken, "decimals" | "multiplier">) => {
+export const sharesText = (units: bigint, t: Pick<StockToken, "decimals" | "multiplier">) => {
   const n = (Number(units) / 10 ** t.decimals) * t.multiplier;
   return n >= 100 ? n.toFixed(2) : n.toFixed(4).replace(/\.?0+$/, "") || "0";
 };
 const exampleAmount = (currency: string) => (currency === "NGN" ? "5000" : currency === "KES" ? "1000" : currency === "TZS" ? "10000" : "20");
-const label = (t: StockToken) => `${t.name} (${t.ticker})`;
+export const label = (t: StockToken) => `${t.name} (${t.ticker})`;
 const FINE_PRINT = "_A tokenized stock follows the real share's price. It isn't the share itself._";
 
 export function createStockBot(deps: StockBotDeps) {
@@ -443,9 +447,11 @@ export function createStockBot(deps: StockBotDeps) {
     const currency = deps.currencyFor(user);
     const held = await deps.positions.get(user.id, token.address);
     if (held <= 0n) return say(phone, `You don't hold any ${token.ticker}.`);
-    const to = await deps.gift.findUser(req.to).catch(() => null);
-    if (!to) return say(phone, "I couldn't find anyone on 3riKE with that number. Ask them to message the bot first, then try again.");
-    if (to.id === user.id) return say(phone, "That's your own number.");
+    const found = await deps.gift.findUser(req.to).catch(() => null);
+    // Not on 3riKE yet: the gift is held for that number and they are messaged (only if holding is available).
+    if (!found && !deps.gift.hold) return say(phone, "I couldn't find anyone on 3riKE with that number. Ask them to message the bot first, then try again.");
+    const to = found ?? { id: "", phone: req.to };
+    if (found && to.id === user.id) return say(phone, "That's your own number.");
 
     let units: bigint;
     let note = "";
@@ -467,8 +473,8 @@ export function createStockBot(deps: StockBotDeps) {
 
     return propose(
       phone, user,
-      { id: deps.newId(), kind: "gift", token, currency, units: units.toString(), toUserId: to.id, toPhone: to.phone, ...(req.anonymous ? { anonymous: true } : {}), expiresAt: deps.now() + CONFIRM_TTL_MS },
-      `*Gift ${label(token)}* 🎁\n\nYou give: ${sharesText(units, token)} shares\nTo: *${to.phone}*\n\n⚠️ Check that number. It arrives straight away and can't be taken back.\n${req.anonymous ? "They won't see your name." : "They'll see your name. To stay hidden, send it again with *anonymously* at the end."}${note}`
+      { id: deps.newId(), kind: "gift", token, currency, units: units.toString(), toUserId: found ? to.id : undefined, toPhone: to.phone, ...(found ? {} : { newMember: true }), ...(req.anonymous ? { anonymous: true } : {}), expiresAt: deps.now() + CONFIRM_TTL_MS },
+      `*Gift ${label(token)}* 🎁\n\nYou give: ${sharesText(units, token)} shares\nTo: *${to.phone}*\n\n⚠️ Check that number. ${found ? "It arrives straight away and can't be taken back." : "It can't be taken back once they claim it."}${found ? "" : "\n\n📩 That number isn't on 3riKE yet. We'll message them so they can claim it. If they haven't within 30 days, the shares come back to you."}\n${req.anonymous ? "They won't see your name." : "They'll see your name. To stay hidden, send it again with *anonymously* at the end."}${note}`
     );
   }
 
@@ -891,7 +897,32 @@ export function createStockBot(deps: StockBotDeps) {
     }
   }
 
+  /** A gift for a number not on 3riKE: hold the shares, then message that number (the template, since they have never written to us). */
+  async function confirmNewMemberGift(phone: string, user: any, pending: PendingStockOrder, reference: string) {
+    if (!deps.gift?.hold || !pending.toPhone || !pending.units) return say(phone, "Gifting isn't available right now.");
+    const units = BigInt(pending.units);
+    try {
+      await deps.gift.hold({ reference, fromUserId: user.id, toPhone: pending.toPhone, tokenAddress: pending.token.address, units, anonymous: !!pending.anonymous, senderName: user.name ? String(user.name) : null });
+    } catch (error) {
+      if ((error as any)?.name === "GiftRefused") return say(phone, (error as Error).message);
+      if (/Insufficient/i.test(String((error as Error)?.message))) return say(phone, `You no longer hold that much ${pending.token.ticker}, so nothing was sent.`);
+      return say(phone, userSafe(error, "Something went wrong with that gift. If your shares moved, they are held safely and will be sorted automatically. Send *my stocks* to check."));
+    }
+    const shares = sharesText(units, pending.token);
+    const from = pending.anonymous ? null : user.name ? String(user.name) : "A friend on 3riKE";
+    const caption = `🎁 *You got a gift!*\n\n${from ?? "Someone"} gave you ${shares} shares of ${label(pending.token)} on 3riKE.\n\nSend *my gift* to claim it.`;
+    const card = { from, shares, ticker: pending.token.ticker, company: pending.token.name, iconUrl: pending.token.iconUrl ?? null };
+    const told = deps.giftCard ? await deps.giftCard(pending.toPhone, card, caption).catch(() => false) : false;
+    return say(
+      phone,
+      told
+        ? `*Gifted* 🎁\n\n${shares} shares of ${label(pending.token)} are waiting for ${pending.toPhone}. They aren't on 3riKE yet, so we've messaged them to claim it. If nobody claims it in 30 days, it comes back to you.`
+        : `*Gift held* 🎁\n\n${shares} shares of ${label(pending.token)} are waiting for ${pending.toPhone}. We couldn't message them just now. Ask them to message 3riKE Pay and send *my gift*. If nobody claims it in 30 days, it comes back to you.`
+    );
+  }
+
   async function confirmGift(phone: string, user: any, pending: PendingStockOrder, reference: string) {
+    if (pending.newMember) return confirmNewMemberGift(phone, user, pending, reference);
     if (!deps.gift || !pending.toUserId || !pending.units) return say(phone, "Gifting isn't available right now.");
     try {
       await deps.gift.give({ reference, fromUserId: user.id, toUserId: pending.toUserId, tokenAddress: pending.token.address, units: BigInt(pending.units) });

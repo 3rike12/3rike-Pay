@@ -35,10 +35,12 @@ import { getOrCreateVerificationSession, markKycPending } from "@/services/kyc";
 import { requestWithdrawal, scheduleWithdrawalVerification } from "@/services/withdrawal";
 import { checkLimits } from "@/rails/limits";
 import { randomUUID } from "crypto";
-import { createStockBot } from "@/bot/stocks";
+import { createStockBot, label, sharesText } from "@/bot/stocks";
+import { parseGiftWelcome } from "@/utils/stockNlu";
 import { findUserByPhone, giftShares } from "@/services/stockGifts";
 import { loadLogo, renderGiftCard } from "@/services/giftCard";
 import { deliverGiftCard } from "@/services/giftDelivery";
+import { claimPendingGifts, holdGift, type SettledGift } from "@/services/pendingGifts";
 import { fetchStockInfo, renderChartPng, chartCaption } from "@/services/stockChart";
 import { prismaWatchStore } from "@/services/stockWatch";
 import { prismaBriefStore } from "@/services/stockBrief";
@@ -193,7 +195,7 @@ const stockBot = createStockBot({
   wallet: { previewFund, fund: fundStockWallet },
   deposit: (phone, user, usd) => issueTopUp(phone, user, usd, STOCK_CURRENCY),
   orders: stockOrders,
-  gift: { findUser: findUserByPhone, give: giftShares },
+  gift: { findUser: findUserByPhone, give: giftShares, hold: holdGift },
   // Free-form picture within a day of their last message to us, the approved template otherwise (first-timers).
   giftCard: async (phone, card, caption) =>
     deliverGiftCard(whatsapp, {
@@ -1327,6 +1329,17 @@ if (!config.features.legacyBanking) {
 // Main conversation handler
 // ============================================
 
+/** "You got a gift!" for each gift that has just been handed to them. */
+async function announceGifts(phone: string, gifts: SettledGift[]) {
+  const stocks = await getStocks().catch(() => []);
+  for (const g of gifts) {
+    const token = stocks.find((s) => s.address === g.tokenAddress);
+    const what = token ? `${sharesText(g.units, token)} shares of ${label(token)}` : "some shares";
+    const from = g.anonymous ? "Someone" : g.senderName || "A friend on 3riKE";
+    await whatsapp.sendTextMessage(phone, `🎁 *You got a gift!*\n\n${from} gave you ${what}. Send *my stocks* to see it.`).catch(() => null);
+  }
+}
+
 export async function handleMessage(
   phone: string,
   name: string,
@@ -1335,6 +1348,13 @@ export async function handleMessage(
   listReply?: { id: string; title: string; description: string }
 ) {
   const user = await findOrCreateUser(phone, name);
+  // Gifts waiting for this number are handed over the moment they write to us.
+  const arrived = await claimPendingGifts(user);
+  if (arrived.length) {
+    // Tapping "My gift" is answered with the welcome (which shows what they hold), so it needs no separate note.
+    if (parseGiftWelcome(messageText)) return stockBot.tryHandle(phone, user, messageText);
+    await announceGifts(phone, arrived);
+  }
   const session = await getSession(user.id);
   const state = session.state;
   const flowData = (session.flowData as FlowData) || {};

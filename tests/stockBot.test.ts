@@ -447,6 +447,60 @@ describe("gifting", () => {
     expect(last()).toContain("price of Tesla");
   });
 
+  describe("to a number that is not on 3riKE yet", () => {
+    const held_: any[] = [];
+    const cards: any[] = [];
+    const make = (over: Partial<StockBotDeps> = {}) =>
+      makeBot({
+        send: async (_p, t) => void sent.push(t),
+        gift: {
+          findUser: async () => null,
+          give: async () => undefined,
+          hold: async (p) => void held_.push(p),
+        },
+        giftCard: async (p, card, caption) => (cards.push({ p, card, caption }), true),
+        ...over,
+      });
+
+    it("shows that they will be messaged, and YES holds the gift and sends the message", async () => {
+      held.set(TSLA.address, 4n * ONE);
+      held_.length = 0;
+      cards.length = 0;
+      bot = make();
+      await bot.tryHandle(PHONE, { ...NG, name: "Chibuikem" }, "gift half my tesla to 08033059673");
+      expect(last()).toContain("*08033059673*");
+      expect(last()).toContain("isn't on 3riKE yet");
+      await bot.handleConfirm(PHONE, { ...NG, name: "Chibuikem" }, session!, "yes");
+      expect(held_[0]).toMatchObject({ toPhone: "08033059673", units: 2n * ONE, anonymous: false, senderName: "Chibuikem" });
+      expect(cards[0].p).toBe("08033059673");
+      expect(cards[0].caption).toContain("Chibuikem gave you");
+      expect(last()).toContain("we've messaged them");
+    });
+
+    it("tells the sender when the message could not be sent, and that the gift is kept", async () => {
+      held.set(TSLA.address, 4n * ONE);
+      bot = make({ giftCard: async () => false });
+      await bot.tryHandle(PHONE, NG, "gift half my tesla to 08033059673 anonymously");
+      await bot.handleConfirm(PHONE, NG, session!, "yes");
+      expect(last()).toContain("*Gift held*");
+      expect(last()).toContain("my gift");
+    });
+
+    it("says the daily limit in plain words", async () => {
+      held.set(TSLA.address, 4n * ONE);
+      bot = make({
+        gift: {
+          findUser: async () => null,
+          give: async () => undefined,
+          hold: async () => { throw Object.assign(new Error("You can gift to 5 new people a day. Please try again tomorrow."), { name: "GiftRefused" }); },
+        },
+      });
+      await bot.tryHandle(PHONE, NG, "gift half my tesla to 08033059673");
+      await bot.handleConfirm(PHONE, NG, session!, "yes");
+      expect(last()).toContain("5 new people a day");
+    });
+  });
+
   it("says so when nobody on 3riKE has that number", async () => {
     held.set(TSLA.address, 4n * ONE);
     bot = giftBot();
