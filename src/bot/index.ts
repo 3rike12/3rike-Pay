@@ -200,7 +200,7 @@ const stockBot = createStockBot({
       phone,
       png: renderGiftCard({ ...card, logo: await loadLogo(card.iconUrl) }),
       caption,
-      templateName: process.env.WHATSAPP_GIFT_TEMPLATE || "stock_gift",
+      templateName: process.env.WHATSAPP_GIFT_TEMPLATE || "gift_stocks_new_members",
       templateParams: [card.from ?? "Someone", card.shares, card.company],
     }),
   positions,
