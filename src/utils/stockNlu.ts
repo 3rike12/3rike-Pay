@@ -245,6 +245,21 @@ export function parseGiftWelcome(input: string): Extract<StockRequest, { intent:
   return /^\s*(?:my gifts?|claim (?:my )?gifts?)\s*[.!]?\s*$/i.test(input || "") ? { intent: "gift_welcome" } : null;
 }
 
+// Many ways to ask what they hold: "what am I holding", "do I own any tesla", "how many shares do I have",
+// "what did I buy", "show everything I own". Never a buy or a sell, and never "what should I buy".
+const HOLDINGS_RE = new RegExp(
+  [
+    String.raw`\b(?:what|which)\b.{0,25}\b(?:am i|do i|have i|i am|i'?m|i)\b.{0,12}\b(?:hold(?:ing)?|own(?:ing)?|have|got|bought|purchased|invested)\b`,
+    String.raw`\bwhat\b.{0,12}\b(?:did|have) i\b.{0,12}\b(?:buy|bought|purchase[d]?)\b`,
+    String.raw`\bhow (?:many|much)\b.{0,25}\b(?:shares?|stocks?)\b.{0,25}\b(?:do i|have i|am i|i)\b.{0,10}\b(?:have|own|hold|holding|got)\b`,
+    String.raw`\bhow much\b.{0,12}\b(?:do i|have i)\b.{0,8}\b(?:have|own|hold)\b.{0,12}\b(?:in|of)\b`,
+    String.raw`\b(?:do i|am i)\b.{0,12}\b(?:own|hold|holding|have)\b.{0,20}\b(?:any|a |some|stocks?|shares?|anything)\b`,
+    String.raw`\b(?:stocks?|shares?|holdings?|portfolio|investments?)\b.{0,10}\b(?:i own|i hold|i have|i'?m holding|i currently (?:own|hold|have))\b`,
+    String.raw`\b(?:show|list|see|view|check|tell)\b.{0,15}\b(?:me )?(?:everything|all|what)\b.{0,12}\b(?:i own|i hold|i have|i'?m holding)\b`,
+  ].join("|"),
+  "i"
+);
+
 const GIFT_RE = /^(?:(?:please|pls|abeg|oya|can you|i want to|i wanna|let me)\s+)*(gift|give|send|transfer)\s+(.+?)\s+(?:to|for)\s+(\+?\d[\d\s-]{6,18}\d)\s*[.!]?$/i;
 
 /** "gift half my Tesla to 08012345678", "give 2 shares of Apple to +2348012345678". Null when it is not a gift of a stock. */
@@ -324,8 +339,11 @@ export function parseStockRequest(input: string): StockRequest | null {
   // A question that needs thinking about, not looking up.
   if (RESEARCH_RE.test(lower)) return { intent: "research", question: text, queries: researchQueries(lower) };
 
+  // "what did I buy", "what have I bought": about the past, so the word "buy" must not make it an order.
+  if (/\bwhat\b.{0,12}\b(?:did|have) i\b.{0,12}\b(?:buy|bought|purchase[d]?)\b/.test(lower) && !SELL.test(lower)) return { intent: "holdings" };
+
   // What do I own.
-  if (!SELL.test(lower) && !BUY.test(lower) && /\b(my (stocks?|gifts?|portfolio|holdings|shares|investments?)|portfolio|holdings|what (do i|stocks do i) (own|have|hold)|wetin i (get|own|hold)|how (is|are|my) (my )?(money|stocks?|portfolio|investments?|shares)( is| are| dey| doing)*|how much (have i|did i|i have) (made|make|gained|lost|earned)|am i (in )?(profit|loss|up|down)|(what\W?s |show )?my (profit|gains?|returns?|p ?(&|and) ?l|pnl))\b/.test(lower)) {
+  if (!SELL.test(lower) && !BUY.test(lower) && ((HOLDINGS_RE.test(lower) && !/\b(wallet|balance|purse|bank|account)\b/.test(lower)) || /\b(my (stocks?|gifts?|portfolio|holdings|shares|investments?)|portfolio|holdings|what (do i|stocks do i) (own|have|hold)|wetin i (get|own|hold)|how (is|are|my) (my )?(money|stocks?|portfolio|investments?|shares)( is| are| dey| doing)*|how much (have i|did i|i have) (made|make|gained|lost|earned)|am i (in )?(profit|loss|up|down)|(what\W?s |show )?my (profit|gains?|returns?|p ?(&|and) ?l|pnl))\b/.test(lower))) {
     return { intent: "holdings" };
   }
 

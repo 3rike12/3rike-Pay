@@ -56,7 +56,7 @@ export const INTENT_PROMPT = [
   "- recurring_buy: the same on a schedule (\"2000 of apple every friday\"). Set frequency (and weekday, 0 = Sunday, or dayOfMonth).",
   "- sell: they want to sell. amount (money) or fraction (0 to 1; \"half\" = 0.5, \"all\" = 1) if given.",
   "- buy_hint / sell_hint: they want to buy/sell but the stock or the amount is missing. Set stock if they named one.",
-  "- holdings: what they own. list: what stocks exist.",
+  "- holdings: anything about what THEY own or hold, however it is worded (\"what am I holding\", \"do I own any tesla\", \"how many shares do I have\", \"what did I buy\", \"show everything I own\", \"my stocks\"). list: what stocks exist.",
   "- quote: ONLY a bare price lookup (\"price of tesla\", \"tesla price\"). stock = name. \"How is X looking/doing\", \"what about X\" or \"how are the X stocks\" are research, not quote.",
   "- research: any question about a stock or the market, including \"how much will 500 naira get me in tesla\", \"why is it up\", \"is it a good time\", comparisons. stocks = every stock named, or empty if none (it then means the one just discussed).",
   "- plan: they want ideas or a suggestion for what to buy, with or without a budget (\"analyze my purse and suggest\", \"I have 5000 a week\"). amount/currency/frequency = their budget if stated.",
