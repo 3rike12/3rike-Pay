@@ -41,7 +41,7 @@ export interface IntentContext {
 export type Understood = StockRequest | null | undefined;
 export type IntentEngine = (text: string, ctx: IntentContext) => Promise<Understood>;
 
-const INTENTS = ["buy", "recurring_buy", "sell", "holdings", "research", "plan", "stocks_help", "buy_hint", "sell_hint", "quote", "watch", "unwatch", "watchlist", "brief", "list", "wallet", "fund", "deposit", "say", "none"] as const;
+const INTENTS = ["buy", "recurring_buy", "sell", "holdings", "research", "plan", "stocks_help", "buy_hint", "sell_hint", "quote", "watch", "unwatch", "watchlist", "brief", "list", "wallet", "fund", "deposit", "gift", "say", "none"] as const;
 type IntentName = typeof INTENTS[number];
 
 export const INTENT_PROMPT = [
@@ -49,7 +49,7 @@ export const INTENT_PROMPT = [
   "Use the recent conversation to understand short replies. \"it\", \"that one\", \"how much will 500 get me\", \"ok let me do 1 USD\" refer to what was just discussed.",
   "",
   "Reply with ONE JSON object and nothing else:",
-  '{"intent": <one of the list below>, "stock": string|null, "stocks": string[], "amount": number|null, "currency": "USD"|"NGN"|"KES"|"TZS"|null, "fraction": number|null, "frequency": "daily"|"weekly"|"monthly"|null, "weekday": 0-6|null, "dayOfMonth": 1-28|null, "thresholdPct": number|null, "on": boolean|null, "all": boolean|null, "say": string|null}',
+  '{"intent": <one of the list below>, "stock": string|null, "stocks": string[], "amount": number|null, "currency": "USD"|"NGN"|"KES"|"TZS"|null, "fraction": number|null, "frequency": "daily"|"weekly"|"monthly"|null, "weekday": 0-6|null, "dayOfMonth": 1-28|null, "thresholdPct": number|null, "on": boolean|null, "all": boolean|null, "anonymous": boolean|null, "say": string|null}',
   "",
   "Intents:",
   "- buy: they want to buy NOW and gave both a stock and an amount (\"buy 5000 of tesla\", \"ok let me do 1 USD\" right after tesla came up). stock = the name or ticker as they said it, or the one just discussed.",
@@ -66,6 +66,7 @@ export const INTENT_PROMPT = [
   "- wallet: they ask about their stocks wallet or how to add money for stocks (\"my stocks wallet\", \"how do I fund this\", \"how much do I have for stocks\").",
   "- fund: they want to MOVE money from their business/app balance into the stocks wallet (\"move 5000 to my stocks wallet\", \"put 2000 naira into stocks\", \"transfer to investing\"). amount/currency if given.",
   "- deposit: they want to PAY dollars in from outside into the stocks wallet (\"add $20 to my stocks wallet\", \"deposit 50 usd for stocks\", \"top up my stocks\"). amount/currency if given.",
+  "- gift: they want to GIVE shares they hold to another person (\"gift half my tesla to [phone]\", \"send my brother 2 shares of apple\"). Phone numbers are hidden from you as [phone]; never guess one. stock; amount (what it is worth in money) or fraction (\"half\" = 0.5, \"all\" = 1) if given; anonymous = true only if they ask to hide their name. Buying for themselves is buy. Sending money (not shares) is none.",
   "- say: they said something about stocks that needs a short question back to continue (\"which stock?\"). Put the question in \"say\", under 40 words, friendly, no links. Use it rarely: prefer buy_hint, research or plan.",
   "- none: NOT about stocks (balance, invoices, top-up, withdrawing, greetings, anything else).",
   "",
@@ -95,6 +96,18 @@ export function typedAmounts(texts: string[]): number[] {
   }
   return out;
 }
+
+/** A phone number in the person's words (9 to 15 digits, with the usual spaces, dashes and a leading +), or null. */
+export function phoneIn(text: string): string | null {
+  for (const m of text.matchAll(/\+?\d[\d\s-]{7,18}\d/g)) {
+    const digits = m[0].replace(/[^\d]/g, "").length;
+    if (digits >= 9 && digits <= 15) return m[0].replace(/[\s-]/g, "");
+  }
+  return null;
+}
+
+/** Another person's number is not the model's business: it sees "[phone]" instead. */
+const hidePhones = (t: string) => t.replace(/\+?\d[\d\s-]{7,18}\d/g, (m) => (m.replace(/[^\d]/g, "").length >= 9 ? "[phone]" : m));
 
 const sameAmount = (a: number, list: number[]) => list.some((b) => Math.abs(a - b) < 1e-9 * Math.max(1, b));
 
@@ -165,6 +178,17 @@ export function toRequest(raw: any, text: string, ctx: IntentContext): Understoo
       return { intent: "unwatch", ...(stock ? { query: stock } : {}), ...(raw.all === true ? { all: true } : {}) };
     case "brief":
       return { intent: "brief", on: raw.on !== false };
+    case "gift": {
+      // The number comes from the person's own words, never from the model, and it is checked.
+      const to = phoneIn(text);
+      if (!stock) return { intent: "say", text: "Which stock do you want to gift, and to whom? For example: gift half my Tesla to 08012345678." };
+      if (!to) return { intent: "say", text: `Who should get the ${stock}? Send the gift with their phone number, for example: gift half my ${stock} to 08012345678.` };
+      return {
+        intent: "gift", query: stock, to,
+        ...(amount !== undefined ? { amount, ...cur } : {}), ...(fraction !== undefined ? { fraction } : {}),
+        ...(raw.anonymous === true ? { anonymous: true } : {}),
+      };
+    }
     case "say": {
       const reply = cap(raw.say, 300);
       if (!reply || /https?:|www\./i.test(reply)) return { intent: "research", question: text, queries: [] };
@@ -178,13 +202,13 @@ export function intentUserMessage(text: string, ctx: IntentContext): string {
   const lines: string[] = [];
   if (ctx.turns.length) {
     lines.push("Recent conversation:");
-    for (const t of ctx.turns.slice(-6)) lines.push(`${t.role === "user" ? "Person" : "App"}: ${t.text.replace(/\s+/g, " ").slice(0, 300)}`);
+    for (const t of ctx.turns.slice(-6)) lines.push(`${t.role === "user" ? "Person" : "App"}: ${hidePhones(t.text.replace(/\s+/g, " ").slice(0, 300))}`);
     lines.push("");
   }
   lines.push(`Their wallet currency: ${ctx.currency}`);
   if (ctx.lastTicker) lines.push(`Stock just discussed: ${ctx.lastTicker}`);
   if (ctx.held.length) lines.push(`Stocks they hold: ${ctx.held.slice(0, 10).join(", ")}`);
-  lines.push("", `New message: ${text.replace(/\s+/g, " ").slice(0, 500)}`);
+  lines.push("", `New message: ${hidePhones(text.replace(/\s+/g, " ").slice(0, 500))}`);
   return lines.join("\n");
 }
 

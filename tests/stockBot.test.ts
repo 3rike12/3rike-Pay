@@ -387,7 +387,8 @@ describe("gifting", () => {
     await bot.tryHandle(PHONE, NG, "gift half my tesla to 08099990000");
     expect(last()).toContain("*Gift Tesla, Inc. (TSLA)*");
     expect(last()).toContain("2 shares");
-    expect(last()).toContain("****0000");
+    expect(last()).toContain("*08099990000*");
+    expect(last()).toContain("Check that number");
     await bot.handleConfirm(PHONE, NG, session!, "yes");
     expect(gifts[0]).toMatchObject({ toUserId: "friend", units: 2n * ONE });
     expect(last()).toContain("*Gifted*");

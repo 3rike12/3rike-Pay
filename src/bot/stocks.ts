@@ -437,7 +437,6 @@ export function createStockBot(deps: StockBotDeps) {
     return deps.deposit(phone, user, Math.round(usd * 100) / 100);
   }
 
-  const maskPhone = (p: string) => `****${p.replace(/[^0-9]/g, "").slice(-4)}`;
 
   async function gift(phone: string, user: any, token: StockToken, req: Extract<StockRequest, { intent: "gift" }>) {
     if (!deps.gift) return say(phone, "Gifting isn't available right now.");
@@ -469,7 +468,7 @@ export function createStockBot(deps: StockBotDeps) {
     return propose(
       phone, user,
       { id: deps.newId(), kind: "gift", token, currency, units: units.toString(), toUserId: to.id, toPhone: to.phone, ...(req.anonymous ? { anonymous: true } : {}), expiresAt: deps.now() + CONFIRM_TTL_MS },
-      `*Gift ${label(token)}* 🎁\n\nYou give: ${sharesText(units, token)} shares\nTo: ${maskPhone(to.phone)}\n\nIt arrives straight away and can't be taken back.\n${req.anonymous ? "They won't see your name." : "They'll see your name. To stay hidden, send it again with *anonymously* at the end."}${note}`
+      `*Gift ${label(token)}* 🎁\n\nYou give: ${sharesText(units, token)} shares\nTo: *${to.phone}*\n\n⚠️ Check that number. It arrives straight away and can't be taken back.\n${req.anonymous ? "They won't see your name." : "They'll see your name. To stay hidden, send it again with *anonymously* at the end."}${note}`
     );
   }
 
@@ -897,7 +896,7 @@ export function createStockBot(deps: StockBotDeps) {
       const withPicture = deps.giftCard ? await deps.giftCard(pending.toPhone, card, caption).catch(() => false) : false;
       if (!withPicture) await deps.send(pending.toPhone, caption).catch(() => null);
     }
-    return say(phone, `*Gifted* 🎁\n\n${shares} shares of ${label(pending.token)} sent to ${maskPhone(pending.toPhone ?? "")}. They've been told.`);
+    return say(phone, `*Gifted* 🎁\n\n${shares} shares of ${label(pending.token)} sent to ${pending.toPhone ?? "them"}. They've been told.`);
   }
 
   async function handleFundConfirm(phone: string, user: any, pending: PendingFund, answer: string): Promise<unknown> {

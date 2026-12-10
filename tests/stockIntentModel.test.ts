@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { toRequest, extractJson, createIntentEngine, intentUserMessage, type IntentContext } from "@/services/stockIntentModel";
+import { phoneIn, toRequest, extractJson, createIntentEngine, intentUserMessage, type IntentContext } from "@/services/stockIntentModel";
 
 const ctx: IntentContext = { userId: "u1", lastTicker: "TSLA", held: [], currency: "NGN", turns: [] };
 
@@ -50,5 +50,33 @@ describe("intent engine call", () => {
   });
   it("is off without a model", () => {
     expect(createIntentEngine(null)).toBeNull();
+  });
+});
+
+describe("gifts read by the model", () => {
+  it("takes the number from the person's words, never from the model", () => {
+    expect(toRequest({ intent: "gift", stock: "tesla", fraction: 0.5, to: "0700000000" }, "send half my tesla to my brother 0801 234 5678", ctx)).toEqual({
+      intent: "gift", query: "tesla", to: "08012345678", fraction: 0.5,
+    });
+  });
+  it("keeps a wish to stay anonymous", () => {
+    expect(toRequest({ intent: "gift", stock: "apple", fraction: 1, anonymous: true }, "give all my apple to +2348012345678 and don't say it's me", ctx)).toMatchObject({ intent: "gift", to: "+2348012345678", anonymous: true });
+  });
+  it("asks for the number, or the stock, instead of guessing", () => {
+    expect(toRequest({ intent: "gift", stock: "tesla", fraction: 0.5 }, "gift half my tesla to my brother", ctx)).toMatchObject({ intent: "say" });
+    expect(toRequest({ intent: "gift", fraction: 0.5 }, "gift half to 08012345678", ctx)).toMatchObject({ intent: "say" });
+  });
+  it("a made-up amount is still dropped", () => {
+    expect(toRequest({ intent: "gift", stock: "tesla", amount: 9000 }, "gift tesla to 08012345678", ctx)).toEqual({ intent: "gift", query: "tesla", to: "08012345678" });
+  });
+  it("finds phone numbers but not amounts", () => {
+    expect(phoneIn("gift tesla to 0801-234-5678")).toBe("08012345678");
+    expect(phoneIn("buy 5000 of tesla")).toBeNull();
+    expect(phoneIn("buy 1,500,000 of tesla")).toBeNull();
+  });
+  it("the model never sees the number", () => {
+    const msg = intentUserMessage("gift half my tesla to 0801 234 5678", { ...ctx, turns: [{ role: "user", text: "call 08098765432" }] });
+    expect(msg).toContain("gift half my tesla to [phone]");
+    expect(msg).not.toMatch(/0801|0809876/);
   });
 });
