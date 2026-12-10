@@ -642,3 +642,31 @@ model WhatsAppContact {
   phone         String   @id          // the same local form as User.phone
   lastInboundAt DateTime
 }
+
+// ============================================
+// A gift of shares for a phone number that is not on 3riKE yet. The shares have already left the sender: they wait
+// here until that number messages us (then they are credited), or 30 days pass (then they go back to the sender).
+//   pending -> claiming -> claimed     the friend arrived
+//   pending -> returning -> returned   nobody claimed it in time
+// The middle states exist so a crash is finished by the background pass, and a claim and a return can never both happen.
+// ============================================
+model PendingGift {
+  id           String    @id @default(uuid())
+  reference    String    @unique             // the gift's own id: makes holding it happen at most once
+  fromUserId   String
+  toKey        String                          // the number in international digits (2348033059673)
+  toPhone      String                          // as the sender typed it, for showing back
+  tokenAddress String
+  units        BigInt
+  anonymous    Boolean   @default(false)
+  senderName   String?
+  status       String    @default("pending")
+  expiresAt    DateTime
+  createdAt    DateTime  @default(now())
+  updatedAt    DateTime  @updatedAt
+  settledAt    DateTime?
+
+  @@index([toKey, status])
+  @@index([status, expiresAt])
+  @@index([fromUserId, createdAt])
+}

@@ -1,3 +1,4 @@
+import { sweepGifts } from "@/services/pendingGifts";
 import { acquireLock } from "@/utils/idempotency";
 import { getStockVenue } from "@/services/stockVenue";
 import { reconcileStuckOrders } from "@/services/stockOrders";
@@ -57,6 +58,14 @@ export async function runStockJobs(deps: SchedulerDeps = {}): Promise<{ stuck: n
     await recordPrices(await getStocks(), prismaPriceStore);
   } catch (error: any) {
     logger.warn("Could not record prices", { error: error?.message });
+  }
+  // Gifts nobody claimed in time go back to the sender, and any a crash left half done are finished.
+  try {
+    for (const g of await sweepGifts()) {
+      await deps.notifyUser?.(g.fromUserId, "A gift you sent to someone new wasn't claimed in 30 days, so the shares are back with you. Send *my stocks* to see them.").catch(() => undefined);
+    }
+  } catch (error: any) {
+    logger.warn("Gift sweep failed", { error: error?.message });
   }
   if (!getStockVenue()) return null;
   const stuck = await reconcileStuckOrders(STUCK_AFTER_MS);
