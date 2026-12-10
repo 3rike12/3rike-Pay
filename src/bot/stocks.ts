@@ -457,6 +457,13 @@ export function createStockBot(deps: StockBotDeps) {
     let note = "";
     if (req.fraction !== undefined) {
       units = req.fraction >= 1 ? held : (held * BigInt(Math.round(req.fraction * 10_000))) / 10_000n;
+    } else if (req.shares !== undefined) {
+      // A number of shares, as they said it: shares -> token units (a token is `multiplier` shares).
+      units = BigInt(Math.round((req.shares / token.multiplier) * 10 ** token.decimals));
+      if (units > held) {
+        units = held;
+        note = "\n\nThat's more than you hold, so this gifts all of it.";
+      }
     } else if (req.amount !== undefined) {
       const cash = inUserCurrency(req.amount, req.currency, currency);
       const priced = await deps.orders.unitsForCash(token, cash, currency);
@@ -467,14 +474,19 @@ export function createStockBot(deps: StockBotDeps) {
         note = "\n\nThat's more than you hold, so this gifts all of it.";
       }
     } else {
-      return say(phone, `How much ${token.ticker} do you want to gift? For example *gift half my ${token.ticker} to ${req.to}* or *gift $5 of ${token.ticker} to ${req.to}*.`);
+      return say(phone, `How much ${token.ticker} do you want to gift? For example *gift half my ${token.ticker} to ${req.to}*, *gift 2 shares of ${token.ticker} to ${req.to}* or *gift $5 of ${token.ticker} to ${req.to}*.`);
     }
     if (units <= 0n) return say(phone, "That's too small to gift.");
+
+    // What it is worth, so "0.01" (dollars) and "0.01 shares" can never be mistaken for each other.
+    const px = await deps.orders.indicativePrice(token).catch(() => null);
+    const worth = px ? (Number(units) / 10 ** token.decimals) * token.multiplier * px.usdPerShare : null;
+    const worthText = worth !== null ? ` (about ${deps.money(Math.round(worth * 100) / 100, "USD")})` : "";
 
     return propose(
       phone, user,
       { id: deps.newId(), kind: "gift", token, currency, units: units.toString(), toUserId: found ? to.id : undefined, toPhone: to.phone, ...(found ? {} : { newMember: true }), ...(req.anonymous ? { anonymous: true } : {}), expiresAt: deps.now() + CONFIRM_TTL_MS },
-      `*Gift ${label(token)}* 🎁\n\nYou give: ${sharesText(units, token)} shares\nTo: *${to.phone}*\n\n⚠️ Check that number. ${found ? "It arrives straight away and can't be taken back." : "It can't be taken back once they claim it."}${found ? "" : "\n\n📩 That number isn't on 3riKE yet. We'll message them so they can claim it. If they haven't within 30 days, the shares come back to you."}\n${req.anonymous ? "They won't see your name." : "They'll see your name. To stay hidden, send it again with *anonymously* at the end."}${note}`
+      `*Gift ${label(token)}* 🎁\n\nYou give: ${sharesText(units, token)} shares${worthText}\nTo: *${to.phone}*\n\n⚠️ Check that number. ${found ? "It arrives straight away and can't be taken back." : "It can't be taken back once they claim it."}${found ? "" : "\n\n📩 That number isn't on 3riKE yet. We'll message them so they can claim it. If they haven't within 30 days, the shares come back to you."}\n${req.anonymous ? "They won't see your name." : "They'll see your name. To stay hidden, send it again with *anonymously* at the end."}${note}`
     );
   }
 
