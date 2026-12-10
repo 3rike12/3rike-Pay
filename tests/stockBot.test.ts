@@ -366,6 +366,103 @@ describe("selling", () => {
   });
 });
 
+describe("gifting", () => {
+  const gifts: any[] = [];
+  const toldFriend: Array<[string, string]> = [];
+  const giftBot = () => {
+    gifts.length = 0;
+    toldFriend.length = 0;
+    return makeBot({
+      send: async (p, t) => void (p === "08099990000" ? toldFriend.push([p, t]) : sent.push(t)),
+      gift: {
+        findUser: async (phone) => (phone === "08099990000" ? { id: "friend", phone: "08099990000" } : null),
+        give: async (p) => void gifts.push(p),
+      },
+    });
+  };
+
+  it("shows the gift, and YES moves the shares and tells the friend", async () => {
+    held.set(TSLA.address, 4n * ONE);
+    bot = giftBot();
+    await bot.tryHandle(PHONE, NG, "gift half my tesla to 08099990000");
+    expect(last()).toContain("*Gift Tesla, Inc. (TSLA)*");
+    expect(last()).toContain("2 shares");
+    expect(last()).toContain("*08099990000*");
+    expect(last()).toContain("Check that number");
+    await bot.handleConfirm(PHONE, NG, session!, "yes");
+    expect(gifts[0]).toMatchObject({ toUserId: "friend", units: 2n * ONE });
+    expect(last()).toContain("*Gifted*");
+    expect(toldFriend[0][1]).toContain("You got a gift");
+  });
+
+  it("sends the picture with the gift, naming the sender, or hiding them when anonymous", async () => {
+    held.set(TSLA.address, 4n * ONE);
+    const cards: any[] = [];
+    const make = () => makeBot({
+      send: async (_p, t) => void sent.push(t),
+      gift: { findUser: async () => ({ id: "friend", phone: "08099990000" }), give: async () => undefined },
+      giftCard: async (_p, card, caption) => (cards.push({ card, caption }), true),
+    });
+    bot = make();
+    await bot.tryHandle(PHONE, { ...NG, name: "Ada" }, "gift half my tesla to 08099990000");
+    await bot.handleConfirm(PHONE, { ...NG, name: "Ada" }, session!, "yes");
+    expect(cards[0].card).toMatchObject({ from: "Ada", shares: "2", ticker: "TSLA" });
+    expect(cards[0].caption).toContain("Ada gave you");
+    await bot.tryHandle(PHONE, { ...NG, name: "Ada" }, "gift half my tesla to 08099990000 anonymously");
+    expect(last()).toContain("won't see your name");
+    await bot.handleConfirm(PHONE, { ...NG, name: "Ada" }, session!, "yes");
+    expect(cards[1].card.from).toBeNull();
+    expect(cards[1].caption).toContain("Someone gave you");
+    expect(cards[1].caption).not.toContain("Ada");
+  });
+
+  it("falls back to the text when the picture cannot be sent", async () => {
+    held.set(TSLA.address, 4n * ONE);
+    const told: string[] = [];
+    bot = makeBot({
+      send: async (p, t) => void (p === "08099990000" ? told.push(t) : sent.push(t)),
+      gift: { findUser: async () => ({ id: "friend", phone: "08099990000" }), give: async () => undefined },
+      giftCard: async () => false,
+    });
+    await bot.tryHandle(PHONE, NG, "gift half my tesla to 08099990000");
+    await bot.handleConfirm(PHONE, NG, session!, "yes");
+    expect(told[0]).toContain("You got a gift");
+  });
+
+  it("tapping My gift welcomes them and shows what they hold", async () => {
+    held.set(TSLA.address, 2n * ONE);
+    bot = giftBot();
+    await bot.tryHandle(PHONE, NG, "My gift");
+    const all = sent.join("\n---\n");
+    expect(all).toContain("Got it!");
+    expect(all).toContain("Your gift has landed");
+    expect(all).toContain("TSLA");
+    expect(all).toContain("Ask me anything about stocks");
+  });
+
+  it("tapping My gift with nothing held yet still says hello", async () => {
+    bot = giftBot();
+    await bot.tryHandle(PHONE, NG, "My gift");
+    expect(last()).toContain("Welcome to 3riKE");
+    expect(last()).toContain("price of Tesla");
+  });
+
+  it("says so when nobody on 3riKE has that number", async () => {
+    held.set(TSLA.address, 4n * ONE);
+    bot = giftBot();
+    await bot.tryHandle(PHONE, NG, "gift half my tesla to 08011112222");
+    expect(last()).toContain("couldn't find anyone");
+    expect(gifts).toEqual([]);
+  });
+
+  it("will not gift what they do not hold", async () => {
+    bot = giftBot();
+    await bot.tryHandle(PHONE, NG, "gift all my tesla to 08099990000");
+    expect(last()).toContain("don't hold any TSLA");
+    expect(gifts).toEqual([]);
+  });
+});
+
 describe("the research assistant", () => {
   it("shows the chart, then sends the question and the named stock to the assistant", async () => {
     await bot.tryHandle(PHONE, NG, "why is tesla up?");

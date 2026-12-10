@@ -36,6 +36,9 @@ import { requestWithdrawal, scheduleWithdrawalVerification } from "@/services/wi
 import { checkLimits } from "@/rails/limits";
 import { randomUUID } from "crypto";
 import { createStockBot } from "@/bot/stocks";
+import { findUserByPhone, giftShares } from "@/services/stockGifts";
+import { loadLogo, renderGiftCard } from "@/services/giftCard";
+import { deliverGiftCard } from "@/services/giftDelivery";
 import { fetchStockInfo, renderChartPng, chartCaption } from "@/services/stockChart";
 import { prismaWatchStore } from "@/services/stockWatch";
 import { prismaBriefStore } from "@/services/stockBrief";
@@ -190,6 +193,16 @@ const stockBot = createStockBot({
   wallet: { previewFund, fund: fundStockWallet },
   deposit: (phone, user, usd) => issueTopUp(phone, user, usd, STOCK_CURRENCY),
   orders: stockOrders,
+  gift: { findUser: findUserByPhone, give: giftShares },
+  // Free-form picture within a day of their last message to us, the approved template otherwise (first-timers).
+  giftCard: async (phone, card, caption) =>
+    deliverGiftCard(whatsapp, {
+      phone,
+      png: renderGiftCard({ ...card, logo: await loadLogo(card.iconUrl) }),
+      caption,
+      templateName: process.env.WHATSAPP_GIFT_TEMPLATE || "stock_gift",
+      templateParams: [card.from ?? "Someone", card.shares, card.company],
+    }),
   positions,
   recent: {
     get: (userId) => recentStocks.get(userId),

@@ -2,7 +2,7 @@ import { describe, it, expect, vi } from "vitest";
 
 vi.mock("@/config", () => ({ config: { logLevel: "silent" } }));
 
-import { parseStockRequest } from "@/utils/stockNlu";
+import { parseStockRequest, parseGiftWelcome } from "@/utils/stockNlu";
 
 const buy = (query: string, amount: number, currency?: string) => ({ intent: "buy", query, amount, ...(currency ? { currency } : {}) });
 
@@ -324,4 +324,26 @@ describe("everyday and Pidgin phrasings", () => {
     expect(p("tell me a joke")).toBeNull();
     expect(p("hi")).toBeNull();
   });
+});
+
+describe("the gift button's label", () => {
+  it("\"my gift\" and \"claim my gift\" are the welcome, nothing else is", () => {
+    expect(parseGiftWelcome("My gift")).toEqual({ intent: "gift_welcome" });
+    expect(parseGiftWelcome("claim my gift")).toEqual({ intent: "gift_welcome" });
+    expect(parseGiftWelcome("my gift is bigger than yours")).toBeNull();
+    expect(parseGiftWelcome("gift my tesla")).toBeNull();
+  });
+});
+
+describe("asking what they hold, in their own words", () => {
+  const holdings = [
+    "what am i holding", "what am I holding right now", "what do i have", "what shares do i own", "show me what i own",
+    "how many shares do i have", "how many tesla shares do i have", "do i own any tesla", "what have i bought", "what did i buy",
+    "am I holding anything", "do i hold any stocks", "how much stock do i have", "stocks i own", "which stocks do i hold",
+    "what do I currently own", "show everything i own", "how much do I have in tesla", "my stocks", "wetin i get",
+  ];
+  for (const text of holdings) it(`"${text}" shows their stocks`, () => expect(parseStockRequest(text)?.intent).toBe("holdings"));
+
+  const notHoldings = ["what should i buy", "buy tesla", "sell my tesla", "what is tesla", "how much is tesla", "how many shares can i buy with 5000", "why is nvidia up", "i have 5000 what should i buy"];
+  for (const text of notHoldings) it(`"${text}" is not a holdings question`, () => expect(parseStockRequest(text)?.intent).not.toBe("holdings"));
 });

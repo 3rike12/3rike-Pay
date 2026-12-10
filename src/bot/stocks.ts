@@ -1,5 +1,5 @@
 import type { IntentEngine, Turn } from "@/services/stockIntentModel";
-import { parseStockRequest, parseBareAmount, type StockRequest, type NamedCurrency } from "@/utils/stockNlu";
+import { parseStockRequest, parseGiftRequest, parseGiftWelcome, parseBareAmount, type StockRequest, type NamedCurrency } from "@/utils/stockNlu";
 import { parseStockRequestSmart, looksLikeFollowUp, refersBack, isInterjection, mentionsStocks } from "@/nlp/stockIntents";
 import { findStock, knownStockWords, type StockToken } from "@/services/stocks";
 import { createLogger } from "@/utils/logger";
@@ -41,6 +41,7 @@ export const STOCKS_HELP = [
   "• *price of Tesla*: price, chart and the month's move",
   "• *my stocks*: what you hold, and what it's worth",
   "• *sell half my Tesla*",
+  "• *gift half my Tesla to 08012345678*: give shares to someone on 3riKE",
   "• *watch Tesla*: a message when it moves 5% (or *watch Tesla 3%*)",
   "• *my watchlist* and *unwatch Tesla*",
   "• *morning brief*: your stocks' prices each morning (*stop my morning brief* to end it)",
@@ -54,13 +55,18 @@ export const CONFIRM_TTL_MS = 5 * 60_000;
 
 export interface PendingStockOrder {
   id: string;
-  kind: "buy" | "sell";
+  kind: "buy" | "sell" | "gift";
   token: StockToken;
   currency: string;
   /** buy: what the person pays, in their currency. */
   cashAmount?: number;
-  /** sell: raw token units, as a string (session data is JSON). */
+  /** sell and gift: raw token units, as a string (session data is JSON). */
   units?: string;
+  /** gift: who receives it. */
+  toUserId?: string;
+  toPhone?: string;
+  /** gift: the sender chose not to be named. */
+  anonymous?: boolean;
   expiresAt: number;
 }
 
@@ -98,6 +104,13 @@ export interface StockBotDeps {
   };
   /** Start paying dollars straight into the stocks wallet: sends a payment link. */
   deposit(phone: string, user: any, usd: number): Promise<unknown>;
+  /** Sends the gift picture with a caption. Resolves true when it was sent; false (or absent) and the text goes alone. */
+  giftCard?(phone: string, card: { from: string | null; shares: string; ticker: string; company: string; iconUrl?: string | null }, caption: string): Promise<boolean>;
+  /** Gifting shares to another person on 3riKE. Absent: gifting is off. */
+  gift?: {
+    findUser(phone: string): Promise<{ id: string; phone: string } | null>;
+    give(p: { reference: string; fromUserId: string; toUserId: string; tokenAddress: string; units: bigint }): Promise<unknown>;
+  };
   orders: {
     previewBuy(p: { token: StockToken; cashAmount: number; currency: string }): Promise<BuyPreview>;
     previewSell(p: { token: StockToken; units: bigint; currency: string }): Promise<SellPreview>;
@@ -234,7 +247,7 @@ export function createStockBot(deps: StockBotDeps) {
 
   async function propose(phone: string, user: any, pending: PendingStockOrder, body: string) {
     await deps.setSession(user.id, { ...pending });
-    return askToConfirm(phone, pending.id, `${body}\n\n${FINE_PRINT}`, pending.kind === "buy" ? "Yes, buy" : "Yes, sell");
+    return askToConfirm(phone, pending.id, `${body}\n\n${FINE_PRINT}`, pending.kind === "buy" ? "Yes, buy" : pending.kind === "gift" ? "Yes, gift" : "Yes, sell");
   }
 
   // ----- reading -----
@@ -424,6 +437,41 @@ export function createStockBot(deps: StockBotDeps) {
     return deps.deposit(phone, user, Math.round(usd * 100) / 100);
   }
 
+
+  async function gift(phone: string, user: any, token: StockToken, req: Extract<StockRequest, { intent: "gift" }>) {
+    if (!deps.gift) return say(phone, "Gifting isn't available right now.");
+    const currency = deps.currencyFor(user);
+    const held = await deps.positions.get(user.id, token.address);
+    if (held <= 0n) return say(phone, `You don't hold any ${token.ticker}.`);
+    const to = await deps.gift.findUser(req.to).catch(() => null);
+    if (!to) return say(phone, "I couldn't find anyone on 3riKE with that number. Ask them to message the bot first, then try again.");
+    if (to.id === user.id) return say(phone, "That's your own number.");
+
+    let units: bigint;
+    let note = "";
+    if (req.fraction !== undefined) {
+      units = req.fraction >= 1 ? held : (held * BigInt(Math.round(req.fraction * 10_000))) / 10_000n;
+    } else if (req.amount !== undefined) {
+      const cash = inUserCurrency(req.amount, req.currency, currency);
+      const priced = await deps.orders.unitsForCash(token, cash, currency);
+      if (priced === null) return say(phone, "I couldn't price that right now. Please try again.");
+      units = priced;
+      if (units > held) {
+        units = held;
+        note = "\n\nThat's more than you hold, so this gifts all of it.";
+      }
+    } else {
+      return say(phone, `How much ${token.ticker} do you want to gift? For example *gift half my ${token.ticker} to ${req.to}* or *gift $5 of ${token.ticker} to ${req.to}*.`);
+    }
+    if (units <= 0n) return say(phone, "That's too small to gift.");
+
+    return propose(
+      phone, user,
+      { id: deps.newId(), kind: "gift", token, currency, units: units.toString(), toUserId: to.id, toPhone: to.phone, ...(req.anonymous ? { anonymous: true } : {}), expiresAt: deps.now() + CONFIRM_TTL_MS },
+      `*Gift ${label(token)}* 🎁\n\nYou give: ${sharesText(units, token)} shares\nTo: *${to.phone}*\n\n⚠️ Check that number. It arrives straight away and can't be taken back.\n${req.anonymous ? "They won't see your name." : "They'll see your name. To stay hidden, send it again with *anonymously* at the end."}${note}`
+    );
+  }
+
   async function sell(phone: string, user: any, token: StockToken, req: Extract<StockRequest, { intent: "sell" }>) {
     const currency = deps.currencyFor(user);
     const held = await deps.positions.get(user.id, token.address);
@@ -579,8 +627,9 @@ export function createStockBot(deps: StockBotDeps) {
   }
 
   async function handleOne(phone: string, user: any, text: string): Promise<boolean> {
-    let req: StockRequest | null | undefined;
-    if (deps.understand && text) {
+    // A gift to a phone number is read by pattern first: it is exact, and the model might take it for a sale.
+    let req: StockRequest | null | undefined = parseGiftRequest(text) ?? parseGiftWelcome(text) ?? undefined;
+    if (req === undefined && deps.understand && text) {
       const addr = deps.recent.get(user.id);
       const held = await deps.positions.list(user.id).catch(() => [] as Array<{ tokenAddress: string }>);
       // The catalogue is only needed to name what they hold or just discussed.
@@ -624,6 +673,18 @@ export function createStockBot(deps: StockBotDeps) {
       case "holdings":
         await holdings(phone, user, stocks);
         return true;
+      case "gift_welcome": {
+        // They tapped "My gift": this reply opens the chat with us, so say hello and show what they hold.
+        const held = await deps.positions.list(user.id).catch(() => []);
+        if (held.length === 0) {
+          await say(phone, "🎁 *Got it!* Welcome to 3riKE.\n\nYour gift will show up under *my stocks* as soon as it arrives. Meanwhile, ask me about any stock, like *price of Tesla*.");
+          return true;
+        }
+        await say(phone, "🎁 *Got it!* Your gift has landed. Welcome to 3riKE.\n\nHere's what you hold:");
+        await holdings(phone, user, stocks);
+        await say(phone, "Ask me anything about stocks, like *price of Tesla*, *buy $5 of Nvidia*, or *gift half my Tesla to 0801…*. Send *help* any time to see what I can do.");
+        return true;
+      }
       case "quote": {
         const token = await resolve(phone, stocks, req.query, user.id);
         if (token) await quote(phone, token);
@@ -642,6 +703,16 @@ export function createStockBot(deps: StockBotDeps) {
       case "sell": {
         const token = await resolve(phone, stocks, req.query, user.id);
         if (token) await sell(phone, user, token, req);
+        return true;
+      }
+      case "gift": {
+        const blocked = deps.gate ? await deps.gate(user).catch(() => null) : null;
+        if (blocked) {
+          await say(phone, blocked);
+          return true;
+        }
+        const token = await resolve(phone, stocks, req.query, user.id);
+        if (token) await gift(phone, user, token, req);
         return true;
       }
       case "research": {
@@ -807,6 +878,8 @@ export function createStockBot(deps: StockBotDeps) {
     const reference = `stk:${pending.id}`;
     await deps.resetSession(user.id);
 
+    if (pending.kind === "gift") return confirmGift(phone, user, pending, reference);
+
     try {
       const order =
         pending.kind === "buy"
@@ -816,6 +889,26 @@ export function createStockBot(deps: StockBotDeps) {
     } catch (error) {
       return say(phone, userSafe(error, GENERIC_PLACE_ERROR));
     }
+  }
+
+  async function confirmGift(phone: string, user: any, pending: PendingStockOrder, reference: string) {
+    if (!deps.gift || !pending.toUserId || !pending.units) return say(phone, "Gifting isn't available right now.");
+    try {
+      await deps.gift.give({ reference, fromUserId: user.id, toUserId: pending.toUserId, tokenAddress: pending.token.address, units: BigInt(pending.units) });
+    } catch (error) {
+      if (/Insufficient/i.test(String((error as Error)?.message))) return say(phone, `You no longer hold that much ${pending.token.ticker}, so nothing was sent.`);
+      return say(phone, userSafe(error, "Something went wrong with that gift. If your shares moved, they will be sorted automatically. Send *my stocks* to check."));
+    }
+    const shares = sharesText(BigInt(pending.units), pending.token);
+    // Named: their name, or "a friend" when none is saved (never their number). Anonymous: no name at all.
+    const from = pending.anonymous ? null : user.name ? String(user.name) : "A friend on 3riKE";
+    if (pending.toPhone) {
+      const caption = `🎁 *You got a gift!*\n\n${from ?? "Someone"} gave you ${shares} shares of ${label(pending.token)}.\n\nSee them with *my stocks*.`;
+      const card = { from, shares, ticker: pending.token.ticker, company: pending.token.name, iconUrl: pending.token.iconUrl ?? null };
+      const withPicture = deps.giftCard ? await deps.giftCard(pending.toPhone, card, caption).catch(() => false) : false;
+      if (!withPicture) await deps.send(pending.toPhone, caption).catch(() => null);
+    }
+    return say(phone, `*Gifted* 🎁\n\n${shares} shares of ${label(pending.token)} sent to ${pending.toPhone ?? "them"}. They've been told.`);
   }
 
   async function handleFundConfirm(phone: string, user: any, pending: PendingFund, answer: string): Promise<unknown> {

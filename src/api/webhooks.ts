@@ -12,6 +12,7 @@ import { prisma, logWebhookEvent } from "@/services/database";
 import { autoramp } from "@/services/autoramp";
 import { flutterwave } from "@/services/flutterwave";
 import { ledger } from "@/services/ledger";
+import { markInbound } from "@/services/whatsappWindow";
 import { cleanPhone, formatAmount, formatCurrency, redactPhone, redactSensitiveText } from "@/utils/helpers";
 import { applyOfframpEvent } from "@/services/cashout";
 import { verifyTodenWebhook } from "@/services/toden";
@@ -66,6 +67,7 @@ router.post("/whatsapp", async (req: Request, res: Response) => {
         if (value.messages) {
           for (const msg of value.messages) {
             const phone = cleanPhone(msg.from);
+            void markInbound(phone); // starts WhatsApp's 24-hour window for free-form messages to them
             const contact = value.contacts?.[0];
             const name = contact?.profile?.name || "";
 
@@ -88,6 +90,10 @@ router.post("/whatsapp", async (req: Request, res: Response) => {
               text = buttonReply.title;
             } else if (listReply) {
               text = listReply.title;
+            } else if (msg.type === "button") {
+              // The tap on a template's quick-reply button (e.g. "My gift") arrives as its own message type, not as an
+              // interactive reply: its text is the button's label. Without this the tap would be ignored.
+              text = msg.button?.payload || msg.button?.text || "";
             }
 
             // Idempotency: Meta retries deliveries (same msg.id). Without this

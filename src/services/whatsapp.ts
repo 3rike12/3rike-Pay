@@ -319,6 +319,34 @@ class WhatsAppService {
   }
 
   /**
+   * A template whose header is a picture (already uploaded: its media id), with text parameters in the body.
+   * Used to reach someone outside the 24-hour window, e.g. a gift for a first-time user.
+   */
+  async sendImageTemplate(to: string, templateName: string, mediaId: string, params: string[], language: string = "en"): Promise<boolean> {
+    try {
+      const payload = {
+        messaging_product: "whatsapp",
+        to,
+        type: "template",
+        template: {
+          name: templateName,
+          language: { code: language },
+          components: [
+            { type: "header", parameters: [{ type: "image", image: { id: mediaId } }] },
+            { type: "body", parameters: params.map((p) => ({ type: "text", text: p })) },
+          ],
+        },
+      };
+      const { data } = await this.client.post("/messages", payload);
+      logger.info(`Image template sent to ${redactPhone(to)}`, { template: templateName, messageId: data.messages?.[0]?.id });
+      return true;
+    } catch (error: any) {
+      logger.error("Failed to send image template", { to: redactPhone(to), template: templateName, error: error.response?.data || error.message });
+      return false;
+    }
+  }
+
+  /**
    * Send a template, falling back to plain text if it fails.
    *
    * A template send fails whenever the template is unapproved, paused, or the
