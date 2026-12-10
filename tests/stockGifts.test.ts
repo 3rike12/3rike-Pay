@@ -1,0 +1,75 @@
+import { describe, it, expect, vi, beforeEach } from "vitest";
+
+vi.mock("@/config", () => ({ config: { logLevel: "silent" } }));
+vi.mock("@/utils/idempotency", () => ({
+  acquireLock: async () => ({ release: async () => {} }),
+  withIdempotencyKey: async (_k: string, fn: () => Promise<unknown>) => fn(),
+}));
+vi.mock("@/db/prisma", async () => {
+  const { makePositionDb } = await import("./helpers/fakePositionDb");
+  const db = makePositionDb();
+  return { __db: db, prisma: db };
+});
+const db = ((await import("@/db/prisma")) as any).__db;
+
+import { giftShares } from "@/services/stockGifts";
+import { positions } from "@/services/positions";
+import { parseGiftRequest } from "@/utils/stockNlu";
+
+const TSLA = "0xb20000000000000000000016e38fd364d271ba28";
+const ONE = 100_000_000n;
+
+beforeEach(() => db.reset());
+
+describe("giftShares", () => {
+  it("moves the shares from one person to the other", async () => {
+    await positions.credit({ userId: "a", tokenAddress: TSLA, units: 3n * ONE, reference: "buy" });
+    await giftShares({ reference: "g1", fromUserId: "a", toUserId: "b", tokenAddress: TSLA, units: ONE });
+    expect(await positions.get("a", TSLA)).toBe(2n * ONE);
+    expect(await positions.get("b", TSLA)).toBe(ONE);
+  });
+
+  it("a repeated gift under the same reference never doubles it", async () => {
+    await positions.credit({ userId: "a", tokenAddress: TSLA, units: 3n * ONE, reference: "buy" });
+    await giftShares({ reference: "g1", fromUserId: "a", toUserId: "b", tokenAddress: TSLA, units: ONE });
+    await giftShares({ reference: "g1", fromUserId: "a", toUserId: "b", tokenAddress: TSLA, units: ONE });
+    expect(await positions.get("a", TSLA)).toBe(2n * ONE);
+    expect(await positions.get("b", TSLA)).toBe(ONE);
+  });
+
+  it("refuses to gift more than is held and moves nothing", async () => {
+    await positions.credit({ userId: "a", tokenAddress: TSLA, units: ONE, reference: "buy" });
+    await expect(giftShares({ reference: "g2", fromUserId: "a", toUserId: "b", tokenAddress: TSLA, units: 2n * ONE })).rejects.toThrow(/Insufficient/);
+    expect(await positions.get("a", TSLA)).toBe(ONE);
+    expect(await positions.get("b", TSLA)).toBe(0n);
+  });
+
+  it("finishes a gift whose second step never ran", async () => {
+    await positions.credit({ userId: "a", tokenAddress: TSLA, units: 2n * ONE, reference: "buy" });
+    await positions.debit({ userId: "a", tokenAddress: TSLA, units: ONE, reference: "g3", description: "Gift sent", idempotencyKey: "stock-gift:g3:out" });
+    await giftShares({ reference: "g3", fromUserId: "a", toUserId: "b", tokenAddress: TSLA, units: ONE });
+    expect(await positions.get("a", TSLA)).toBe(ONE);
+    expect(await positions.get("b", TSLA)).toBe(ONE);
+  });
+});
+
+describe("parseGiftRequest", () => {
+  it("reads a gift of part of a holding", () => {
+    expect(parseGiftRequest("gift half my Tesla to 08012345678")).toEqual({ intent: "gift", query: "tesla", to: "08012345678", fraction: 0.5 });
+  });
+  it("reads a gift of an amount of money's worth", () => {
+    expect(parseGiftRequest("give $5 of Nvidia to +2348012345678")).toMatchObject({ intent: "gift", query: "nvidia", to: "+2348012345678", amount: 5, currency: "USD" });
+  });
+  it("reads a gift with no amount, so the bot can ask how much", () => {
+    expect(parseGiftRequest("gift Apple to 0801 234 5678")).toEqual({ intent: "gift", query: "apple", to: "08012345678" });
+  });
+  it("leaves money and invoices alone", () => {
+    expect(parseGiftRequest("send 5000 to 08012345678")).toBeNull();
+    expect(parseGiftRequest("send my invoice to 08012345678")).toBeNull();
+    expect(parseGiftRequest("give 5000 to 08012345678")).toBeNull();
+  });
+  it("ignores ordinary messages", () => {
+    expect(parseGiftRequest("buy $5 of Tesla")).toBeNull();
+    expect(parseGiftRequest("sell half my tesla")).toBeNull();
+  });
+});

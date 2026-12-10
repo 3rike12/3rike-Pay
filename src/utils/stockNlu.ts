@@ -37,6 +37,8 @@ export type StockRequest =
   | { intent: "recurring_buy"; query: string; amount: number; currency?: NamedCurrency; schedule: Schedule }
   | { intent: "sell"; query: string; amount?: number; currency?: NamedCurrency; fraction?: number }
   | { intent: "holdings" }
+  /** "gift half my Tesla to 08012345678": give shares to another person on 3riKE. */
+  | { intent: "gift"; query: string; to: string; amount?: number; currency?: NamedCurrency; fraction?: number }
   /** A question that needs the research assistant. `queries` are the stocks named, in the person's words. */
   | { intent: "research"; question: string; queries: string[] }
   /** "I have 5000 a week, what should I buy?": a budget and no particular stock. */
@@ -236,6 +238,32 @@ const SELL = /\b(sell|selling|dump|exit)\b|\bcash ?out\b|\boffload\b/i;
  * The stock named is returned as the person's own words (`query`), for the
  * caller to resolve.
  */
+const GIFT_RE = /^(?:(?:please|pls|abeg|oya|can you|i want to|i wanna|let me)\s+)*(gift|give|send|transfer)\s+(.+?)\s+(?:to|for)\s+(\+?\d[\d\s-]{6,18}\d)\s*[.!]?$/i;
+
+/** "gift half my Tesla to 08012345678", "give 2 shares of Apple to +2348012345678". Null when it is not a gift of a stock. */
+export function parseGiftRequest(input: string): Extract<StockRequest, { intent: "gift" }> | null {
+  const text = (input || "").trim();
+  if (!text || text.startsWith("/")) return null;
+  const m = text.match(GIFT_RE);
+  if (!m) return null;
+  const verb = m[1].toLowerCase();
+  const thing = m[2];
+  // "send" and "transfer" also mean money and invoices, so they only count when it is plainly about shares.
+  if ((verb === "send" || verb === "transfer") && !/\b(shares?|stocks?|of)\b/i.test(thing)) return null;
+  const { text: noCurrency, currency } = takeCurrency(thing);
+  const fraction = /\b(all|everything|entire|whole)\b/i.test(noCurrency) ? 1 : /\bhalf\b/i.test(noCurrency) ? 0.5 : /\bquarter\b/i.test(noCurrency) ? 0.25 : undefined;
+  const { text: rest, amount } = fraction ? { text: noCurrency, amount: undefined } : takeAmount(noCurrency);
+  const query = cleanQuery(rest.replace(/\b(all|everything|entire|whole|half|quarter|my|of|worth|some|a|the|shares?|stocks?|in)\b/gi, " "));
+  if (!query || notAStock(query)) return null;
+  return {
+    intent: "gift",
+    query,
+    to: m[3].replace(/[\s-]/g, ""),
+    ...(amount !== undefined ? { amount, ...(currency ? { currency } : {}) } : {}),
+    ...(fraction !== undefined ? { fraction } : {}),
+  };
+}
+
 export function parseStockRequest(input: string): StockRequest | null {
   const text = (input || "").trim();
   if (!text || text.startsWith("/")) return null;

@@ -366,6 +366,50 @@ describe("selling", () => {
   });
 });
 
+describe("gifting", () => {
+  const gifts: any[] = [];
+  const toldFriend: Array<[string, string]> = [];
+  const giftBot = () => {
+    gifts.length = 0;
+    toldFriend.length = 0;
+    return makeBot({
+      send: async (p, t) => void (p === "08099990000" ? toldFriend.push([p, t]) : sent.push(t)),
+      gift: {
+        findUser: async (phone) => (phone === "08099990000" ? { id: "friend", phone: "08099990000" } : null),
+        give: async (p) => void gifts.push(p),
+      },
+    });
+  };
+
+  it("shows the gift, and YES moves the shares and tells the friend", async () => {
+    held.set(TSLA.address, 4n * ONE);
+    bot = giftBot();
+    await bot.tryHandle(PHONE, NG, "gift half my tesla to 08099990000");
+    expect(last()).toContain("*Gift Tesla, Inc. (TSLA)*");
+    expect(last()).toContain("2 shares");
+    expect(last()).toContain("****0000");
+    await bot.handleConfirm(PHONE, NG, session!, "yes");
+    expect(gifts[0]).toMatchObject({ toUserId: "friend", units: 2n * ONE });
+    expect(last()).toContain("*Gifted*");
+    expect(toldFriend[0][1]).toContain("You got a gift");
+  });
+
+  it("says so when nobody on 3riKE has that number", async () => {
+    held.set(TSLA.address, 4n * ONE);
+    bot = giftBot();
+    await bot.tryHandle(PHONE, NG, "gift half my tesla to 08011112222");
+    expect(last()).toContain("couldn't find anyone");
+    expect(gifts).toEqual([]);
+  });
+
+  it("will not gift what they do not hold", async () => {
+    bot = giftBot();
+    await bot.tryHandle(PHONE, NG, "gift all my tesla to 08099990000");
+    expect(last()).toContain("don't hold any TSLA");
+    expect(gifts).toEqual([]);
+  });
+});
+
 describe("the research assistant", () => {
   it("shows the chart, then sends the question and the named stock to the assistant", async () => {
     await bot.tryHandle(PHONE, NG, "why is tesla up?");

@@ -36,6 +36,7 @@ import { requestWithdrawal, scheduleWithdrawalVerification } from "@/services/wi
 import { checkLimits } from "@/rails/limits";
 import { randomUUID } from "crypto";
 import { createStockBot } from "@/bot/stocks";
+import { findUserByPhone, giftShares } from "@/services/stockGifts";
 import { fetchStockInfo, renderChartPng, chartCaption } from "@/services/stockChart";
 import { prismaWatchStore } from "@/services/stockWatch";
 import { prismaBriefStore } from "@/services/stockBrief";
@@ -190,6 +191,7 @@ const stockBot = createStockBot({
   wallet: { previewFund, fund: fundStockWallet },
   deposit: (phone, user, usd) => issueTopUp(phone, user, usd, STOCK_CURRENCY),
   orders: stockOrders,
+  gift: { findUser: findUserByPhone, give: giftShares },
   positions,
   recent: {
     get: (userId) => recentStocks.get(userId),
