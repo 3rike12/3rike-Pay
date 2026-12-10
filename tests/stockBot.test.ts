@@ -394,6 +394,40 @@ describe("gifting", () => {
     expect(toldFriend[0][1]).toContain("You got a gift");
   });
 
+  it("sends the picture with the gift, naming the sender, or hiding them when anonymous", async () => {
+    held.set(TSLA.address, 4n * ONE);
+    const cards: any[] = [];
+    const make = () => makeBot({
+      send: async (_p, t) => void sent.push(t),
+      gift: { findUser: async () => ({ id: "friend", phone: "08099990000" }), give: async () => undefined },
+      giftCard: async (_p, card, caption) => (cards.push({ card, caption }), true),
+    });
+    bot = make();
+    await bot.tryHandle(PHONE, { ...NG, name: "Ada" }, "gift half my tesla to 08099990000");
+    await bot.handleConfirm(PHONE, { ...NG, name: "Ada" }, session!, "yes");
+    expect(cards[0].card).toMatchObject({ from: "Ada", shares: "2", ticker: "TSLA" });
+    expect(cards[0].caption).toContain("Ada gave you");
+    await bot.tryHandle(PHONE, { ...NG, name: "Ada" }, "gift half my tesla to 08099990000 anonymously");
+    expect(last()).toContain("won't see your name");
+    await bot.handleConfirm(PHONE, { ...NG, name: "Ada" }, session!, "yes");
+    expect(cards[1].card.from).toBeNull();
+    expect(cards[1].caption).toContain("Someone gave you");
+    expect(cards[1].caption).not.toContain("Ada");
+  });
+
+  it("falls back to the text when the picture cannot be sent", async () => {
+    held.set(TSLA.address, 4n * ONE);
+    const told: string[] = [];
+    bot = makeBot({
+      send: async (p, t) => void (p === "08099990000" ? told.push(t) : sent.push(t)),
+      gift: { findUser: async () => ({ id: "friend", phone: "08099990000" }), give: async () => undefined },
+      giftCard: async () => false,
+    });
+    await bot.tryHandle(PHONE, NG, "gift half my tesla to 08099990000");
+    await bot.handleConfirm(PHONE, NG, session!, "yes");
+    expect(told[0]).toContain("You got a gift");
+  });
+
   it("says so when nobody on 3riKE has that number", async () => {
     held.set(TSLA.address, 4n * ONE);
     bot = giftBot();

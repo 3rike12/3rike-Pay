@@ -37,6 +37,7 @@ import { checkLimits } from "@/rails/limits";
 import { randomUUID } from "crypto";
 import { createStockBot } from "@/bot/stocks";
 import { findUserByPhone, giftShares } from "@/services/stockGifts";
+import { renderGiftCard } from "@/services/giftCard";
 import { fetchStockInfo, renderChartPng, chartCaption } from "@/services/stockChart";
 import { prismaWatchStore } from "@/services/stockWatch";
 import { prismaBriefStore } from "@/services/stockBrief";
@@ -192,6 +193,11 @@ const stockBot = createStockBot({
   deposit: (phone, user, usd) => issueTopUp(phone, user, usd, STOCK_CURRENCY),
   orders: stockOrders,
   gift: { findUser: findUserByPhone, give: giftShares },
+  giftCard: async (phone, card, caption) => {
+    const png = renderGiftCard(card);
+    const mediaId = await whatsapp.uploadMedia(png, "image/png", "gift.png");
+    return whatsapp.sendImageMessage(phone, mediaId, caption);
+  },
   positions,
   recent: {
     get: (userId) => recentStocks.get(userId),

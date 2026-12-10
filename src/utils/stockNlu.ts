@@ -38,7 +38,7 @@ export type StockRequest =
   | { intent: "sell"; query: string; amount?: number; currency?: NamedCurrency; fraction?: number }
   | { intent: "holdings" }
   /** "gift half my Tesla to 08012345678": give shares to another person on 3riKE. */
-  | { intent: "gift"; query: string; to: string; amount?: number; currency?: NamedCurrency; fraction?: number }
+  | { intent: "gift"; query: string; to: string; amount?: number; currency?: NamedCurrency; fraction?: number; anonymous?: boolean }
   /** A question that needs the research assistant. `queries` are the stocks named, in the person's words. */
   | { intent: "research"; question: string; queries: string[] }
   /** "I have 5000 a week, what should I buy?": a budget and no particular stock. */
@@ -242,8 +242,12 @@ const GIFT_RE = /^(?:(?:please|pls|abeg|oya|can you|i want to|i wanna|let me)\s+
 
 /** "gift half my Tesla to 08012345678", "give 2 shares of Apple to +2348012345678". Null when it is not a gift of a stock. */
 export function parseGiftRequest(input: string): Extract<StockRequest, { intent: "gift" }> | null {
-  const text = (input || "").trim();
+  let text = (input || "").trim();
   if (!text || text.startsWith("/")) return null;
+  // "...to 0801... anonymously": the sender stays hidden.
+  const ANON_RE = /[\s,]+(?:and\s+)?(?:anonymous(?:ly)?|secretly|incognito|without (?:my )?name|don'?t (?:tell|say|show) (?:them )?(?:it'?s |who )?(?:me|it'?s from me|who))\s*[.!]?$|^(?:anonymous(?:ly)?|secretly)\s+/i;
+  const anonymous = ANON_RE.test(text);
+  if (anonymous) text = text.replace(ANON_RE, "").trim();
   const m = text.match(GIFT_RE);
   if (!m) return null;
   const verb = m[1].toLowerCase();
@@ -261,6 +265,7 @@ export function parseGiftRequest(input: string): Extract<StockRequest, { intent:
     to: m[3].replace(/[\s-]/g, ""),
     ...(amount !== undefined ? { amount, ...(currency ? { currency } : {}) } : {}),
     ...(fraction !== undefined ? { fraction } : {}),
+    ...(anonymous ? { anonymous: true } : {}),
   };
 }
 

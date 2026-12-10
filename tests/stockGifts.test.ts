@@ -73,3 +73,33 @@ describe("parseGiftRequest", () => {
     expect(parseGiftRequest("sell half my tesla")).toBeNull();
   });
 });
+
+import { giftCardSvg, renderGiftCard } from "@/services/giftCard";
+
+describe("the gift card", () => {
+  it("draws a PNG", () => {
+    const png = renderGiftCard({ from: "Ada", shares: "2", ticker: "TSLA", company: "Tesla, Inc." });
+    expect(png.subarray(0, 8).toString("hex")).toBe("89504e470d0a1a0a");
+    expect(png.length).toBeGreaterThan(10_000);
+  });
+  it("names the sender, or hides them when anonymous", () => {
+    expect(giftCardSvg({ from: "Ada", shares: "2", ticker: "TSLA", company: "Tesla" })).toContain("From Ada");
+    const hidden = giftCardSvg({ from: null, shares: "1", ticker: "TSLA", company: "Tesla" });
+    expect(hidden).not.toContain("From Ada");
+    expect(hidden).toContain("someone who thinks of you");
+    expect(hidden).toContain("1 share<");
+  });
+  it("cannot be broken by markup in a name", () => {
+    const svg = giftCardSvg({ from: "<b>&Bob\"", shares: "2", ticker: "A&B", company: "x" });
+    expect(svg).toContain("&lt;b&gt;&amp;Bob&quot;");
+    expect(() => renderGiftCard({ from: "<b>&Bob\"", shares: "2", ticker: "A&B", company: "x" })).not.toThrow();
+  });
+});
+
+describe("anonymous gifts", () => {
+  it("reads the wish to stay hidden", () => {
+    expect(parseGiftRequest("gift half my tesla to 08012345678 anonymously")).toEqual({ intent: "gift", query: "tesla", to: "08012345678", fraction: 0.5, anonymous: true });
+    expect(parseGiftRequest("gift $5 of nvidia to 08012345678, secretly")).toMatchObject({ query: "nvidia", anonymous: true });
+    expect(parseGiftRequest("gift half my tesla to 08012345678")).not.toHaveProperty("anonymous");
+  });
+});
