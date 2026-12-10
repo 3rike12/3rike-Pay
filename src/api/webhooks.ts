@@ -90,6 +90,10 @@ router.post("/whatsapp", async (req: Request, res: Response) => {
               text = buttonReply.title;
             } else if (listReply) {
               text = listReply.title;
+            } else if (msg.type === "button") {
+              // The tap on a template's quick-reply button (e.g. "My gift") arrives as its own message type, not as an
+              // interactive reply: its text is the button's label. Without this the tap would be ignored.
+              text = msg.button?.payload || msg.button?.text || "";
             }
 
             // Idempotency: Meta retries deliveries (same msg.id). Without this

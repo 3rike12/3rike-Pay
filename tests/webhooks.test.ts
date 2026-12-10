@@ -456,6 +456,21 @@ describe("WhatsApp webhook (POST) message handling", () => {
     });
   });
 
+  it("routes a tap on a template's quick-reply button (like \"My gift\") into the bot as text", async () => {
+    findEvent.mockResolvedValue(null);
+    createEvent.mockResolvedValue({} as any);
+    const res = await request(buildApp())
+      .post("/webhook/whatsapp")
+      .send({
+        object: "whatsapp_business_account",
+        entry: [{ changes: [{ field: "messages", value: { contacts: [{ profile: { name: "Kemi" } }], messages: [{ from: "2349167582901", id: "msg_btn", type: "button", button: { text: "My gift", payload: "My gift" } }] } }] }],
+      });
+    expect(res.status).toBe(200);
+    await vi.waitFor(() => {
+      expect(handleMessage).toHaveBeenCalledWith("09167582901", "Kemi", "My gift", undefined, undefined);
+    });
+  });
+
   it("skips non-message objects", async () => {
     const app = buildApp();
     const res = await request(app)

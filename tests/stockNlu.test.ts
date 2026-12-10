@@ -325,3 +325,10 @@ describe("everyday and Pidgin phrasings", () => {
     expect(p("hi")).toBeNull();
   });
 });
+
+describe("the gift button's label", () => {
+  it("\"my gift\" shows what they hold", () => {
+    expect(parseStockRequest("my gift")).toEqual({ intent: "holdings" });
+    expect(parseStockRequest("My gifts")).toEqual({ intent: "holdings" });
+  });
+});

@@ -318,7 +318,7 @@ export function parseStockRequest(input: string): StockRequest | null {
   if (RESEARCH_RE.test(lower)) return { intent: "research", question: text, queries: researchQueries(lower) };
 
   // What do I own.
-  if (!SELL.test(lower) && !BUY.test(lower) && /\b(my (stocks?|portfolio|holdings|shares|investments?)|portfolio|holdings|what (do i|stocks do i) (own|have|hold)|wetin i (get|own|hold)|how (is|are|my) (my )?(money|stocks?|portfolio|investments?|shares)( is| are| dey| doing)*|how much (have i|did i|i have) (made|make|gained|lost|earned)|am i (in )?(profit|loss|up|down)|(what\W?s |show )?my (profit|gains?|returns?|p ?(&|and) ?l|pnl))\b/.test(lower)) {
+  if (!SELL.test(lower) && !BUY.test(lower) && /\b(my (stocks?|gifts?|portfolio|holdings|shares|investments?)|portfolio|holdings|what (do i|stocks do i) (own|have|hold)|wetin i (get|own|hold)|how (is|are|my) (my )?(money|stocks?|portfolio|investments?|shares)( is| are| dey| doing)*|how much (have i|did i|i have) (made|make|gained|lost|earned)|am i (in )?(profit|loss|up|down)|(what\W?s |show )?my (profit|gains?|returns?|p ?(&|and) ?l|pnl))\b/.test(lower)) {
     return { intent: "holdings" };
   }
 
