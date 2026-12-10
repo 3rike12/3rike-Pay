@@ -105,7 +105,7 @@ export interface StockBotDeps {
   /** Start paying dollars straight into the stocks wallet: sends a payment link. */
   deposit(phone: string, user: any, usd: number): Promise<unknown>;
   /** Sends the gift picture with a caption. Resolves true when it was sent; false (or absent) and the text goes alone. */
-  giftCard?(phone: string, card: { from: string | null; shares: string; ticker: string; company: string }, caption: string): Promise<boolean>;
+  giftCard?(phone: string, card: { from: string | null; shares: string; ticker: string; company: string; iconUrl?: string | null }, caption: string): Promise<boolean>;
   /** Gifting shares to another person on 3riKE. Absent: gifting is off. */
   gift?: {
     findUser(phone: string): Promise<{ id: string; phone: string } | null>;
@@ -893,7 +893,7 @@ export function createStockBot(deps: StockBotDeps) {
     const from = pending.anonymous ? null : user.name ? String(user.name) : "A friend on 3riKE";
     if (pending.toPhone) {
       const caption = `🎁 *You got a gift!*\n\n${from ?? "Someone"} gave you ${shares} shares of ${label(pending.token)}.\n\nSee them with *my stocks*.`;
-      const card = { from, shares, ticker: pending.token.ticker, company: pending.token.name };
+      const card = { from, shares, ticker: pending.token.ticker, company: pending.token.name, iconUrl: pending.token.iconUrl ?? null };
       const withPicture = deps.giftCard ? await deps.giftCard(pending.toPhone, card, caption).catch(() => false) : false;
       if (!withPicture) await deps.send(pending.toPhone, caption).catch(() => null);
     }

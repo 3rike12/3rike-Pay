@@ -52,6 +52,8 @@ export interface StockToken {
   isin: string | null;
   /** Tokens in existence (from the API). Used only as a rough size ranking, never as a price. */
   totalSupply: number | null;
+  /** The token's logo (the API's icon_url), or null. Only ever used to draw a picture. */
+  iconUrl?: string | null;
 }
 
 const ADDRESS_RE = /^0x[a-fA-F0-9]{40}$/;
@@ -98,6 +100,10 @@ export function normalizeStock(raw: any): StockToken | null {
     navUpdatedAt: (pick(raw, ["nav_price_updated_at", "navPriceUpdatedAt"]) as string | undefined) ?? null,
     isin: (pick(raw, ["isin"]) as string | undefined) ?? null,
     totalSupply: Number.isFinite(supply) && supply > 0 ? supply : null,
+    iconUrl: ((): string | null => {
+      const u = pick(raw, ["icon_url", "iconUrl", "logo_url"]);
+      return typeof u === "string" && /^https:\/\//i.test(u) ? u : null;
+    })(),
   };
 }
 

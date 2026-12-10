@@ -103,3 +103,29 @@ describe("anonymous gifts", () => {
     expect(parseGiftRequest("gift half my tesla to 08012345678")).not.toHaveProperty("anonymous");
   });
 });
+
+import { loadLogo } from "@/services/giftCard";
+
+describe("the logo on the gift card", () => {
+  const reply = (type: string, body: Buffer | string, ok = true) =>
+    (async () => ({ ok, headers: { get: () => type }, arrayBuffer: async () => new Uint8Array(Buffer.from(body)).buffer })) as any;
+
+  it("loads an https image as a data URI", async () => {
+    expect(await loadLogo("https://x.test/a.png", reply("image/png", "abc"))).toBe(`data:image/png;base64,${Buffer.from("abc").toString("base64")}`);
+  });
+  it("refuses plain http, non-images, oversized files and errors", async () => {
+    expect(await loadLogo("http://x.test/a.png", reply("image/png", "abc"))).toBeNull();
+    expect(await loadLogo("https://x.test/a", reply("text/html", "<html>"))).toBeNull();
+    expect(await loadLogo("https://x.test/a.png", reply("image/png", Buffer.alloc(1_000_001)))).toBeNull();
+    expect(await loadLogo("https://x.test/a.png", (async () => { throw new Error("down"); }) as any)).toBeNull();
+    expect(await loadLogo(null)).toBeNull();
+  });
+  it("shows the logo when there is one, the ticker when there is not, and survives a logo it cannot draw", () => {
+    const svg = giftCardSvg({ from: "Ada", shares: "2", ticker: "TSLA", company: "Tesla", logo: "data:image/png;base64,AAAA" });
+    expect(svg).toContain('href="data:image/png;base64,AAAA"');
+    const plain = giftCardSvg({ from: "Ada", shares: "2", ticker: "TSLA", company: "Tesla" });
+    expect(plain).toContain(">TSLA<");
+    const png = renderGiftCard({ from: "Ada", shares: "2", ticker: "TSLA", company: "Tesla", logo: "data:image/png;base64,not-an-image" });
+    expect(png.subarray(0, 4).toString("hex")).toBe("89504e47");
+  });
+});

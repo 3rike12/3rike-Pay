@@ -37,7 +37,7 @@ import { checkLimits } from "@/rails/limits";
 import { randomUUID } from "crypto";
 import { createStockBot } from "@/bot/stocks";
 import { findUserByPhone, giftShares } from "@/services/stockGifts";
-import { renderGiftCard } from "@/services/giftCard";
+import { loadLogo, renderGiftCard } from "@/services/giftCard";
 import { deliverGiftCard } from "@/services/giftDelivery";
 import { fetchStockInfo, renderChartPng, chartCaption } from "@/services/stockChart";
 import { prismaWatchStore } from "@/services/stockWatch";
@@ -195,10 +195,10 @@ const stockBot = createStockBot({
   orders: stockOrders,
   gift: { findUser: findUserByPhone, give: giftShares },
   // Free-form picture within a day of their last message to us, the approved template otherwise (first-timers).
-  giftCard: (phone, card, caption) =>
+  giftCard: async (phone, card, caption) =>
     deliverGiftCard(whatsapp, {
       phone,
-      png: renderGiftCard(card),
+      png: renderGiftCard({ ...card, logo: await loadLogo(card.iconUrl) }),
       caption,
       templateName: process.env.WHATSAPP_GIFT_TEMPLATE || "stock_gift",
       templateParams: [card.from ?? "Someone", card.shares, card.company],

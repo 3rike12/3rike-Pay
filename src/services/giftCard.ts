@@ -14,6 +14,26 @@ export interface GiftCardInput {
   shares: string;
   ticker: string;
   company: string;
+  /** The company's or token's logo as a data: URI (see loadLogo). Absent: the ticker is drawn in its place. */
+  logo?: string | null;
+}
+
+const MAX_LOGO_BYTES = 1_000_000;
+const LOGO_TYPES = ["image/png", "image/jpeg", "image/svg+xml", "image/webp"];
+
+/** Fetch a logo for the card. https only, small, an image: anything else is null and the card shows the ticker. */
+export async function loadLogo(url: string | null | undefined, fetcher: typeof fetch = fetch): Promise<string | null> {
+  if (!url || !/^https:\/\//i.test(url)) return null;
+  try {
+    const res = await fetcher(url, { signal: AbortSignal.timeout(5000), redirect: "follow" });
+    const type = (res.headers.get("content-type") || "").split(";")[0].trim().toLowerCase();
+    if (!res.ok || !LOGO_TYPES.includes(type)) return null;
+    const buf = Buffer.from(await res.arrayBuffer());
+    if (buf.length === 0 || buf.length > MAX_LOGO_BYTES) return null;
+    return `data:${type};base64,${buf.toString("base64")}`;
+  } catch {
+    return null;
+  }
 }
 
 const ASSETS = path.join(process.cwd(), "assets");
@@ -46,20 +66,27 @@ export function giftCardSvg(g: GiftCardInput): string {
 
   <image href="${logo()}" x="330" y="110" width="420" height="124"/>
 
-  <g transform="translate(540 440)">
-    <rect x="-140" y="-40" width="280" height="190" rx="14" fill="${OLIVE}"/>
-    <rect x="-160" y="-92" width="320" height="64" rx="14" fill="${OLIVE}"/>
-    <rect x="-24" y="-92" width="48" height="242" fill="${GOLD}"/>
-    <path d="M0 -92 C -70 -170, -150 -120, -60 -92 Z" fill="${GOLD}"/>
-    <path d="M0 -92 C 70 -170, 150 -120, 60 -92 Z" fill="${GOLD}"/>
+  <!-- the company's logo (or its ticker) in a medallion, with a gift bow on top -->
+  <circle cx="540" cy="440" r="168" fill="${GOLD}"/>
+  <circle cx="540" cy="440" r="154" fill="#ffffff"/>
+  ${
+    g.logo
+      ? `<clipPath id="medal"><circle cx="540" cy="440" r="154"/></clipPath>
+  <image href="${esc(g.logo)}" x="400" y="300" width="280" height="280" preserveAspectRatio="xMidYMid meet" clip-path="url(#medal)"/>`
+      : `<text x="540" y="${g.ticker.length > 4 ? 462 : 478}" text-anchor="middle" font-family="Liberation Sans" font-weight="700" font-size="${g.ticker.length > 4 ? 66 : 92}" fill="${BG}">${esc(g.ticker)}</text>`
+  }
+  <g transform="translate(540 272)">
+    <path d="M0 0 C -60 -88, -150 -64, -92 -6 C -60 20, -20 12, 0 0 Z" fill="${GOLD}"/>
+    <path d="M0 0 C 60 -88, 150 -64, 92 -6 C 60 20, 20 12, 0 0 Z" fill="${GOLD}"/>
+    <circle cx="0" cy="-2" r="22" fill="#e6b93a"/>
   </g>
 
-  <text x="540" y="690" text-anchor="middle" font-family="Liberation Sans" font-weight="700" font-size="40" letter-spacing="8" fill="${GOLD}">YOU'VE BEEN GIFTED</text>
-  <text x="540" y="810" text-anchor="middle" font-family="Liberation Sans" font-weight="700" font-size="124" fill="${CREAM}">${esc(shares)}</text>
-  <text x="540" y="890" text-anchor="middle" font-family="Liberation Sans" font-weight="700" font-size="${companySize}" fill="${CREAM}">${esc(company)}</text>
+  <text x="540" y="720" text-anchor="middle" font-family="Liberation Sans" font-weight="700" font-size="40" letter-spacing="8" fill="${GOLD}">YOU'VE BEEN GIFTED</text>
+  <text x="540" y="838" text-anchor="middle" font-family="Liberation Sans" font-weight="700" font-size="124" fill="${CREAM}">${esc(shares)}</text>
+  <text x="540" y="914" text-anchor="middle" font-family="Liberation Sans" font-weight="700" font-size="${companySize}" fill="${CREAM}">${esc(company)}</text>
 
-  <rect x="${540 - 22 - g.ticker.length * 17}" y="925" width="${44 + g.ticker.length * 34}" height="64" rx="32" fill="${PANEL}" stroke="${OLIVE}" stroke-width="3"/>
-  <text x="540" y="971" text-anchor="middle" font-family="Liberation Sans" font-weight="700" font-size="38" fill="${OLIVE}">${esc(g.ticker)}</text>
+  <rect x="${540 - 22 - g.ticker.length * 17}" y="946" width="${44 + g.ticker.length * 34}" height="64" rx="32" fill="${PANEL}" stroke="${OLIVE}" stroke-width="3"/>
+  <text x="540" y="992" text-anchor="middle" font-family="Liberation Sans" font-weight="700" font-size="38" fill="${OLIVE}">${esc(g.ticker)}</text>
 
   <text x="540" y="1110" text-anchor="middle" font-family="Liberation Sans" font-size="46" fill="${CREAM}">${esc(from)}</text>
   <text x="540" y="1240" text-anchor="middle" font-family="Liberation Sans" font-size="32" fill="${MUTED}">Send "my stocks" to see it on 3riKE</text>
@@ -68,6 +95,16 @@ export function giftCardSvg(g: GiftCardInput): string {
 
 /** The card as a PNG, ready to upload to WhatsApp. */
 export function renderGiftCard(g: GiftCardInput): Buffer {
+  try {
+    return draw(g);
+  } catch (error) {
+    // A logo the renderer cannot read must not stop the gift card: draw it with the ticker instead.
+    if (g.logo) return draw({ ...g, logo: null });
+    throw error;
+  }
+}
+
+function draw(g: GiftCardInput): Buffer {
   const resvg = new Resvg(giftCardSvg(g), {
     font: {
       fontFiles: [path.join(ASSETS, "fonts", "LiberationSans-Bold.ttf"), path.join(ASSETS, "fonts", "LiberationSans-Regular.ttf")],
