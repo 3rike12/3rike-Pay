@@ -300,4 +300,6 @@ The app runs `prisma db push` on boot, so `DATABASE_URL` must point at a databas
 
 ## Licence
 
+
+
 [MIT](LICENSE). The Geist, Geist Mono and Instrument Serif typefaces in the pictures are under the SIL Open Font License.
