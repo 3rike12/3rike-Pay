@@ -633,3 +633,12 @@ model ConcordiumProof {
 
   @@index([userId, status])
 }
+
+// ============================================
+// When each phone number last messaged us. WhatsApp lets us send free-form messages (and pictures) only within
+// 24 hours of that; otherwise only an approved template. First-time people have no row.
+// ============================================
+model WhatsAppContact {
+  phone         String   @id          // the same local form as User.phone
+  lastInboundAt DateTime
+}

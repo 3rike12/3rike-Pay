@@ -12,6 +12,7 @@ import { prisma, logWebhookEvent } from "@/services/database";
 import { autoramp } from "@/services/autoramp";
 import { flutterwave } from "@/services/flutterwave";
 import { ledger } from "@/services/ledger";
+import { markInbound } from "@/services/whatsappWindow";
 import { cleanPhone, formatAmount, formatCurrency, redactPhone, redactSensitiveText } from "@/utils/helpers";
 import { applyOfframpEvent } from "@/services/cashout";
 import { verifyTodenWebhook } from "@/services/toden";
@@ -66,6 +67,7 @@ router.post("/whatsapp", async (req: Request, res: Response) => {
         if (value.messages) {
           for (const msg of value.messages) {
             const phone = cleanPhone(msg.from);
+            void markInbound(phone); // starts WhatsApp's 24-hour window for free-form messages to them
             const contact = value.contacts?.[0];
             const name = contact?.profile?.name || "";
 
