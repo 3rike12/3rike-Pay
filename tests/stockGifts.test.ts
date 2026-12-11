@@ -135,9 +135,21 @@ describe("shares or dollars", () => {
     expect(parseGiftRequest("gift 2 shares of tesla to 08012345678")).toEqual({ intent: "gift", query: "tesla", to: "08012345678", shares: 2 });
     expect(parseGiftRequest("send 0.5 shares of apple to 08012345678")).toMatchObject({ query: "apple", shares: 0.5 });
   });
-  it("a bare number or a dollar sign is what it is worth", () => {
-    expect(parseGiftRequest("Gift 0.01rkt to 08033069673")).toMatchObject({ query: "rkt", amount: 0.01 });
+  it("a dollar sign is what it is worth; a number before the stock is an amount of it", () => {
+    expect(parseGiftRequest("Gift 0.01rkt to 08033069673")).toMatchObject({ query: "rkt", shares: 0.01 });
     expect(parseGiftRequest("gift $5 of nvidia to 08012345678")).toMatchObject({ query: "nvidia", amount: 5, currency: "USD" });
     expect(parseGiftRequest("gift 5 shares of nvidia to 08012345678")).not.toHaveProperty("amount");
+  });
+});
+
+describe("gift: a number straight before the stock name is an amount of the stock", () => {
+  it("'gift 0.01 rkt to ...' is 0.01 shares, not $0.01", () => {
+    const r = parseGiftRequest("Gift 0.01 rkt to 09161794598");
+    expect(r?.shares).toBe(0.01);
+    expect(r?.amount).toBeUndefined();
+  });
+  it("money wording stays money", () => {
+    expect(parseGiftRequest("gift $5 of tesla to 09161794598")?.amount).toBe(5);
+    expect(parseGiftRequest("gift 5 dollars tesla to 09161794598")?.shares).toBeUndefined();
   });
 });
