@@ -52,44 +52,69 @@ const clip = (s: string, n: number) => (s.length > n ? `${s.slice(0, n - 1).trim
 
 export function giftCardSvg(g: GiftCardInput): string {
   const company = clip(g.company.trim() || g.ticker, 30);
-  const companySize = company.length > 22 ? 46 : 58;
-  const from = g.from ? `From ${clip(g.from.trim(), 26)}` : "From someone who thinks of you";
-  const shares = `${g.shares} ${g.shares === "1" ? "share" : "shares"}`;
+  const companySize = company.length > 24 ? 44 : company.length > 18 ? 52 : 60;
+  const name = g.from ? clip(g.from.trim(), 24) : "Someone who thinks of you";
+  const nameSize = name.length > 20 ? 46 : 58;
+  const word = g.shares === "1" ? "share" : "shares";
+  const bigSize = g.shares.length > 6 ? 110 : g.shares.length > 4 ? 140 : 168;
+  const pillW = 52 + g.ticker.length * 30;
+  // Fixed confetti: the same card every time for the same gift.
+  const confetti = [
+    [140, 330, 14, GOLD, 25], [940, 300, 12, OLIVE, -20], [210, 560, 10, OLIVE, 40], [900, 590, 16, GOLD, 15],
+    [110, 760, 12, GOLD, -35], [970, 800, 10, OLIVE, 30], [300, 250, 9, OLIVE, 10], [790, 240, 11, GOLD, -15],
+    [170, 1000, 11, OLIVE, 20], [930, 1020, 13, GOLD, -30], [70, 520, 8, OLIVE, 0], [1010, 470, 9, GOLD, 0],
+  ]
+    .map(([x, y, r, c, rot]) => `<rect x="${x}" y="${y}" width="${r}" height="${Number(r) * 2.2}" rx="3" fill="${c}" opacity="0.85" transform="rotate(${rot} ${x} ${y})"/>`)
+    .join("\n  ");
+  const medal = g.logo
+    ? `<clipPath id="medal"><circle cx="540" cy="545" r="168"/></clipPath>
+  <image href="${esc(g.logo)}" x="392" y="397" width="296" height="296" preserveAspectRatio="xMidYMid meet" clip-path="url(#medal)"/>`
+    : `<text x="540" y="${g.ticker.length > 4 ? 575 : 585}" text-anchor="middle" font-family="Liberation Sans" font-weight="700" font-size="${g.ticker.length > 4 ? 72 : 104}" fill="${BG}">${esc(g.ticker)}</text>`;
   return `<svg xmlns="http://www.w3.org/2000/svg" width="1080" height="1350" viewBox="0 0 1080 1350">
   <defs>
-    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#14160a"/><stop offset="1" stop-color="${BG}"/></linearGradient>
+    <radialGradient id="glow" cx="0.5" cy="0.4" r="0.7"><stop offset="0" stop-color="#3a4708"/><stop offset="0.55" stop-color="#14160a"/><stop offset="1" stop-color="${BG}"/></radialGradient>
+    <linearGradient id="gold" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#ffe58a"/><stop offset="1" stop-color="#d9a21f"/></linearGradient>
+    <linearGradient id="ribbon" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="${OLIVE}"/><stop offset="1" stop-color="#5f7503"/></linearGradient>
   </defs>
-  <rect width="1080" height="1350" fill="url(#bg)"/>
-  <circle cx="1010" cy="140" r="260" fill="${OLIVE}" opacity="0.10"/>
-  <circle cx="60" cy="1230" r="300" fill="${OLIVE}" opacity="0.08"/>
-  <rect x="48" y="48" width="984" height="1254" rx="44" fill="none" stroke="${OLIVE}" stroke-opacity="0.55" stroke-width="3"/>
+  <rect width="1080" height="1350" fill="url(#glow)"/>
+  <circle cx="540" cy="545" r="330" fill="none" stroke="${GOLD}" stroke-opacity="0.10" stroke-width="2"/>
+  <circle cx="540" cy="545" r="270" fill="none" stroke="${GOLD}" stroke-opacity="0.16" stroke-width="2"/>
+  ${confetti}
+  <rect x="42" y="42" width="996" height="1266" rx="52" fill="none" stroke="url(#gold)" stroke-width="3" stroke-opacity="0.7"/>
 
-  <image href="${logo()}" x="330" y="110" width="420" height="124"/>
+  <image href="${logo()}" x="370" y="78" width="340" height="100"/>
 
-  <!-- the company's logo (or its ticker) in a medallion, with a gift bow on top -->
-  <circle cx="540" cy="440" r="168" fill="${GOLD}"/>
-  <circle cx="540" cy="440" r="154" fill="#ffffff"/>
-  ${
-    g.logo
-      ? `<clipPath id="medal"><circle cx="540" cy="440" r="154"/></clipPath>
-  <image href="${esc(g.logo)}" x="400" y="300" width="280" height="280" preserveAspectRatio="xMidYMid meet" clip-path="url(#medal)"/>`
-      : `<text x="540" y="${g.ticker.length > 4 ? 462 : 478}" text-anchor="middle" font-family="Liberation Sans" font-weight="700" font-size="${g.ticker.length > 4 ? 66 : 92}" fill="${BG}">${esc(g.ticker)}</text>`
-  }
-  <g transform="translate(540 272)">
-    <path d="M0 0 C -60 -88, -150 -64, -92 -6 C -60 20, -20 12, 0 0 Z" fill="${GOLD}"/>
-    <path d="M0 0 C 60 -88, 150 -64, 92 -6 C 60 20, 20 12, 0 0 Z" fill="${GOLD}"/>
-    <circle cx="0" cy="-2" r="22" fill="#e6b93a"/>
+  <!-- ribbon banner -->
+  <g transform="translate(540 236)">
+    <path d="M-250 -34 H250 L222 0 L250 34 H-250 L-222 0 Z" fill="url(#ribbon)"/>
+    <text x="0" y="14" text-anchor="middle" font-family="Liberation Sans" font-weight="700" font-size="38" letter-spacing="7" fill="${CREAM}">A GIFT FOR YOU</text>
   </g>
 
-  <text x="540" y="720" text-anchor="middle" font-family="Liberation Sans" font-weight="700" font-size="40" letter-spacing="8" fill="${GOLD}">YOU'VE BEEN GIFTED</text>
-  <text x="540" y="838" text-anchor="middle" font-family="Liberation Sans" font-weight="700" font-size="124" fill="${CREAM}">${esc(shares)}</text>
-  <text x="540" y="914" text-anchor="middle" font-family="Liberation Sans" font-weight="700" font-size="${companySize}" fill="${CREAM}">${esc(company)}</text>
+  <!-- the company's logo (or its ticker) in a medallion, with a gift bow on top -->
+  <circle cx="540" cy="545" r="196" fill="url(#gold)"/>
+  <circle cx="540" cy="545" r="180" fill="${BG}"/>
+  <circle cx="540" cy="545" r="168" fill="#ffffff"/>
+  ${medal}
+  <g transform="translate(540 362)">
+    <path d="M0 0 C -64 -96, -164 -70, -100 -6 C -66 22, -22 14, 0 0 Z" fill="url(#gold)"/>
+    <path d="M0 0 C 64 -96, 164 -70, 100 -6 C 66 22, 22 14, 0 0 Z" fill="url(#gold)"/>
+    <path d="M-8 8 L-52 78 L-18 62 Z" fill="#d9a21f"/>
+    <path d="M8 8 L52 78 L18 62 Z" fill="#d9a21f"/>
+    <circle cx="0" cy="-2" r="24" fill="#e6b93a"/>
+  </g>
 
-  <rect x="${540 - 22 - g.ticker.length * 17}" y="946" width="${44 + g.ticker.length * 34}" height="64" rx="32" fill="${PANEL}" stroke="${OLIVE}" stroke-width="3"/>
-  <text x="540" y="992" text-anchor="middle" font-family="Liberation Sans" font-weight="700" font-size="38" fill="${OLIVE}">${esc(g.ticker)}</text>
+  <text x="540" y="905" text-anchor="middle" font-family="Liberation Sans" font-weight="700" fill="${CREAM}"><tspan font-size="${bigSize}">${esc(g.shares)}</tspan><tspan font-size="64" fill="${GOLD}" dx="18">${word}</tspan></text>
+  <text x="540" y="982" text-anchor="middle" font-family="Liberation Sans" font-weight="700" font-size="${companySize}" fill="${CREAM}">${esc(company)}</text>
+  <rect x="${540 - pillW / 2}" y="1010" width="${pillW}" height="62" rx="31" fill="${PANEL}" stroke="${OLIVE}" stroke-width="3"/>
+  <text x="540" y="1053" text-anchor="middle" font-family="Liberation Sans" font-weight="700" font-size="36" fill="${OLIVE}">${esc(g.ticker)}</text>
 
-  <text x="540" y="1110" text-anchor="middle" font-family="Liberation Sans" font-size="46" fill="${CREAM}">${esc(from)}</text>
-  <text x="540" y="1240" text-anchor="middle" font-family="Liberation Sans" font-size="32" fill="${MUTED}">Send "my stocks" to see it on 3riKE</text>
+  <line x1="200" y1="1130" x2="440" y2="1130" stroke="${OLIVE}" stroke-opacity="0.5" stroke-width="2"/>
+  <circle cx="540" cy="1130" r="7" fill="${GOLD}"/>
+  <line x1="640" y1="1130" x2="880" y2="1130" stroke="${OLIVE}" stroke-opacity="0.5" stroke-width="2"/>
+
+  <text x="540" y="1184" text-anchor="middle" font-family="Liberation Sans" font-size="30" letter-spacing="6" fill="${MUTED}">FROM</text>
+  <text x="540" y="1244" text-anchor="middle" font-family="Liberation Sans" font-weight="700" font-size="${nameSize}" fill="${CREAM}">${esc(name)}</text>
+  <text x="540" y="1280" text-anchor="middle" font-family="Liberation Sans" font-size="26" fill="${MUTED}">Send "my gift" on WhatsApp to claim it</text>
 </svg>`;
 }
 
