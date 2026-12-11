@@ -83,11 +83,11 @@ describe("the gift card", () => {
     expect(png.length).toBeGreaterThan(10_000);
   });
   it("names the sender, or hides them when anonymous", () => {
-    expect(giftCardSvg({ from: "Ada", shares: "2", ticker: "TSLA", company: "Tesla" })).toContain("From Ada");
+    expect(giftCardSvg({ from: "Ada", shares: "2", ticker: "TSLA", company: "Tesla" })).toContain(">Ada<");
     const hidden = giftCardSvg({ from: null, shares: "1", ticker: "TSLA", company: "Tesla" });
-    expect(hidden).not.toContain("From Ada");
-    expect(hidden).toContain("someone who thinks of you");
-    expect(hidden).toContain("1 share<");
+    expect(hidden).not.toContain(">Ada<");
+    expect(hidden).toContain("Someone who thinks of you");
+    expect(hidden).toContain(">share<");
   });
   it("cannot be broken by markup in a name", () => {
     const svg = giftCardSvg({ from: "<b>&Bob\"", shares: "2", ticker: "A&B", company: "x" });

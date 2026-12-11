@@ -38,7 +38,7 @@ import { randomUUID } from "crypto";
 import { createStockBot, label, sharesText } from "@/bot/stocks";
 import { parseGiftWelcome } from "@/utils/stockNlu";
 import { findUserByPhone, giftShares } from "@/services/stockGifts";
-import { loadLogo, renderGiftCard } from "@/services/giftCard";
+import { renderGiftCard } from "@/services/giftCard";
 import { deliverGiftCard } from "@/services/giftDelivery";
 import { claimPendingGifts, holdGift, type SettledGift } from "@/services/pendingGifts";
 import { fetchStockInfo, renderChartPng, chartCaption } from "@/services/stockChart";
@@ -200,7 +200,7 @@ const stockBot = createStockBot({
   giftCard: async (phone, card, caption) =>
     deliverGiftCard(whatsapp, {
       phone,
-      png: renderGiftCard({ ...card, logo: await loadLogo(card.iconUrl) }),
+      png: renderGiftCard(card),
       caption,
       templateName: process.env.WHATSAPP_GIFT_TEMPLATE || "gift_stocks_new_members",
       templateParams: [card.from ?? "Someone", card.shares, card.company],
@@ -1336,7 +1336,7 @@ async function announceGifts(phone: string, gifts: SettledGift[]) {
     const token = stocks.find((s) => s.address === g.tokenAddress);
     const what = token ? `${sharesText(g.units, token)} shares of ${label(token)}` : "some shares";
     const from = g.anonymous ? "Someone" : g.senderName || "A friend on 3riKE";
-    await whatsapp.sendTextMessage(phone, `🎁 *You got a gift!*\n\n${from} gave you ${what}. Send *my stocks* to see it.`).catch(() => null);
+    await whatsapp.sendTextMessage(phone, `🎁 *${from} just gifted you ${what}!*\n\nSend *my stocks* to see it.`).catch(() => null);
   }
 }
 

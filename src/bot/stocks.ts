@@ -922,7 +922,7 @@ export function createStockBot(deps: StockBotDeps) {
     }
     const shares = sharesText(units, pending.token);
     const from = pending.anonymous ? null : user.name ? String(user.name) : "A friend on 3riKE";
-    const caption = `🎁 *You got a gift!*\n\n${from ?? "Someone"} gave you ${shares} shares of ${label(pending.token)} on 3riKE.\n\nSend *my gift* to claim it.`;
+    const caption = `🎁 *${from ?? "Someone"} just gifted you ${shares} shares of ${label(pending.token)}!*\n\nSend *my gift* to unwrap it.`;
     const card = { from, shares, ticker: pending.token.ticker, company: pending.token.name, iconUrl: pending.token.iconUrl ?? null };
     const told = deps.giftCard ? await deps.giftCard(pending.toPhone, card, caption).catch(() => false) : false;
     return say(
@@ -946,7 +946,7 @@ export function createStockBot(deps: StockBotDeps) {
     // Named: their name, or "a friend" when none is saved (never their number). Anonymous: no name at all.
     const from = pending.anonymous ? null : user.name ? String(user.name) : "A friend on 3riKE";
     if (pending.toPhone) {
-      const caption = `🎁 *You got a gift!*\n\n${from ?? "Someone"} gave you ${shares} shares of ${label(pending.token)}.\n\nSee them with *my stocks*.`;
+      const caption = `🎁 *${from ?? "Someone"} just gifted you ${shares} shares of ${label(pending.token)}!*\n\nSend *my stocks* to see them.`;
       const card = { from, shares, ticker: pending.token.ticker, company: pending.token.name, iconUrl: pending.token.iconUrl ?? null };
       const withPicture = deps.giftCard ? await deps.giftCard(pending.toPhone, card, caption).catch(() => false) : false;
       if (!withPicture) await deps.send(pending.toPhone, caption).catch(() => null);

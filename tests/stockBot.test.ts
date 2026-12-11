@@ -392,7 +392,7 @@ describe("gifting", () => {
     await bot.handleConfirm(PHONE, NG, session!, "yes");
     expect(gifts[0]).toMatchObject({ toUserId: "friend", units: 2n * ONE });
     expect(last()).toContain("*Gifted*");
-    expect(toldFriend[0][1]).toContain("You got a gift");
+    expect(toldFriend[0][1]).toContain("just gifted you");
   });
 
   it("a number of shares is gifted as shares, and the confirm shows what it is worth", async () => {
@@ -423,12 +423,12 @@ describe("gifting", () => {
     await bot.tryHandle(PHONE, { ...NG, name: "Ada" }, "gift half my tesla to 08099990000");
     await bot.handleConfirm(PHONE, { ...NG, name: "Ada" }, session!, "yes");
     expect(cards[0].card).toMatchObject({ from: "Ada", shares: "2", ticker: "TSLA" });
-    expect(cards[0].caption).toContain("Ada gave you");
+    expect(cards[0].caption).toContain("Ada just gifted you");
     await bot.tryHandle(PHONE, { ...NG, name: "Ada" }, "gift half my tesla to 08099990000 anonymously");
     expect(last()).toContain("won't see your name");
     await bot.handleConfirm(PHONE, { ...NG, name: "Ada" }, session!, "yes");
     expect(cards[1].card.from).toBeNull();
-    expect(cards[1].caption).toContain("Someone gave you");
+    expect(cards[1].caption).toContain("Someone just gifted you");
     expect(cards[1].caption).not.toContain("Ada");
   });
 
@@ -442,7 +442,7 @@ describe("gifting", () => {
     });
     await bot.tryHandle(PHONE, NG, "gift half my tesla to 08099990000");
     await bot.handleConfirm(PHONE, NG, session!, "yes");
-    expect(told[0]).toContain("You got a gift");
+    expect(told[0]).toContain("just gifted you");
   });
 
   it("tapping My gift welcomes them and shows what they hold", async () => {
@@ -489,7 +489,7 @@ describe("gifting", () => {
       await bot.handleConfirm(PHONE, { ...NG, name: "Chibuikem" }, session!, "yes");
       expect(held_[0]).toMatchObject({ toPhone: "08033059673", units: 2n * ONE, anonymous: false, senderName: "Chibuikem" });
       expect(cards[0].p).toBe("08033059673");
-      expect(cards[0].caption).toContain("Chibuikem gave you");
+      expect(cards[0].caption).toContain("Chibuikem just gifted you");
       expect(last()).toContain("we've messaged them");
     });
 
