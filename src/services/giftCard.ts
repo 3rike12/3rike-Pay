@@ -69,9 +69,13 @@ export function giftCardSvg(g: GiftCardInput): string {
   const medal = g.logo
     ? `<clipPath id="medal"><circle cx="540" cy="545" r="168"/></clipPath>
   <image href="${esc(g.logo)}" x="392" y="397" width="296" height="296" preserveAspectRatio="xMidYMid meet" clip-path="url(#medal)"/>`
-    : `<text x="540" y="${g.ticker.length > 4 ? 575 : 585}" text-anchor="middle" font-family="Liberation Sans" font-weight="700" font-size="${g.ticker.length > 4 ? 72 : 104}" fill="${BG}">${esc(g.ticker)}</text>`;
+    : // The same look for every stock: its ticker, and a rising line (what a stock is), so no company logo is needed.
+      `<text x="540" y="${g.ticker.length > 4 ? 548 : 556}" text-anchor="middle" font-family="Liberation Sans" font-weight="700" font-size="${g.ticker.length > 4 ? 78 : g.ticker.length > 3 ? 94 : 112}" letter-spacing="3" fill="${CREAM}">${esc(g.ticker)}</text>
+  <path d="M446 650 L486 628 L512 640 L556 600 L584 614 L638 568" fill="none" stroke="url(#gold)" stroke-width="9" stroke-linecap="round" stroke-linejoin="round"/>
+  <circle cx="638" cy="568" r="11" fill="${GOLD}"/>`;
   return `<svg xmlns="http://www.w3.org/2000/svg" width="1080" height="1350" viewBox="0 0 1080 1350">
   <defs>
+    <radialGradient id="core" cx="0.5" cy="0.35" r="0.8"><stop offset="0" stop-color="#26300a"/><stop offset="1" stop-color="#0b0b0a"/></radialGradient>
     <radialGradient id="glow" cx="0.5" cy="0.4" r="0.7"><stop offset="0" stop-color="#3a4708"/><stop offset="0.55" stop-color="#14160a"/><stop offset="1" stop-color="${BG}"/></radialGradient>
     <linearGradient id="gold" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#ffe58a"/><stop offset="1" stop-color="#d9a21f"/></linearGradient>
     <linearGradient id="ribbon" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="${OLIVE}"/><stop offset="1" stop-color="#5f7503"/></linearGradient>
@@ -93,7 +97,7 @@ export function giftCardSvg(g: GiftCardInput): string {
   <!-- the company's logo (or its ticker) in a medallion, with a gift bow on top -->
   <circle cx="540" cy="545" r="196" fill="url(#gold)"/>
   <circle cx="540" cy="545" r="180" fill="${BG}"/>
-  <circle cx="540" cy="545" r="168" fill="#ffffff"/>
+  <circle cx="540" cy="545" r="168" fill="${g.logo ? "#ffffff" : "url(#core)"}"/>
   ${medal}
   <g transform="translate(540 362)">
     <path d="M0 0 C -64 -96, -164 -70, -100 -6 C -66 22, -22 14, 0 0 Z" fill="url(#gold)"/>
