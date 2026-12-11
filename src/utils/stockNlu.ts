@@ -278,7 +278,9 @@ export function parseGiftRequest(input: string): Extract<StockRequest, { intent:
   if ((verb === "send" || verb === "transfer") && !/\b(shares?|stocks?|of)\b/i.test(thing)) return null;
   const { text: noCurrency0, currency } = takeCurrency(thing);
   // "2 shares of tesla": a number of shares. Anything else with a number ("$5 of tesla", "0.01 rkt") is money's worth.
-  const sharesMatch = noCurrency0.match(/(\d+(?:\.\d+)?)\s*shares?\b/i);
+  // "0.01 rkt": a number straight before the stock's name, with no money word, is an amount of that stock.
+  const bare = !currency && !/\b(worth|of)\b/i.test(noCurrency0) ? noCurrency0.match(/^\s*(\d+(?:\.\d+)?)\s*(?=[a-z])(?!(?:k|m|kay|mil|milla)\b)/i) : null;
+  const sharesMatch = noCurrency0.match(/(\d+(?:\.\d+)?)\s*shares?\b/i) ?? bare;
   const shares = sharesMatch ? Number(sharesMatch[1]) : undefined;
   const noCurrency = sharesMatch ? noCurrency0.replace(sharesMatch[0], " ") : noCurrency0;
   const fraction = shares !== undefined ? undefined : /\b(all|everything|entire|whole)\b/i.test(noCurrency) ? 1 : /\bhalf\b/i.test(noCurrency) ? 0.5 : /\bquarter\b/i.test(noCurrency) ? 0.25 : undefined;
