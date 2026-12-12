@@ -4,6 +4,12 @@ Buy and hold a tokenized US Treasury bill from WhatsApp, like a stock: `buy $10 
 **Testnet only.** The token is a mock (`contracts/MockTBill.sol`): its price starts at 1.00 USDC and grows at a fixed yearly rate
 (450 bps by default, about 4.5%), so a holder's value rises over time. That rise shows up as the gain in `my stocks`.
 
+## Keep it away from real money
+The bills are mocks on a testnet, so they are fenced off: the app only switches them on when the instance's own treasury token
+(`TREASURY_TOKEN_CONTRACT`) is the Base Sepolia USDC. A production instance with the bill variables set by mistake logs an error and
+keeps them off. Run the bills as a **separate testnet instance with its own database**, never next to the instance that holds real
+balances: they spend from the same dollar wallet, and mock bills must not be bought with real money.
+
 ## How it fits
 - A new venue, `src/services/venues/tbill.ts`: the contract sells and redeems at its own price, so a buy is `approve(USDC)` then
   `buy(usdc)`, and a sell is one `redeem(tokens)`. Same safety rules as the 0x venue (trade written down before sending, idempotent

@@ -100,6 +100,12 @@ export function ngnBillToken(contract: string, nav: bigint, ngnPerUsd: bigint, n
 }
 
 const ADDR = /^0x[a-fA-F0-9]{40}$/;
+const BASE_SEPOLIA_USDC = "0x036cbd53842c5426634e7929541ec2318f3dcf7e";
+
+/** True only when this instance's treasury token is the Base Sepolia USDC: a testnet instance with no real money. */
+export function isTestnetTreasury(): boolean {
+  return String(config.treasury.tokenContract || "").toLowerCase() === BASE_SEPOLIA_USDC;
+}
 
 /**
  * Register whatever is configured: the main venue (stocks), the USD bill and/or the naira bill. Each token goes to
@@ -111,6 +117,13 @@ export function registerConfiguredVenue(): boolean {
   const wantUsd = !!t.contract;
   const wantNgn = !!(t.ngnBill || t.cngn);
   if (!wantUsd && !wantNgn) return main;
+  // The bills are mock tokens on a testnet. They must never run next to real money: only an instance whose own
+  // treasury is the testnet USDC may switch them on, so a production instance that has the variables by mistake
+  // keeps them off.
+  if (!isTestnetTreasury()) {
+    logger.error("The T-bill proof of concept is testnet only; it stays off because this instance's treasury is not the Base Sepolia USDC", { treasuryToken: config.treasury.tokenContract });
+    return main;
+  }
   const missing = [!config.privy.enabled && "the Privy treasury wallet (PRIVY_*)", !config.treasury.address && "TREASURY_ADDRESS"].filter(Boolean);
   if (missing.length) {
     logger.error("Bills are not fully configured; they stay off", { missing });
