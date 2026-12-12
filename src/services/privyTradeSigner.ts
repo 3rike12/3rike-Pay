@@ -22,7 +22,7 @@ const BASE_CAIP2 = "eip155:8453";
 const ADDRESS_RE = /^0x[a-fA-F0-9]{40}$/;
 const APPROVE_SELECTOR = "0x095ea7b3";
 
-export function createPrivyTradeSigner(opts: { allowedTargets: string[]; client?: PrivyEthereumClient }): TradeSigner {
+export function createPrivyTradeSigner(opts: { allowedTargets: string[]; client?: PrivyEthereumClient; caip2?: string }): TradeSigner {
   const allowed = new Set(opts.allowedTargets.filter((a) => ADDRESS_RE.test(a)).map((a) => a.toLowerCase()));
   if (allowed.size === 0) throw new Error("Trade signer needs an allowlist of contract addresses");
 
@@ -44,7 +44,7 @@ export function createPrivyTradeSigner(opts: { allowedTargets: string[]; client?
       if (value && BigInt(value) !== 0n) throw new Error("Refusing to send ether");
 
       const result = await privy.wallets().ethereum().sendTransaction(walletId, {
-        caip2: BASE_CAIP2,
+        caip2: opts.caip2 ?? BASE_CAIP2,
         params: { transaction: { to, data: withBuilderCode(data), value: "0x0" } },
         ...(sponsorGas ? { sponsor: true } : {}),
         idempotency_key: idempotencyKey.slice(0, 64),

@@ -1,4 +1,5 @@
 import { sweepGifts } from "@/services/pendingGifts";
+import { resumeStuckBillOrders } from "@/services/bills";
 import { acquireLock } from "@/utils/idempotency";
 import { getStockVenue } from "@/services/stockVenue";
 import { reconcileStuckOrders } from "@/services/stockOrders";
@@ -66,6 +67,12 @@ export async function runStockJobs(deps: SchedulerDeps = {}): Promise<{ stuck: n
     }
   } catch (error: any) {
     logger.warn("Gift sweep failed", { error: error?.message });
+  }
+  // Naira T-bill orders that were paid for but not settled are finished (a no-op when bills are off).
+  try {
+    await resumeStuckBillOrders();
+  } catch (error: any) {
+    logger.warn("Bill order pass failed", { error: error?.message });
   }
   if (!getStockVenue()) return null;
   const stuck = await reconcileStuckOrders(STUCK_AFTER_MS);
