@@ -10,6 +10,7 @@ export type BillsRequest =
   | { intent: "borrow"; naira: number }
   | { intent: "loans" }
   | { intent: "repay" }
+  | { intent: "faucet" }
   | { intent: "help" };
 
 const BILL = String.raw`(?:t[\s-]?bills?|treasury[\s-]?bills?|(?:ngn|naira)[\s-]?(?:t[\s-]?)?bills?)`;
@@ -27,6 +28,7 @@ export function parseBillsRequest(input: string): BillsRequest | null {
   if (!t || t.startsWith("/")) return null;
   const hasBill = BILL_RE.test(t);
 
+  if (/^(?:please |pls )?(?:get|give me|send me|i want|i need|top ?up|add)?\s*(?:some |free )?test (?:naira|money|funds|ngn)\b|^faucet$/.test(t)) return { intent: "faucet" };
   if (/^(?:please |pls )?(?:repay|pay back|pay off|settle|clear)(?: my| the)?(?: bills?| t[\s-]?bills?)? loan\b/.test(t)) return { intent: "repay" };
   if (/^(?:my|show my|check my|view my) (?:bills? |t[\s-]?bills? )?loans?\b|^what do i owe\b/.test(t)) return { intent: "loans" };
   if (/^(?:please |pls )?(?:borrow|get a loan|take a loan|i want a loan|loan me|lend me)\b/.test(t) && (hasBill || /\bagainst my (?:bills?|t[\s-]?bills?)\b/.test(t))) {

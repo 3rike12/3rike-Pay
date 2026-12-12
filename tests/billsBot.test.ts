@@ -12,6 +12,8 @@ vi.mock("@/services/bills", () => ({
   holdings: async () => ({ units: 1_000_000_000n, value: 1050 }),
   billPrice: async () => 1.05,
   openLoans: async () => [],
+  faucet: async () => 100000,
+  testNaira: async () => 5000,
   borrowLimit: async () => 525,
 }));
 
@@ -34,6 +36,9 @@ describe("what people say about T-bills", () => {
     ["repay my loan", { intent: "repay" }],
     ["pay back my bill loan", { intent: "repay" }],
     ["tbills", { intent: "holdings" }],
+    ["get test naira", { intent: "faucet" }],
+    ["test naira", { intent: "faucet" }],
+    ["faucet", { intent: "faucet" }],
   ];
   for (const [text, want] of cases) it(text, () => expect(parseBillsRequest(text)).toEqual(want));
 
@@ -44,7 +49,7 @@ describe("what people say about T-bills", () => {
 
 describe("the bills bot", () => {
   const sent: string[] = [];
-  const bot = () => createBillsBot({ send: async (_p, t) => { sent.push(t); }, money: (a, c) => `${c} ${a}`, balanceOf: async () => 0 });
+  const bot = () => createBillsBot({ send: async (_p, t) => { sent.push(t); } });
   beforeEach(() => { sent.length = 0; svc.calls.length = 0; svc.on = true; });
 
   it("is silent when bills are off, so the stock bot carries on", async () => {
@@ -59,11 +64,18 @@ describe("the bills bot", () => {
     expect(await bot().tryHandle("234", { id: "u1" }, "buy ₦1000 of tbills")).toBe(true);
     expect(svc.calls[0]).toMatchObject(["buy", { userId: "u1", naira: 1000 }]);
     expect(sent[0]).toMatch(/Bought 950 naira T-bills/);
+    expect(sent[0]).toMatch(/Test mode/);
+    expect(sent[0]).toMatch(/test ₦1,000.00/);
   });
   it("shows holdings with the borrow limit", async () => {
     await bot().tryHandle("234", { id: "u1" }, "my tbills");
     expect(sent[0]).toMatch(/1,000 bills/);
-    expect(sent[0]).toMatch(/borrow up to NGN 525/);
+    expect(sent[0]).toMatch(/borrow up to test ₦525.00/);
+  });
+  it("gives test naira from the faucet and says it is a test", async () => {
+    await bot().tryHandle("234", { id: "u1" }, "get test naira");
+    expect(sent[0]).toMatch(/Test mode/);
+    expect(sent[0]).toMatch(/test ₦100,000.00/);
   });
   it("shows a refusal as it is", async () => {
     const { OrderRefused } = await import("@/services/orderErrors");

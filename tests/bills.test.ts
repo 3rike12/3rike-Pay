@@ -33,8 +33,18 @@ const W = vi.hoisted(() => {
     reset() { cash.clear(); units.clear(); seen.clear(); orders.length = 0; loans.length = 0; },
   };
 });
-vi.mock("@/services/ledger", () => ({ SYSTEM_ACCOUNTS: { billsClearing: "bills_clearing" }, ledger: W.ledger }));
-vi.mock("@/services/positions", () => ({ positions: W.positions }));
+vi.mock("@/services/testAccount", () => ({
+  InsufficientTestFunds: class InsufficientTestFunds extends Error {},
+  testBalance: async (u: string) => ({ nairaMinor: BigInt(Math.round((W.cash.get(`${u}:NGN`) ?? 0) * 100)), billUnits: W.units.get(`${u}:B`) ?? 0n }),
+  testPost: async (p: any) => {
+    if (W.seen.has(p.key)) return { duplicate: true };
+    const ck = `${p.userId}:NGN`, uk = `${p.userId}:B`;
+    const dn = Number(p.nairaMinor ?? 0n) / 100, du = p.billUnits ?? 0n;
+    if ((W.cash.get(ck) ?? 0) + dn < -1e-9 || (W.units.get(uk) ?? 0n) + du < 0n) { const { InsufficientTestFunds } = await import("@/services/testAccount"); throw new InsufficientTestFunds("Insufficient"); }
+    W.cash.set(ck, (W.cash.get(ck) ?? 0) + dn); W.units.set(uk, (W.units.get(uk) ?? 0n) + du); W.seen.add(p.key);
+    return { duplicate: false };
+  },
+}));
 vi.mock("@/db/prisma", () => ({ prisma: W.prisma }));
 
 import * as bills from "@/services/bills";
@@ -65,7 +75,7 @@ describe("buying and selling bills", () => {
     const r = await bills.buyBills({ reference: "b1", userId: "u1", naira: 1050 });
     expect(r).toMatchObject({ state: "filled", units: 1_000_000_000n });
     expect(W.cash.get("u1:NGN")).toBe(8950);
-    expect(W.units.get(`u1:${TOKEN.address}`)).toBe(1_000_000_000n);
+    expect(W.units.get("u1:B")).toBe(1_000_000_000n);
   });
   it("the same reference twice buys once", async () => {
     await bills.buyBills({ reference: "b2", userId: "u1", naira: 1000 });
@@ -74,7 +84,7 @@ describe("buying and selling bills", () => {
   });
   it("refuses below the minimum and when the naira is not there", async () => {
     await expect(bills.buyBills({ reference: "b3", userId: "u1", naira: 10 })).rejects.toThrow(/minimum/);
-    await expect(bills.buyBills({ reference: "b4", userId: "u1", naira: 50_000 })).rejects.toThrow(/balance/);
+    await expect(bills.buyBills({ reference: "b4", userId: "u1", naira: 50_000 })).rejects.toThrow(/test naira/);
     expect(W.cash.get("u1:NGN")).toBe(10_000);
   });
   it("gives the naira back when the venue refuses", async () => {
@@ -95,7 +105,7 @@ describe("buying and selling bills", () => {
     W.orders[0].updatedAt = new Date(Date.now() - 10 * 60_000);
     expect(await bills.resumeStuckBillOrders()).toBe(1);
     expect(W.orders[0].state).toBe("filled");
-    expect(W.units.get(`u1:${TOKEN.address}`)).toBeGreaterThan(0n);
+    expect(W.units.get("u1:B")).toBeGreaterThan(0n);
   });
   it("sells everything back into the naira wallet at the current price", async () => {
     await bills.buyBills({ reference: "b7", userId: "u1", naira: 1050 });
@@ -103,10 +113,18 @@ describe("buying and selling bills", () => {
     const r = await bills.sellBills({ reference: "s1", userId: "u1" });
     expect(r.state).toBe("filled");
     expect(W.cash.get("u1:NGN")).toBeCloseTo(8950 + 1102.5, 2);
-    expect(W.units.get(`u1:${TOKEN.address}`)).toBe(0n);
+    expect(W.units.get("u1:B")).toBe(0n);
   });
   it("cannot sell what is not held", async () => {
     await expect(bills.sellBills({ reference: "s2", userId: "u1" })).rejects.toThrow(/any bills/);
+  });
+});
+
+describe("the test faucet", () => {
+  it("gives test naira once a day", async () => {
+    expect(await bills.faucet("u2", Date.parse("2026-12-12T10:00:00Z"))).toBe(100_000);
+    expect(await bills.faucet("u2", Date.parse("2026-12-12T20:00:00Z"))).toBeNull();
+    expect(await bills.faucet("u2", Date.parse("2026-12-13T08:00:00Z"))).toBe(200_000);
   });
 });
 
@@ -138,7 +156,7 @@ describe("loans against bills", () => {
     expect(r.owed).toBe(1120); // 12% for a year
     expect(r.status).toBe("repaid");
     expect(W.cash.get("u1:NGN")).toBe(7900 + 1000 - 1120);
-    expect(W.units.get(`u1:${TOKEN.address}`)).toBe(2_000_000_000n);
+    expect(W.units.get("u1:B")).toBe(2_000_000_000n);
     expect(loan.principal).toBe(1000);
   });
   it("cannot repay without the naira, and the loan stays open", async () => {

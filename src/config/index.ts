@@ -248,8 +248,9 @@ export const config = {
 
   /**
    * Naira T-bills, a testnet proof of concept: a mock bill priced and paid in a mock cNGN on Base Sepolia. On when both
-   * contracts are set. The treasury wallet (Privy) signs on `caip2`; it must be a Base Sepolia wallet. People buy with
-   * and cash out to their naira wallet; cNGN is only how the treasury settles. Loans lend naira against bills.
+   * contracts are set. The treasury wallet (Privy) signs on `caip2`; it must be a Base Sepolia wallet. People use TEST
+   * naira from a separate test ledger (never the real money ledger); cNGN is only how the treasury settles. Loans lend
+   * test naira against bills.
    */
   bills: {
     contract: process.env.BILLS_CONTRACT || "",

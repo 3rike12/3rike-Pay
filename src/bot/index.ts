@@ -175,11 +175,7 @@ function toolDepsFor(userId: string, currency: string): ToolDeps {
 }
 
 // Naira T-bills (testnet proof of concept): answers only messages that clearly name a T-bill or a loan against one.
-const billsBot = createBillsBot({
-  send: (phone, text) => whatsapp.sendTextMessage(phone, text),
-  money: (amount, currency) => formatCurrency(amount, currency),
-  balanceOf: (userId, currency) => ledger.getBalance(userId, currency),
-});
+const billsBot = createBillsBot({ send: (phone, text) => whatsapp.sendTextMessage(phone, text) });
 
 // Stocks: plain-language buying, selling and looking, with a confirm step before anything is charged.
 const stockBot = createStockBot({

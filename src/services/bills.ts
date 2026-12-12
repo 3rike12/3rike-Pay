@@ -1,7 +1,6 @@
 import { prisma } from "@/db/prisma";
 import { config } from "@/config";
-import { ledger, SYSTEM_ACCOUNTS } from "@/services/ledger";
-import { positions } from "@/services/positions";
+import { InsufficientTestFunds, testBalance, testPost } from "@/services/testAccount";
 import { OrderRefused } from "@/services/orderErrors";
 import type { StockVenue } from "@/services/stockVenue";
 import { createLogger } from "@/utils/logger";
@@ -11,16 +10,18 @@ const logger = createLogger("bills");
 // ============================================
 // Naira T-bills (proof of concept)
 //
-// People buy a naira Treasury bill with money from their NAIRA wallet and sell it back to the same wallet. Under the
-// hood the treasury settles in a mock cNGN (1 cNGN = 1 naira) on Base Sepolia through the bill venue; USDC is not
-// involved at all. Bills are held in the positions ledger like stocks (raw units, 6 decimals). A loan lends naira
-// against bills: the collateral leaves the holding while the loan is open.
+// TEST MONEY ONLY. People buy a naira Treasury bill with TEST naira and sell it back to the same test wallet. The test
+// naira and test bills live in their own tables (`testAccount.ts`), never in the money ledger or the stock positions, so
+// they can never be mixed with real money or show up in any real balance or report. Under the hood the treasury settles
+// in a mock cNGN (1 cNGN = 1 naira) on Base Sepolia through the bill venue; USDC is not involved at all. A loan lends
+// test naira against test bills: the collateral leaves the holding while the loan is open.
 //
 // Same discipline as stock orders: every money or unit movement has an idempotency key, the order row records how far
 // it got, a definite refusal gives the person's side back, and an unknown outcome (not mined yet) is never refunded.
 // ============================================
 
-export const BILL_CURRENCY = "NGN";
+/** The most test naira the faucet gives one person per day. */
+export const FAUCET_NAIRA = 100_000;
 const ONE = 1_000_000n; // cNGN and bill units both have 6 decimals
 const YEAR_MS = 365 * 24 * 60 * 60 * 1000;
 const SLIPPAGE_BPS = 100;
@@ -42,6 +43,7 @@ export const billToken = () => need().token;
 
 const nairaOf = (payUnits: bigint) => Number(payUnits) / 1e6;
 const unitsOf = (naira: number) => BigInt(Math.round(naira * 1e6));
+const kobo = (naira: number) => BigInt(Math.round(naira * 100));
 const floorKobo = (n: number) => Math.floor(n * 100 + 1e-9) / 100;
 const ceilKobo = (n: number) => Math.ceil(n * 100 - 1e-9) / 100;
 const withSlippage = (u: bigint) => (u * BigInt(10_000 - SLIPPAGE_BPS)) / 10_000n;
@@ -55,10 +57,22 @@ export async function billPrice(): Promise<number> {
 
 export async function holdings(userId: string): Promise<{ units: bigint; value: number }> {
   const d = need();
-  const units = await positions.get(userId, d.token.address);
+  const { billUnits: units } = await testBalance(userId);
   if (units <= 0n) return { units: 0n, value: 0 };
   const q = await d.venue.quoteSell(d.token, units);
   return { units, value: floorKobo(nairaOf(q.usdcUnits)) };
+}
+
+/** Test naira in the wallet. */
+export async function testNaira(userId: string): Promise<number> {
+  return Number((await testBalance(userId)).nairaMinor) / 100;
+}
+
+/** Free test naira, once a day per person. Returns the new balance, or null if today's has been taken. */
+export async function faucet(userId: string, now = Date.now()): Promise<number | null> {
+  const day = new Date(now).toISOString().slice(0, 10);
+  const r = await testPost({ userId, key: `bill-faucet:${userId}:${day}`, nairaMinor: kobo(FAUCET_NAIRA), reason: "faucet" });
+  return r.duplicate ? null : testNaira(userId);
 }
 
 // --------------------------------------------
@@ -92,7 +106,7 @@ export async function sellBills(p: { reference: string; userId: string; units?: 
   const d = need();
   const existing = await prisma.billOrder.findUnique({ where: { reference: p.reference } });
   if (!existing) {
-    const have = await positions.get(p.userId, d.token.address);
+    const have = (await testBalance(p.userId)).billUnits;
     const units = p.units ?? have;
     if (units <= 0n) throw new OrderRefused("You don't have any bills to sell.");
     if (units > have) throw new OrderRefused("You don't have that many bills.");
@@ -110,14 +124,14 @@ export async function drive(reference: string): Promise<BillOrderResult> {
   if (o.state === "created") {
     try {
       if (o.side === "buy") {
-        await ledger.debit({ userId: o.userId, amount: o.naira, currency: BILL_CURRENCY, reference, description: "Buy naira T-bills", counter: SYSTEM_ACCOUNTS.billsClearing, metadata: { type: "bill_buy" }, idempotencyKey: key("buy-debit") });
+        await testPost({ userId: o.userId, key: key("buy-debit"), nairaMinor: -kobo(o.naira), reason: "buy bills" });
       } else {
-        await positions.debit({ userId: o.userId, tokenAddress: d.token.address, units: o.units, reference, idempotencyKey: key("sell-debit") });
+        await testPost({ userId: o.userId, key: key("sell-debit"), billUnits: -o.units, reason: "sell bills" });
       }
     } catch (error: any) {
-      if (/Insufficient/i.test(String(error?.message))) {
+      if (error instanceof InsufficientTestFunds) {
         await move(reference, "created", "failed", { failure: String(error.message).slice(0, 300) });
-        throw new OrderRefused(o.side === "buy" ? "Your naira balance doesn't cover that." : "You don't have that many bills.");
+        throw new OrderRefused(o.side === "buy" ? "Your test naira doesn't cover that. Send *get test naira* for some." : "You don't have that many bills.");
       }
       throw error;
     }
@@ -142,17 +156,17 @@ export async function drive(reference: string): Promise<BillOrderResult> {
       return row(o);
     }
     if (result.status === "rejected") {
-      if (o.side === "buy") await ledger.credit({ userId: o.userId, amount: o.naira, currency: BILL_CURRENCY, reference, description: "Bill purchase refunded", counter: SYSTEM_ACCOUNTS.billsClearing, metadata: { type: "bill_buy_refund" }, idempotencyKey: key("buy-refund") });
-      else await positions.credit({ userId: o.userId, tokenAddress: d.token.address, units: o.units, reference, idempotencyKey: key("sell-refund") });
+      if (o.side === "buy") await testPost({ userId: o.userId, key: key("buy-refund"), nairaMinor: kobo(o.naira), reason: "buy refunded" });
+      else await testPost({ userId: o.userId, key: key("sell-refund"), billUnits: o.units, reason: "sell refunded" });
       await move(reference, "funded", "refunded", { failure: result.reason.slice(0, 300) });
     } else if (result.tokenUnits <= 0n || result.usdcUnits <= 0n) {
       logger.error("Venue reported a fill with no amount; leaving the bill order for review", { reference });
     } else if (o.side === "buy") {
-      await positions.credit({ userId: o.userId, tokenAddress: d.token.address, units: result.tokenUnits, reference, idempotencyKey: key("fill") });
+      await testPost({ userId: o.userId, key: key("fill"), billUnits: result.tokenUnits, reason: "bills bought" });
       await move(reference, "funded", "filled", { units: result.tokenUnits });
     } else {
       const naira = floorKobo(nairaOf(result.usdcUnits));
-      await ledger.credit({ userId: o.userId, amount: naira, currency: BILL_CURRENCY, reference, description: "Sell naira T-bills", counter: SYSTEM_ACCOUNTS.billsClearing, metadata: { type: "bill_sell" }, idempotencyKey: key("sell-credit") });
+      await testPost({ userId: o.userId, key: key("sell-credit"), nairaMinor: kobo(naira), reason: "bills sold" });
       await move(reference, "funded", "filled", { naira });
     }
     o = (await prisma.billOrder.findUnique({ where: { reference } }))!;
@@ -202,7 +216,7 @@ export async function borrow(p: { reference: string; userId: string; naira: numb
     const price = await billPrice();
     // Collateral worth naira / LTV, rounded up so the loan is never over the limit.
     const units = BigInt(Math.ceil(((naira / (config.bills.ltvPercent / 100)) / price) * 1e6));
-    const have = await positions.get(p.userId, d.token.address);
+    const have = (await testBalance(p.userId)).billUnits;
     if (units > have) {
       const limit = await borrowLimit(p.userId);
       throw new OrderRefused(limit > 0 ? `You can borrow up to ${limit.toFixed(2)} naira against your bills.` : "You need naira T-bills to borrow against. Buy some first.");
@@ -210,8 +224,8 @@ export async function borrow(p: { reference: string; userId: string; naira: numb
     loan = await prisma.billLoan.create({ data: { reference: p.reference, userId: p.userId, principal: naira, rateBps: Math.round(config.bills.loanRatePercent * 100), collateralUnits: units, status: "opening" } });
   }
   if (loan.status === "opening") {
-    await positions.debit({ userId: p.userId, tokenAddress: d.token.address, units: loan.collateralUnits, reference: p.reference, idempotencyKey: `bill-loan-lock:${p.reference}` });
-    await ledger.credit({ userId: p.userId, amount: loan.principal, currency: BILL_CURRENCY, reference: p.reference, description: "Loan against naira T-bills", counter: SYSTEM_ACCOUNTS.billsClearing, metadata: { type: "bill_loan" }, idempotencyKey: `bill-loan-pay:${p.reference}` });
+    await testPost({ userId: p.userId, key: `bill-loan-lock:${p.reference}`, billUnits: -loan.collateralUnits, reason: "loan collateral locked" });
+    await testPost({ userId: p.userId, key: `bill-loan-pay:${p.reference}`, nairaMinor: kobo(loan.principal), reason: "loan paid out" });
     await prisma.billLoan.updateMany({ where: { id: loan.id, status: "opening" }, data: { status: "open" } });
     loan = (await prisma.billLoan.findUnique({ where: { id: loan.id } }))!;
   }
@@ -233,15 +247,15 @@ export async function repay(p: { userId: string; now?: number }): Promise<LoanVi
   const owed = owedNow(loan, loan.status === "repaying" && loan.closedAt ? loan.closedAt.getTime() : now);
   if (loan.status === "open") await prisma.billLoan.updateMany({ where: { id: loan.id, status: "open" }, data: { status: "repaying", closedAt: new Date(now) } });
   try {
-    await ledger.debit({ userId: p.userId, amount: owed, currency: BILL_CURRENCY, reference: loan.reference, description: "Loan repayment", counter: SYSTEM_ACCOUNTS.billsClearing, metadata: { type: "bill_loan_repay" }, idempotencyKey: `bill-loan-repay:${loan.reference}` });
+    await testPost({ userId: p.userId, key: `bill-loan-repay:${loan.reference}`, nairaMinor: -kobo(owed), reason: "loan repaid" });
   } catch (error: any) {
-    if (/Insufficient/i.test(String(error?.message))) {
+    if (error instanceof InsufficientTestFunds) {
       await prisma.billLoan.updateMany({ where: { id: loan.id, status: "repaying" }, data: { status: "open", closedAt: null } });
-      throw new OrderRefused(`You owe ${owed.toFixed(2)} naira and your naira balance doesn't cover it.`);
+      throw new OrderRefused(`You owe ${owed.toFixed(2)} naira and your test naira doesn't cover it.`);
     }
     throw error;
   }
-  await positions.credit({ userId: p.userId, tokenAddress: d.token.address, units: loan.collateralUnits, reference: loan.reference, idempotencyKey: `bill-loan-unlock:${loan.reference}` });
+  await testPost({ userId: p.userId, key: `bill-loan-unlock:${loan.reference}`, billUnits: loan.collateralUnits, reason: "loan collateral returned" });
   await prisma.billLoan.updateMany({ where: { id: loan.id }, data: { status: "repaid" } });
   return { ...view(loan, now), owed, status: "repaid" };
 }

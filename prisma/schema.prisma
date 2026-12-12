@@ -672,6 +672,31 @@ model PendingGift {
 }
 
 // ============================================
+// TEST FUNDS for the naira T-bill proof of concept. Deliberately NOT the money ledger or the positions ledger: a person's
+// test naira and test bills live only here, so nothing that adds up real balances (solvency, trial balance, "my stocks",
+// wallet balances, reports) can ever see them, and test funds can never be mixed with real money.
+// ============================================
+model TestAccount {
+  userId     String   @id
+  nairaMinor BigInt   @default(0)   // test naira, in kobo
+  billUnits  BigInt   @default(0)   // test bills, raw units (6 decimals)
+  updatedAt  DateTime @updatedAt
+}
+
+// Every change to a test account, once per key: a repeated key changes nothing.
+model TestEntry {
+  id         String   @id @default(uuid())
+  key        String   @unique
+  userId     String
+  nairaMinor BigInt   @default(0)
+  billUnits  BigInt   @default(0)
+  reason     String
+  createdAt  DateTime @default(now())
+
+  @@index([userId])
+}
+
+// ============================================
 // Naira T-bills (proof of concept). A buy or sell of the bill, paid from / to the naira wallet.
 //   buy:  created -> funded (naira taken) -> filled (bills credited) | refunded (naira given back)
 //   sell: created -> funded (bills taken) -> filled (naira credited) | refunded (bills given back)
