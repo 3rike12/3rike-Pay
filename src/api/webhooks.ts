@@ -13,6 +13,7 @@ import { autoramp } from "@/services/autoramp";
 import { flutterwave } from "@/services/flutterwave";
 import { ledger } from "@/services/ledger";
 import { markInbound } from "@/services/whatsappWindow";
+import { returnUndeliverableGifts } from "@/services/pendingGifts";
 import { cleanPhone, formatAmount, formatCurrency, redactPhone, redactSensitiveText } from "@/utils/helpers";
 import { applyOfframpEvent } from "@/services/cashout";
 import { verifyTodenWebhook } from "@/services/toden";
@@ -176,6 +177,23 @@ router.post("/whatsapp", async (req: Request, res: Response) => {
               errorMessage: error?.message,
               errorDetails: error?.error_data?.details,
             });
+            // 131026: the number is not on WhatsApp (or cannot get this message). A gift waiting for it can never be
+            // claimed, so give it back now and tell the sender, instead of holding it for 30 days.
+            if (status.status === "failed" && error?.code === 131026 && status.recipient_id) {
+              try {
+                for (const g of await returnUndeliverableGifts(String(status.recipient_id))) {
+                  const sender = await prisma.user.findUnique({ where: { id: g.fromUserId }, select: { phone: true } });
+                  if (sender?.phone) {
+                    await whatsapp.sendTextMessage(
+                      sender.phone,
+                      `⚠️ We couldn't reach that number on WhatsApp, so your gift didn't go through. The shares are back with you. Check the number and try again. Send *my stocks* to see them.`
+                    ).catch(() => {});
+                  }
+                }
+              } catch (e: any) {
+                logger.warn("Could not handle an undeliverable gift", { error: e?.message });
+              }
+            }
           }
         }
       }
