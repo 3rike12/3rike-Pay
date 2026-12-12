@@ -670,3 +670,43 @@ model PendingGift {
   @@index([status, expiresAt])
   @@index([fromUserId, createdAt])
 }
+
+// ============================================
+// Naira T-bills (proof of concept). A buy or sell of the bill, paid from / to the naira wallet.
+//   buy:  created -> funded (naira taken) -> filled (bills credited) | refunded (naira given back)
+//   sell: created -> funded (bills taken) -> filled (naira credited) | refunded (bills given back)
+// A funded order that is not finished is re-driven by the background pass (the venue is idempotent on the reference).
+// ============================================
+model BillOrder {
+  id         String   @id @default(uuid())
+  reference  String   @unique
+  userId     String
+  side       String                    // buy | sell
+  naira      Float    @default(0)      // buy: spent; sell: received (set on fill)
+  units      BigInt   @default(0)      // buy: bills received (set on fill); sell: bills sold
+  state      String   @default("created")
+  failure    String?
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+
+  @@index([userId])
+  @@index([state, updatedAt])
+}
+
+// A loan of naira against bills. The collateral bills leave the person's holding when the loan opens and come back
+// when it is repaid. Simple interest at `rateBps` a year.
+//   opening -> open -> repaying -> repaid
+model BillLoan {
+  id              String    @id @default(uuid())
+  reference       String    @unique
+  userId          String
+  principal       Float
+  rateBps         Int
+  collateralUnits BigInt
+  status          String    @default("opening")
+  openedAt        DateTime  @default(now())
+  closedAt        DateTime?
+  updatedAt       DateTime  @updatedAt
+
+  @@index([userId, status])
+}

@@ -246,6 +246,23 @@ export const config = {
     newsFeeds: (process.env.STOCKS_NEWS_FEEDS || "true").toLowerCase() !== "false",
   },
 
+  /**
+   * Naira T-bills, a testnet proof of concept: a mock bill priced and paid in a mock cNGN on Base Sepolia. On when both
+   * contracts are set. The treasury wallet (Privy) signs on `caip2`; it must be a Base Sepolia wallet. People buy with
+   * and cash out to their naira wallet; cNGN is only how the treasury settles. Loans lend naira against bills.
+   */
+  bills: {
+    contract: process.env.BILLS_CONTRACT || "",
+    cngn: process.env.BILLS_CNGN_CONTRACT || "",
+    caip2: process.env.BILLS_CAIP2 || "eip155:84532",
+    rpcUrl: process.env.BILLS_RPC_URL || "https://sepolia.base.org",
+    minNgn: Number(process.env.BILLS_MIN_NGN || 100),
+    /** A loan may be at most this percent of the bills' value. */
+    ltvPercent: Number(process.env.BILLS_LTV_PERCENT || 50),
+    /** Simple yearly interest on a loan, in percent. */
+    loanRatePercent: Number(process.env.BILLS_LOAN_RATE_PERCENT || 12),
+  },
+
   stocks: {
     /**
      * The trading venue. Off unless STOCKS_VENUE=0x AND every one of STOCKS_0X_API_KEY and

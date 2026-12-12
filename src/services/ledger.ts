@@ -69,7 +69,7 @@ export interface PostedJournal {
  * account and still reads as before.
  *
  * The counter-accounts the facade uses. A flow may name its own (fees, stock clearing, ...). */
-export const SYSTEM_ACCOUNTS = { worldIn: "world_in", worldOut: "world_out", external: "external", opening: "opening", fxClearing: "fx_clearing", fees: "fees", stockClearing: "stock_clearing" } as const;
+export const SYSTEM_ACCOUNTS = { worldIn: "world_in", worldOut: "world_out", external: "external", opening: "opening", fxClearing: "fx_clearing", fees: "fees", stockClearing: "stock_clearing", billsClearing: "bills_clearing" } as const;
 
 /** Counter-accounts are spread over this many rows per account, so no single row serialises every posting. */
 const SHARDS = 8;

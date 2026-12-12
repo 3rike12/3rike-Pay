@@ -38,6 +38,15 @@ export const RULES: Record<string, Rule> = {
   STOCKS_0X_BASE_URL: { t: "url" },
   // Contracts the treasury may call or approve. Public addresses; changing them is a reviewed change.
   STOCKS_0X_ALLOWED_TARGETS: { t: "addresses" },
+  // Naira T-bills (proof of concept on Base Sepolia, paid in a mock cNGN; nothing to do with USDC). On when BILLS_CONTRACT
+  // and BILLS_CNGN_CONTRACT are both set. Public addresses.
+  BILLS_CONTRACT: { t: "string" },
+  BILLS_CNGN_CONTRACT: { t: "string" },
+  BILLS_CAIP2: { t: "string" },
+  BILLS_RPC_URL: { t: "url" },
+  BILLS_MIN_NGN: n(1, 10000000),
+  BILLS_LTV_PERCENT: n(1, 95),
+  BILLS_LOAN_RATE_PERCENT: n(0, 200),
   // assistant
   STOCKS_LLM_PROVIDER: e("meta", "groq"),
   STOCKS_LLM_MODEL: { t: "string" },
