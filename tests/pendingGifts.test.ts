@@ -42,7 +42,7 @@ vi.mock("@/db/prisma", async () => {
 });
 const db = ((await import("@/db/prisma")) as any).__db;
 
-import { claimPendingGifts, GiftRefused, holdGift, NEW_MEMBER_GIFTS_PER_DAY, sweepGifts } from "@/services/pendingGifts";
+import { claimPendingGifts, GiftRefused, holdGift, NEW_MEMBER_GIFTS_PER_DAY, returnUndeliverableGifts, sweepGifts } from "@/services/pendingGifts";
 import { positions } from "@/services/positions";
 
 const TSLA = "0xb20000000000000000000016e38fd364d271ba28";
@@ -125,5 +125,23 @@ describe("a gift nobody claims", () => {
     await sweepGifts();
     expect(await sweepGifts()).toEqual([]);
     expect(await positions.get("ada", TSLA)).toBe(5n * ONE);
+  });
+});
+
+describe("a number that is not on WhatsApp", () => {
+  it("gives a fresh gift straight back to the sender, once", async () => {
+    await holdGift({ ...base, reference: "u1" });
+    expect(await positions.get("ada", TSLA)).toBe(4n * ONE);
+    const back = await returnUndeliverableGifts("2348033059673");
+    expect(back.map((g) => g.fromUserId)).toEqual(["ada"]);
+    expect(await positions.get("ada", TSLA)).toBe(5n * ONE);
+    expect(await returnUndeliverableGifts("2348033059673")).toEqual([]);
+    expect(await positions.get("ada", TSLA)).toBe(5n * ONE);
+  });
+  it("leaves old gifts and other numbers alone", async () => {
+    await holdGift({ ...base, reference: "u2" });
+    expect(await returnUndeliverableGifts("2349999999999")).toEqual([]);
+    expect(await returnUndeliverableGifts("2348033059673", Date.now() + 60 * 60_000)).toEqual([]);
+    expect(await positions.get("ada", TSLA)).toBe(4n * ONE);
   });
 });
