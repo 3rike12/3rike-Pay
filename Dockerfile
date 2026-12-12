@@ -35,7 +35,7 @@ COPY --from=build /app/dist ./dist
 COPY --from=build /app/prisma ./prisma
 COPY docker-start.sh ./docker-start.sh
 COPY config.yaml ./config.yaml
-# The gift card's logo and fonts
+# The gift card's artwork and fonts
 COPY assets ./assets
 # Prisma client generated files
 COPY --from=build /app/node_modules/.prisma ./node_modules/.prisma

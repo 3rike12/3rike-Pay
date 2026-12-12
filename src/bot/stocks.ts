@@ -107,7 +107,7 @@ export interface StockBotDeps {
   /** Start paying dollars straight into the stocks wallet: sends a payment link. */
   deposit(phone: string, user: any, usd: number): Promise<unknown>;
   /** Sends the gift picture with a caption. Resolves true when it was sent; false (or absent) and the text goes alone. */
-  giftCard?(phone: string, card: { from: string | null; shares: string; ticker: string; company: string; iconUrl?: string | null }, caption: string): Promise<boolean>;
+  giftCard?(phone: string, card: { from: string | null; shares: string; ticker: string; company: string; iconUrl?: string | null; claim?: boolean }, caption: string): Promise<boolean>;
   /** Gifting shares to another person on 3riKE. Absent: gifting is off. */
   gift?: {
     findUser(phone: string): Promise<{ id: string; phone: string } | null>;
@@ -923,7 +923,8 @@ export function createStockBot(deps: StockBotDeps) {
     const shares = sharesText(units, pending.token);
     const from = pending.anonymous ? null : user.name ? String(user.name) : "A friend on 3riKE";
     const caption = `🎁 *${from ?? "Someone"} just gifted you ${shares} shares of ${label(pending.token)}!*\n\nSend *my gift* to unwrap it.`;
-    const card = { from, shares, ticker: pending.token.ticker, company: pending.token.name, iconUrl: pending.token.iconUrl ?? null };
+    // claim: the shares are held until they send "my gift", so the card says that and not "my stocks".
+    const card = { from, shares, ticker: pending.token.ticker, company: pending.token.name, iconUrl: pending.token.iconUrl ?? null, claim: true };
     const told = deps.giftCard ? await deps.giftCard(pending.toPhone, card, caption).catch(() => false) : false;
     return say(
       phone,

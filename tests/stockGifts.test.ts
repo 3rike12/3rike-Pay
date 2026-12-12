@@ -83,16 +83,42 @@ describe("the gift card", () => {
     expect(png.length).toBeGreaterThan(10_000);
   });
   it("names the sender, or hides them when anonymous", () => {
-    expect(giftCardSvg({ from: "Ada", shares: "2", ticker: "TSLA", company: "Tesla" })).toContain(">Ada<");
+    expect(giftCardSvg({ from: "Ada", shares: "2", ticker: "TSLA", company: "Tesla" })).toContain(">From Ada<");
+    expect(giftCardSvg({ from: "A friend on 3riKE", shares: "2", ticker: "TSLA", company: "Tesla" })).toContain(">From a friend on 3riKE<");
     const hidden = giftCardSvg({ from: null, shares: "1", ticker: "TSLA", company: "Tesla" });
-    expect(hidden).not.toContain(">Ada<");
-    expect(hidden).toContain("Someone who thinks of you");
-    expect(hidden).toContain(">share<");
+    expect(hidden).not.toContain("Ada");
+    expect(hidden).toContain(">From someone who thinks of you<");
   });
-  it("cannot be broken by markup in a name", () => {
+  it("says what was given: how many shares, of which company, and its ticker", () => {
+    const svg = giftCardSvg({ from: "Ada", shares: "0.0007", ticker: "rkt", company: "Rocket Companies, Inc." });
+    expect(svg).toContain(">0.0007 Shares<");
+    expect(svg).toContain(">Rocket Companies, Inc.<");
+    expect(svg.match(/>RKT</g)).toHaveLength(2); // over the box, and in its own box
+    expect(giftCardSvg({ from: "Ada", shares: "1", ticker: "TSLA", company: "Tesla" })).toContain(">1 Share<");
+  });
+  it("tells a member to look at their stocks, and a newcomer to claim the gift", () => {
+    expect(giftCardSvg({ from: "Ada", shares: "2", ticker: "TSLA", company: "Tesla" })).toContain("Send “my stocks” to see it");
+    const held = giftCardSvg({ from: "Ada", shares: "2", ticker: "TSLA", company: "Tesla", claim: true });
+    expect(held).toContain("Send “my gift” to claim it");
+    expect(held).not.toContain("my stocks");
+  });
+  it("shrinks a long line to fit the card instead of running off it", () => {
+    const size = (svg: string, text: string) => Number(new RegExp(`font-size="([\\d.]+)"[^>]*>${text}<`).exec(svg)?.[1]);
+    expect(size(giftCardSvg({ from: "Ada", shares: "2", ticker: "TSLA", company: "Tesla" }), "2 Shares")).toBe(154);
+    const long = giftCardSvg({ from: "Ada", shares: "1234.567891", ticker: "TSLA", company: "Tesla" });
+    expect(size(long, "1234.567891 Shares")).toBeLessThan(154);
+    expect(size(long, "1234.567891 Shares")).toBeGreaterThan(100);
+  });
+  it("is the size WhatsApp shows whole in a chat: 1080 by 1350", () => {
+    const png = renderGiftCard({ from: "Ada", shares: "2", ticker: "TSLA", company: "Tesla, Inc." });
+    expect(png.readUInt32BE(16)).toBe(1080);
+    expect(png.readUInt32BE(20)).toBe(1350);
+  });
+  it("cannot be broken by markup, emoji or line breaks in a name", () => {
     const svg = giftCardSvg({ from: "<b>&Bob\"", shares: "2", ticker: "A&B", company: "x" });
     expect(svg).toContain("&lt;b&gt;&amp;Bob&quot;");
     expect(() => renderGiftCard({ from: "<b>&Bob\"", shares: "2", ticker: "A&B", company: "x" })).not.toThrow();
+    expect(giftCardSvg({ from: "Ada 💚\n\u0007Obi", shares: "2", ticker: "TSLA", company: "Tesla" })).toContain(">From Ada Obi<");
   });
 });
 
@@ -101,32 +127,6 @@ describe("anonymous gifts", () => {
     expect(parseGiftRequest("gift half my tesla to 08012345678 anonymously")).toEqual({ intent: "gift", query: "tesla", to: "08012345678", fraction: 0.5, anonymous: true });
     expect(parseGiftRequest("gift $5 of nvidia to 08012345678, secretly")).toMatchObject({ query: "nvidia", anonymous: true });
     expect(parseGiftRequest("gift half my tesla to 08012345678")).not.toHaveProperty("anonymous");
-  });
-});
-
-import { loadLogo } from "@/services/giftCard";
-
-describe("the logo on the gift card", () => {
-  const reply = (type: string, body: Buffer | string, ok = true) =>
-    (async () => ({ ok, headers: { get: () => type }, arrayBuffer: async () => new Uint8Array(Buffer.from(body)).buffer })) as any;
-
-  it("loads an https image as a data URI", async () => {
-    expect(await loadLogo("https://x.test/a.png", reply("image/png", "abc"))).toBe(`data:image/png;base64,${Buffer.from("abc").toString("base64")}`);
-  });
-  it("refuses plain http, non-images, oversized files and errors", async () => {
-    expect(await loadLogo("http://x.test/a.png", reply("image/png", "abc"))).toBeNull();
-    expect(await loadLogo("https://x.test/a", reply("text/html", "<html>"))).toBeNull();
-    expect(await loadLogo("https://x.test/a.png", reply("image/png", Buffer.alloc(1_000_001)))).toBeNull();
-    expect(await loadLogo("https://x.test/a.png", (async () => { throw new Error("down"); }) as any)).toBeNull();
-    expect(await loadLogo(null)).toBeNull();
-  });
-  it("shows the logo when there is one, the ticker when there is not, and survives a logo it cannot draw", () => {
-    const svg = giftCardSvg({ from: "Ada", shares: "2", ticker: "TSLA", company: "Tesla", logo: "data:image/png;base64,AAAA" });
-    expect(svg).toContain('href="data:image/png;base64,AAAA"');
-    const plain = giftCardSvg({ from: "Ada", shares: "2", ticker: "TSLA", company: "Tesla" });
-    expect(plain).toContain(">TSLA<");
-    const png = renderGiftCard({ from: "Ada", shares: "2", ticker: "TSLA", company: "Tesla", logo: "data:image/png;base64,not-an-image" });
-    expect(png.subarray(0, 4).toString("hex")).toBe("89504e47");
   });
 });
 
