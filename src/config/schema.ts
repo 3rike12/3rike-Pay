@@ -66,6 +66,8 @@ export const RULES: Record<string, Rule> = {
   // app
   APP_NAME: { t: "string" },
   CORS_ORIGINS: { t: "string" },
+  // The Base Builder Code (ERC-8021, from dashboard.base.org): a public tag added to the treasury's Base transactions.
+  BASE_BUILDER_CODE: { t: "string" },
   APP_CURRENCY: { t: "currencies" },
   LOG_LEVEL: e("debug", "info", "warn", "error"),
   LOG_FORMAT: e("json", "pretty"),
