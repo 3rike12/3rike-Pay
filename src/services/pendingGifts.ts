@@ -113,3 +113,25 @@ export async function sweepGifts(now = Date.now()): Promise<SettledGift[]> {
   }
   return back;
 }
+
+/** A gift's message counts as the cause of a delivery failure only if the gift is this fresh. */
+export const UNDELIVERABLE_WINDOW_MS = 30 * 60_000;
+
+/**
+ * WhatsApp told us it could not deliver to this number (not on WhatsApp). Any gift just held for it goes straight
+ * back to the sender: there is nobody to claim it. Returns what went back, so the senders can be told.
+ */
+export async function returnUndeliverableGifts(toKey: string, now = Date.now()): Promise<SettledGift[]> {
+  const back: SettledGift[] = [];
+  try {
+    const rows = await prisma.pendingGift.findMany({ where: { toKey, status: "pending", createdAt: { gte: new Date(now - UNDELIVERABLE_WINDOW_MS) } } });
+    for (const row of rows) {
+      const { count } = await prisma.pendingGift.updateMany({ where: { id: row.id, status: "pending" }, data: { status: "returning" } });
+      if (count !== 1) continue;
+      back.push(await settle(row, "return", row.fromUserId));
+    }
+  } catch (error: any) {
+    logger.warn("Could not return an undeliverable gift", { error: error?.message });
+  }
+  return back;
+}
