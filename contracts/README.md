@@ -36,7 +36,7 @@ ledger or positions. Every message says "Test mode" and every amount is written 
 1. Deploy from a machine with a funded Base Sepolia key in a file (the key is never printed):
    `node scripts/tbill-deploy.mjs --key-file /path/to/key --treasury <treasury wallet address>`
    It deploys both contracts and mints test cNGN to the bill (to pay interest) and to the treasury (to buy bills with). The treasury wallet also needs a little Sepolia ETH for gas, or Privy gas sponsorship.
-2. Environment on a **separate testnet instance with its own database**:
+2. The two addresses are already in `config.yaml` (`BILLS_CONTRACT`, `BILLS_CNGN_CONTRACT`), so any instance running this config has the bills on. An environment variable of the same name overrides the file; set them empty to turn the bills off on an instance. For a **separate testnet instance with its own database** you can also set them by environment:
    ```
    BILLS_CONTRACT=<bill address>
    BILLS_CNGN_CONTRACT=<cNGN address>
