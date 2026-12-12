@@ -67,6 +67,9 @@ money:
 app:
   # Web pages that may call the API from a browser: any 3rike.com page and its subdomains. Comma separated; *.domain = any subdomain.
   CORS_ORIGINS: "*.3rike.com,3rike.com"
+  # Base Builder Code (public, not a secret): dashboard.base.org -> Settings -> Project Settings -> Builder Code. Looks like bc_b7k3p9da.
+  # Added to the end of every treasury transaction on Base so Base can count them as ours.
+  BASE_BUILDER_CODE: bc_ktz8uj65
   # APP_NAME: 3rike Pay
   # APP_CURRENCY: NGN
   LOG_LEVEL: debug
