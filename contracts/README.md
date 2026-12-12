@@ -10,6 +10,13 @@ reports) can see them, and real money can never be spent on the test bills. A te
 ledger or positions. Every message says "Test mode" and every amount is written "test ₦". Test naira comes from a faucet
 (`get test naira`, ₦100,000 once a day). Still run it on a separate testnet instance with its own database if you can.
 
+## Deployed on Base Sepolia (2026-12-12)
+- Mock cNGN: `0xf99187d177a9c6d35866187a0ee19ba5144ca212`
+- Naira bill: `0x82a5cb8d8680b29085812f3509f25a7ea65e6b67` (1800 bps a year)
+- Test cNGN minted: 1,000,000 to the bill (redemption reserve) and 1,000,000 to the treasury `0x879cC279991D86e1B38CdAbF069632ECb32cD4FF`.
+- Checked on chain with a real mint, buy and redeem round trip: 1000 cNGN bought 1000 bills at 1.000000 and redeemed back to 1000 cNGN.
+- The deployer (owns the mock cNGN, so it can mint more) is a testnet-only key kept off the repo.
+
 ## What people can say
 - `get test naira`: free test naira (once a day).
 - `buy ₦5000 of tbills` (also `invest 5k in t-bills`): spends test naira on bills.
