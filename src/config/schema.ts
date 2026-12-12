@@ -38,6 +38,11 @@ export const RULES: Record<string, Rule> = {
   STOCKS_0X_BASE_URL: { t: "url" },
   // Contracts the treasury may call or approve. Public addresses; changing them is a reviewed change.
   STOCKS_0X_ALLOWED_TARGETS: { t: "addresses" },
+  // The T-bill (proof of concept on Base Sepolia). On when STOCKS_TBILL_CONTRACT is set. Public addresses.
+  STOCKS_TBILL_CONTRACT: { t: "string" },
+  STOCKS_TBILL_USDC: { t: "string" },
+  STOCKS_TBILL_CAIP2: { t: "string" },
+  STOCKS_TBILL_RPC_URL: { t: "url" },
   // assistant
   STOCKS_LLM_PROVIDER: e("meta", "groq"),
   STOCKS_LLM_MODEL: { t: "string" },

@@ -258,6 +258,17 @@ export const config = {
       zeroExAllowedTargets: (process.env.STOCKS_0X_ALLOWED_TARGETS || "").split(",").map((a) => a.trim()).filter(Boolean),
       zeroExBaseUrl: process.env.STOCKS_0X_BASE_URL || "https://api.0x.org",
     },
+    /**
+     * The T-bill proof of concept: a mock tokenized Treasury bill contract (see contracts/MockTBill.sol). On when the
+     * contract is set. The treasury wallet signs on `caip2` (Base Sepolia by default), so the Privy wallet and the
+     * treasury USDC must be the testnet ones in that environment.
+     */
+    tbill: {
+      contract: process.env.STOCKS_TBILL_CONTRACT || "",
+      usdc: process.env.STOCKS_TBILL_USDC || "0x036CbD53842c5426634e7929541eC2318f3dCF7e",
+      caip2: process.env.STOCKS_TBILL_CAIP2 || "eip155:84532",
+      rpcUrl: process.env.STOCKS_TBILL_RPC_URL || "https://sepolia.base.org",
+    },
     /** Smallest and largest single order, in USD. */
     minOrderUsd: Number(process.env.STOCKS_MIN_ORDER_USD || 1),
     maxOrderUsd: Number(process.env.STOCKS_MAX_ORDER_USD || 500),

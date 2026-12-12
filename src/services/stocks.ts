@@ -206,7 +206,27 @@ export function setStockCatalogueOverride(fn: ((now: number) => StockToken[]) | 
   catalogueOverride = fn;
 }
 
+/** Assets that are not tokenized stocks (the T-bill) but are bought and held the same way. Listed after the stocks. */
+let extraAssets: ((now: number) => Promise<StockToken[]>) | null = null;
+export function setExtraAssets(fn: ((now: number) => Promise<StockToken[]>) | null) {
+  extraAssets = fn;
+}
+
 export async function getStocks(fetcher?: Fetcher, now = Date.now()): Promise<StockToken[]> {
+  const base = await getBaseStocks(fetcher, now).catch((error) => {
+    if (!extraAssets) throw error;
+    return [] as StockToken[];
+  });
+  if (!extraAssets) return base;
+  try {
+    return [...base, ...(await extraAssets(now))];
+  } catch (error: any) {
+    logger.warn("Could not list the extra assets", { error: error?.message });
+    return base;
+  }
+}
+
+async function getBaseStocks(fetcher?: Fetcher, now = Date.now()): Promise<StockToken[]> {
   if (catalogueOverride) return catalogueOverride(now);
   const ttl = ((config as any).stocks?.cacheSeconds ?? 300) * 1000;
   if (cached && now - cached.at < ttl) return cached.stocks;
