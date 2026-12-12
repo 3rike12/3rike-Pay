@@ -268,6 +268,9 @@ export const config = {
       usdc: process.env.STOCKS_TBILL_USDC || "0x036CbD53842c5426634e7929541eC2318f3dCF7e",
       caip2: process.env.STOCKS_TBILL_CAIP2 || "eip155:84532",
       rpcUrl: process.env.STOCKS_TBILL_RPC_URL || "https://sepolia.base.org",
+      /** The naira bill (paid in cNGN) and the cNGN contract that swaps against USDC. Both needed. */
+      ngnBill: process.env.STOCKS_NGNBILL_CONTRACT || "",
+      cngn: process.env.STOCKS_CNGN_CONTRACT || "",
     },
     /** Smallest and largest single order, in USD. */
     minOrderUsd: Number(process.env.STOCKS_MIN_ORDER_USD || 1),

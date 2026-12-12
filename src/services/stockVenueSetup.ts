@@ -5,8 +5,9 @@ import { createDemoVenue, demoStocks } from "@/services/venues/demo";
 import { createZeroExVenue } from "@/services/venues/zeroEx";
 import { createPrivyTradeSigner } from "@/services/privyTradeSigner";
 import { prismaTradeStore } from "@/services/venues/prismaTradeStore";
-import { chainNavReader, createTBillVenue, routeVenues } from "@/services/venues/tbill";
-import { getStockVenue } from "@/services/stockVenue";
+import { chainNavReader, chainUintReader, createTBillVenue, routeVenues } from "@/services/venues/tbill";
+import { createNgnBillVenue } from "@/services/venues/ngnBill";
+import { getStockVenue, type StockVenue } from "@/services/stockVenue";
 import type { StockToken } from "@/services/stocks";
 import { createLogger } from "@/utils/logger";
 
@@ -82,37 +83,73 @@ export function tbillToken(contract: string, nav: bigint, now = Date.now()): Sto
   };
 }
 
+/** The naira bill token. Its price is in dollars: the bill's price in cNGN divided by cNGN per dollar. */
+export function ngnBillToken(contract: string, nav: bigint, ngnPerUsd: bigint, now = Date.now()): StockToken {
+  return {
+    address: contract.toLowerCase(),
+    symbol: "tNGNBILL",
+    ticker: "NGNBILL",
+    name: "Nigerian Treasury Bill (testnet)",
+    decimals: 6,
+    multiplier: 1,
+    navPrice: Number(nav) / Number(ngnPerUsd),
+    navUpdatedAt: new Date(now).toISOString(),
+    isin: null,
+    totalSupply: null,
+  };
+}
+
+const ADDR = /^0x[a-fA-F0-9]{40}$/;
+
 /**
- * Register whatever is configured: the main venue (stocks) and/or the T-bill. With both, each token goes to its own
- * venue. Never throws.
+ * Register whatever is configured: the main venue (stocks), the USD bill and/or the naira bill. Each token goes to
+ * its own venue. Never throws.
  */
 export function registerConfiguredVenue(): boolean {
   const main = registerMainVenue();
   const t = (config as any).stocks?.tbill ?? {};
-  if (!t.contract) return main;
+  const wantUsd = !!t.contract;
+  const wantNgn = !!(t.ngnBill || t.cngn);
+  if (!wantUsd && !wantNgn) return main;
   const missing = [!config.privy.enabled && "the Privy treasury wallet (PRIVY_*)", !config.treasury.address && "TREASURY_ADDRESS"].filter(Boolean);
-  if (missing.length || !/^0x[a-fA-F0-9]{40}$/.test(t.contract)) {
-    logger.error("T-bill is not fully configured; it stays off", { missing, contract: t.contract });
+  if (missing.length) {
+    logger.error("Bills are not fully configured; they stay off", { missing });
     return main;
   }
+  const extras: Array<{ token: string; venue: StockVenue }> = [];
+  const assets: Array<(now: number) => Promise<StockToken>> = [];
+  const maxBuy = BigInt(Math.round(config.stocks.maxOrderUsd * 1.05 * 10 ** config.treasury.tokenDecimals));
   try {
-    const readNav = chainNavReader(t.rpcUrl, t.contract);
-    const venue = createTBillVenue({
-      contract: t.contract,
-      usdc: t.usdc,
-      treasury: config.treasury.address,
-      signer: createPrivyTradeSigner({ allowedTargets: [t.contract], caip2: t.caip2 }),
-      store: prismaTradeStore,
-      maxBuyUsdcUnits: BigInt(Math.round(config.stocks.maxOrderUsd * 1.05 * 10 ** config.treasury.tokenDecimals)),
-      readNav,
-    });
-    const mainVenue = getStockVenue();
-    setStockVenue(routeVenues(mainVenue, venue, t.contract));
-    setExtraAssets(async (now) => [tbillToken(t.contract, await readNav(), now)]);
-    logger.info("T-bill registered (proof of concept)", { contract: t.contract, caip2: t.caip2 });
+    if (wantUsd && ADDR.test(t.contract)) {
+      const readNav = chainNavReader(t.rpcUrl, t.contract);
+      extras.push({
+        token: t.contract,
+        venue: createTBillVenue({ contract: t.contract, usdc: t.usdc, treasury: config.treasury.address, signer: createPrivyTradeSigner({ allowedTargets: [t.contract], caip2: t.caip2 }), store: prismaTradeStore, maxBuyUsdcUnits: maxBuy, readNav }),
+      });
+      assets.push(async (now) => tbillToken(t.contract, await readNav(), now));
+    } else if (wantUsd) logger.error("STOCKS_TBILL_CONTRACT is not an address; the USD bill stays off", { contract: t.contract });
+    if (wantNgn) {
+      if (ADDR.test(t.ngnBill) && ADDR.test(t.cngn)) {
+        const readNav = chainNavReader(t.rpcUrl, t.ngnBill);
+        const readRate = chainUintReader(t.rpcUrl, t.cngn, "ngnPerUsd");
+        extras.push({
+          token: t.ngnBill,
+          venue: createNgnBillVenue({
+            bill: t.ngnBill, cngn: t.cngn, usdc: t.usdc, treasury: config.treasury.address,
+            signer: createPrivyTradeSigner({ allowedTargets: [t.ngnBill, t.cngn], caip2: t.caip2 }),
+            store: prismaTradeStore, maxBuyUsdcUnits: maxBuy, readNav, readRate,
+          }),
+        });
+        assets.push(async (now) => ngnBillToken(t.ngnBill, await readNav(), await readRate(), now));
+      } else logger.error("The naira bill needs both STOCKS_NGNBILL_CONTRACT and STOCKS_CNGN_CONTRACT (addresses); it stays off");
+    }
+    if (!extras.length) return main;
+    setStockVenue(routeVenues(getStockVenue(), extras));
+    setExtraAssets(async (now) => Promise.all(assets.map((a) => a(now))));
+    logger.info("Bills registered (proof of concept)", { usd: wantUsd, ngn: wantNgn, caip2: t.caip2 });
     return true;
   } catch (error: any) {
-    logger.error("Could not set up the T-bill; it stays off", { error: error?.message });
+    logger.error("Could not set up the bills; they stay off", { error: error?.message });
     return main;
   }
 }

@@ -42,6 +42,9 @@ export const RULES: Record<string, Rule> = {
   STOCKS_TBILL_CONTRACT: { t: "string" },
   STOCKS_TBILL_USDC: { t: "string" },
   STOCKS_TBILL_CAIP2: { t: "string" },
+  // The naira bill (paid in mock cNGN) and the mock cNGN swap, same proof of concept. On when both are set.
+  STOCKS_NGNBILL_CONTRACT: { t: "string" },
+  STOCKS_CNGN_CONTRACT: { t: "string" },
   STOCKS_TBILL_RPC_URL: { t: "url" },
   // assistant
   STOCKS_LLM_PROVIDER: e("meta", "groq"),

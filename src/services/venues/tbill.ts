@@ -42,17 +42,18 @@ export interface TBillConfig {
   pollMs?: number;
 }
 
-/** nav() over plain JSON-RPC. */
-export function chainNavReader(rpcUrl: string, contract: string): () => Promise<bigint> {
+/** A no-argument uint256 view function over plain JSON-RPC. */
+export function chainUintReader(rpcUrl: string, contract: string, fn: "nav" | "ngnPerUsd"): () => Promise<bigint> {
+  const abi = parseAbi(["function nav() view returns (uint256)", "function ngnPerUsd() view returns (uint256)"]);
   return async () => {
     const res = await fetch(rpcUrl, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "eth_call", params: [{ to: contract, data: encodeFunctionData({ abi: ABI, functionName: "nav" }) }, "latest"] }),
+      body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "eth_call", params: [{ to: contract, data: encodeFunctionData({ abi, functionName: fn }) }, "latest"] }),
       signal: AbortSignal.timeout(15_000),
     });
     const body: any = await res.json();
-    if (!res.ok || body.error || typeof body.result !== "string") throw new Error(`T-bill price could not be read: ${body.error?.message ?? res.status}`);
+    if (!res.ok || body.error || typeof body.result !== "string") throw new Error(`${fn} could not be read: ${body.error?.message ?? res.status}`);
     return BigInt(body.result);
   };
 }
@@ -167,24 +168,30 @@ export function createTBillVenue(cfg: TBillConfig): StockVenue {
   };
 }
 
-/** Send a token to its own venue and everything else to the main one (null when none is configured). */
-export function routeVenues(main: StockVenue | null, tbill: StockVenue, tbillToken: string): StockVenue {
-  const t = tbillToken.toLowerCase();
+/** Send each special token to its own venue and everything else to the main one (null when none is configured). */
+export function routeVenues(main: StockVenue | null, extras: Array<{ token: string; venue: StockVenue }>): StockVenue {
+  const by = new Map(extras.map((e) => [e.token.toLowerCase(), e.venue]));
   const pick = (token: VenueToken): StockVenue => {
-    if (token.address.toLowerCase() === t) return tbill;
+    const own = by.get(token.address.toLowerCase());
+    if (own) return own;
     if (!main) throw new OrderRefused("That isn't available right now.");
     return main;
   };
   return {
-    id: main ? `${main.id}+tbill` : "tbill",
+    id: [main?.id, ...extras.map((e) => e.venue.id)].filter(Boolean).join("+"),
     quoteBuy: async (token, u) => pick(token).quoteBuy(token, u),
     quoteSell: async (token, u) => pick(token).quoteSell(token, u),
     buy: async (r) => pick(r.token).buy(r),
     sell: async (r) => pick(r.token).sell(r),
     async status(reference) {
-      const a = await tbill.status(reference);
-      if (a.state !== "not_found" || !main) return a;
-      return main.status(reference);
+      for (const e of extras) {
+        const a = await e.venue.status(reference);
+        if (a.state !== "not_found") return a;
+      }
+      return main ? main.status(reference) : { state: "not_found" };
     },
   };
 }
+
+/** nav() over plain JSON-RPC. */
+export const chainNavReader = (rpcUrl: string, contract: string) => chainUintReader(rpcUrl, contract, "nav");

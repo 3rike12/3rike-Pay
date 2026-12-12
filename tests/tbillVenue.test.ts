@@ -107,7 +107,7 @@ describe("routing", () => {
   const fake = (id: string): StockVenue => ({ id, quoteBuy: vi.fn(async () => ({ tokenUnits: 1n, priceImpactBps: 0 })), quoteSell: vi.fn(), buy: vi.fn(async () => ({ status: "rejected", reason: id }) as any), sell: vi.fn(), status: vi.fn(async () => ({ state: "not_found" }) as any) });
   it("sends the T-bill to its venue and stocks to the main one", async () => {
     const main = fake("main"), tb = fake("tbill");
-    const v = routeVenues(main, tb, TBILL);
+    const v = routeVenues(main, [{ token: TBILL, venue: tb }]);
     await v.buy({ reference: "a", token, usdcUnits: 1n, minTokenUnits: 1n });
     await v.buy({ reference: "b", token: { address: "0x" + "22".repeat(20), decimals: 8 }, usdcUnits: 1n, minTokenUnits: 1n });
     expect(tb.buy).toHaveBeenCalledTimes(1);
@@ -115,7 +115,7 @@ describe("routing", () => {
   });
   it("with no main venue, stocks are refused but the T-bill works", async () => {
     const tb = fake("tbill");
-    const v = routeVenues(null, tb, TBILL);
+    const v = routeVenues(null, [{ token: TBILL, venue: tb }]);
     await expect(v.quoteBuy({ address: "0x" + "22".repeat(20), decimals: 8 }, 1n)).rejects.toThrow();
     await v.quoteBuy(token, 1n);
     expect(tb.quoteBuy).toHaveBeenCalled();
