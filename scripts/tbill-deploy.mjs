@@ -2,7 +2,7 @@
 //   node scripts/tbill-deploy.mjs --key-file /path/to/key              # the USD bill (paid in USDC)
 //   node scripts/tbill-deploy.mjs --key-file /path/to/key --ngn        # mock cNGN + the naira bill (paid in cNGN)
 // The key file holds one funded Base Sepolia private key (0x...). It is read, never printed or logged.
-// Then fund them (see docs/TBILL-POC.md) and set the printed addresses in the environment.
+// Then fund them (see contracts/README.md) and set the printed addresses in the environment.
 import fs from "node:fs";
 import { createRequire } from "node:module";
 import { createPublicClient, createWalletClient, http } from "viem";
