@@ -14,8 +14,8 @@ export interface Receipt {
   logs: Array<{ address: string; topics: string[]; data: string }>;
 }
 
-async function rpc<T>(method: string, params: unknown[]): Promise<T> {
-  const res = await fetch(config.treasury.rpcUrl, {
+async function rpc<T>(method: string, params: unknown[], rpcUrl: string = config.treasury.rpcUrl): Promise<T> {
+  const res = await fetch(rpcUrl, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }),
@@ -28,8 +28,9 @@ async function rpc<T>(method: string, params: unknown[]): Promise<T> {
 }
 
 /** The receipt of a transaction, or null if it is not mined yet. Throws if the chain cannot be read. */
-export async function getReceipt(txHash: string): Promise<Receipt | null> {
-  const r: any = await rpc("eth_getTransactionReceipt", [txHash]);
+/** `rpcUrl` defaults to the treasury chain; the testnet bills read their own chain (Base Sepolia). */
+export async function getReceipt(txHash: string, rpcUrl?: string): Promise<Receipt | null> {
+  const r: any = await rpc("eth_getTransactionReceipt", [txHash], rpcUrl);
   if (!r) return null;
   return {
     success: r.status === "0x1",
