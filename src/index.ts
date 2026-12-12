@@ -7,6 +7,7 @@ import { setTreasurySigner } from "@/services/withdrawal";
 import { createPrivySigner } from "@/services/privySigner";
 import { startStockScheduler } from "@/services/stockScheduler";
 import { registerConfiguredVenue } from "@/services/stockVenueSetup";
+import { registerBills } from "@/services/billsSetup";
 import { verifyConfiguredModel } from "@/services/llm";
 import { logConcordiumStatus } from "@/services/concordium";
 import { sendStockAlert, startAgentMemoryMaintenance } from "@/bot";
@@ -163,6 +164,7 @@ async function main() {
 
   // Stocks need a trading venue; without a complete configuration they stay off.
   registerConfiguredVenue();
+  registerBills(); // naira T-bills (testnet proof of concept): off unless configured
   void logConcordiumStatus(); // one line at boot: adult check on/off, verifier health, badge
   void verifyConfiguredModel(); // logs a clear line at boot if the research model is not available to the key
 

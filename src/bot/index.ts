@@ -35,6 +35,7 @@ import { getOrCreateVerificationSession, markKycPending } from "@/services/kyc";
 import { requestWithdrawal, scheduleWithdrawalVerification } from "@/services/withdrawal";
 import { checkLimits } from "@/rails/limits";
 import { randomUUID } from "crypto";
+import { createBillsBot } from "@/bot/bills";
 import { createStockBot, label, sharesText } from "@/bot/stocks";
 import { parseGiftWelcome } from "@/utils/stockNlu";
 import { findUserByPhone, giftShares } from "@/services/stockGifts";
@@ -172,6 +173,13 @@ function toolDepsFor(userId: string, currency: string): ToolDeps {
     },
   };
 }
+
+// Naira T-bills (testnet proof of concept): answers only messages that clearly name a T-bill or a loan against one.
+const billsBot = createBillsBot({
+  send: (phone, text) => whatsapp.sendTextMessage(phone, text),
+  money: (amount, currency) => formatCurrency(amount, currency),
+  balanceOf: (userId, currency) => ledger.getBalance(userId, currency),
+});
 
 // Stocks: plain-language buying, selling and looking, with a confirm step before anything is charged.
 const stockBot = createStockBot({
@@ -1638,6 +1646,7 @@ async function handleIdle(phone: string, user: any, action?: string, text?: stri
     await handleVerifyCommand(phone, user);
     return true;
   }
+  if (text && !action && (await billsBot.tryHandle(phone, user, text))) return true;
   if (text && !action && (await stockBot.tryHandle(phone, user, text))) return true;
 
   // The same for a stock confirmation: the order was already placed, cancelled or expired. Say so; never open the menu.
