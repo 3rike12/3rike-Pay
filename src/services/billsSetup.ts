@@ -1,5 +1,6 @@
 import { config } from "@/config";
 import { setBills } from "@/services/bills";
+import { getReceipt } from "@/services/chainRpc";
 import { createPrivyTradeSigner } from "@/services/privyTradeSigner";
 import { prismaTradeStore } from "@/services/venues/prismaTradeStore";
 import { chainNavReader, createTBillVenue } from "@/services/venues/tbill";
@@ -36,6 +37,8 @@ export function registerBills(): boolean {
       store: prismaTradeStore,
       maxBuyUsdcUnits: 5_000_000n * 1_000_000n, // 5 million naira in one buy, a defensive cap
       readNav: chainNavReader(b.rpcUrl, b.contract),
+      // Receipts must come from the bills' own chain (Base Sepolia), not the treasury's (mainnet) RPC.
+      getReceipt: (txHash) => getReceipt(txHash, b.rpcUrl),
     });
     setBills({ venue, token: { address: b.contract.toLowerCase(), decimals: 6 } });
     logger.info("Naira T-bills registered (testnet proof of concept)", { contract: b.contract });
