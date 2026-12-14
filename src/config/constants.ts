@@ -48,6 +48,10 @@ export const SESSION_STATE = {
   CASHOUT_CONFIRM: "cashout_confirm",
   // Add money to the balance
   TOPUP_AMOUNT: "topup_amount",
+  // Add money by bank transfer from any country (Onswitch)
+  ONRAMP_COUNTRY: "onramp_country",
+  ONRAMP_CURRENCY: "onramp_currency",
+  ONRAMP_AMOUNT: "onramp_amount",
   // A stock order waiting for the person to say yes
   STOCK_CONFIRM: "stock_confirm",
 } as const;

@@ -20,6 +20,8 @@ import { verifyTodenWebhook } from "@/services/toden";
 import { processTodenEvent } from "@/services/kyc";
 import { verifyPaycrestSignature } from "@/services/paycrest";
 import { applyPaycrestWebhook } from "@/services/paycrestTopup";
+import { verifyOnswitchSignature } from "@/services/onswitch";
+import { applyOnswitchWebhook } from "@/services/onswitchTopup";
 import { failInvoicePayment, getInvoiceByReference, settleInvoicePayment } from "@/services/invoice";
 import { MESSAGES, KYC_STATUS } from "@/config/constants";
 
@@ -337,6 +339,36 @@ router.post("/paycrest", async (req: Request, res: Response) => {
     }
   } catch (error: any) {
     logger.error("Paycrest webhook handling failed", { event: payload?.event, error: error?.message });
+    return res.status(500).send("Error");
+  }
+});
+
+// ============================================
+// Onswitch: naira -> USDC top-up progress (x-switch-signature, HMAC-SHA256 over the raw body, keyed with the service key)
+// ============================================
+router.post("/onswitch", async (req: Request, res: Response) => {
+  const rawBody: Buffer | null = Buffer.isBuffer(req.body) ? req.body : null;
+  if (!rawBody || !verifyOnswitchSignature(rawBody, req.header("x-switch-signature"), config.onswitch.serviceKey)) {
+    logger.warn("Onswitch webhook rejected: missing or invalid signature");
+    return res.status(401).send("Invalid signature");
+  }
+  let payload: any;
+  try {
+    payload = JSON.parse(rawBody.toString("utf8"));
+  } catch {
+    return res.status(400).send("Bad JSON");
+  }
+  // A failure answers 5xx so Onswitch retries (3 times); a repeat is a no-op (state machine + ledger idempotency key).
+  try {
+    await logWebhookEvent("onswitch", String(payload?.data?.status ?? "unknown"), payload, `${payload?.data?.reference ?? ""}:${payload?.data?.status ?? ""}`).catch(() => {});
+    const result = await applyOnswitchWebhook(payload);
+    logger.info("Onswitch webhook handled", { status: payload?.data?.status, reference: payload?.data?.reference, result: result.status });
+    res.status(200).send("OK");
+    if (result.status === "applied" && result.phone && result.notify) {
+      await whatsapp.sendTextMessage(result.phone, result.notify).catch(() => {});
+    }
+  } catch (error: any) {
+    logger.error("Onswitch webhook handling failed", { error: error?.message });
     return res.status(500).send("Error");
   }
 });

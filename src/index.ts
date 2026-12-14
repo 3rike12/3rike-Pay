@@ -1,4 +1,5 @@
 import { payApiRouter } from "@/api/pay";
+import { onrampApiRouter } from "@/api/onramp";
 import { concordiumApiRouter, agentCardHandler } from "@/api/concordium";
 import { startCryptoSweeper } from "@/services/cryptoSweep";
 import { startCryptoQueue, stopCryptoQueue } from "@/services/cryptoQueue";
@@ -69,6 +70,8 @@ app.use("/webhook/flutterwave", express.raw({ type: "application/json" }));
 app.use("/webhook/toden", express.raw({ type: "application/json" }));
 // Paycrest signs the exact bytes too (HMAC-SHA256, X-Paycrest-Signature).
 app.use("/webhook/paycrest", express.raw({ type: "application/json" }));
+// Onswitch signs the exact bytes too (HMAC-SHA256, x-switch-signature).
+app.use("/webhook/onswitch", express.raw({ type: "application/json" }));
 
 // Parse JSON
 app.use(express.json({ limit: "10mb" }));
@@ -99,6 +102,7 @@ app.get("/metrics", (req: express.Request, res: express.Response) => {
 // API Routes
 // ============================================
 app.use("/api/pay", payApiRouter);
+app.use("/api/onramp", onrampApiRouter);
 app.use("/api/concordium", concordiumApiRouter);
 app.get("/agent-card.json", agentCardHandler);
 app.use("/webhook", webhooksRouter);

@@ -426,6 +426,23 @@ export const config = {
     enabled: !!(process.env.PAYCREST_API_KEY && process.env.PAYCREST_API_SECRET),
   },
 
+  /**
+   * Onswitch: naira in (bank transfer), USDC on Base out to the treasury. Off until ONSWITCH_SERVICE_KEY is set.
+   * The same key signs webhooks (x-switch-signature, HMAC-SHA256). The webhook URL travels with each order (callback_url),
+   * built from API_DOMAIN: https://api-pay.3rike.com/webhook/onswitch
+   */
+  onswitch: {
+    baseUrl: (process.env.ONSWITCH_API_URL || "https://api.onswitch.xyz").replace(/\/$/, ""),
+    serviceKey: process.env.ONSWITCH_SERVICE_KEY || "",
+    /** What the treasury receives, in Onswitch's "network:token" form. Must match the treasury's chain (USDC on Base). */
+    asset: process.env.ONSWITCH_ASSET || "base:usdc",
+    country: (process.env.ONSWITCH_COUNTRY || "NG").toUpperCase(),
+    currency: (process.env.ONSWITCH_CURRENCY || "NGN").toUpperCase(),
+    /** Smallest top-up we will start, in USD. */
+    minUsd: Number(process.env.ONSWITCH_MIN_USD || 1),
+    enabled: !!process.env.ONSWITCH_SERVICE_KEY,
+  },
+
   features: {
     /**
      * Global dry-run mode.
