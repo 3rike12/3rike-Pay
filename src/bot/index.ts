@@ -39,6 +39,7 @@ import { createBillsBot } from "@/bot/bills";
 import { createStockBot, label, sharesText } from "@/bot/stocks";
 import { startOnramp, handleOnrampStep } from "@/bot/onramp";
 import { startOfframp, handleOfframpStep } from "@/bot/offramp";
+import { parseRampIntent } from "@/utils/rampNlu";
 import { parseGiftWelcome } from "@/utils/stockNlu";
 import { findUserByPhone, giftShares } from "@/services/stockGifts";
 import { renderGiftCard } from "@/services/giftCard";
@@ -1654,6 +1655,19 @@ async function handleIdle(phone: string, user: any, action?: string, text?: stri
   }
   if (text && !action && (await billsBot.tryHandle(phone, user, text))) return true;
   if (text && !action && (await stockBot.tryHandle(phone, user, text))) return true;
+  // Add money / cash out in plain words, so nobody has to remember /onramp or /offramp. Anything about stocks, purses
+  // or bills was already handled above; this only picks up what is left.
+  if (text && !action) {
+    const ramp = parseRampIntent(text);
+    if (ramp === "onramp" && config.onswitch.enabled) {
+      await startOnramp(phone, user);
+      return true;
+    }
+    if (ramp === "offramp" && config.onswitch.enabled) {
+      await startOfframp(phone, user, { balanceCurrency: merchantCurrency(user), blockedByKyc: () => requireVerifiedForPayout(phone, user) });
+      return true;
+    }
+  }
 
   // The same for a stock confirmation: the order was already placed, cancelled or expired. Say so; never open the menu.
   if (action?.startsWith("stk_")) {
