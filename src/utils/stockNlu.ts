@@ -67,8 +67,36 @@ export type StockRequest =
   | { intent: "fund"; amount?: number; currency?: NamedCurrency }
   /** "add $20 to my stocks wallet": pay dollars in directly (a top-up that lands in the stocks wallet). */
   | { intent: "deposit"; amount?: number; currency?: NamedCurrency }
+  /** "add money", "top up 5000 from Ghana": pay by bank transfer in, USDC lands in the treasury, the balance is credited. */
+  | ({ intent: "onramp" } & RampDetails)
+  /** "cash out 50 dollars to my GTBank 0123456789", "withdraw to mobile money in Ghana": pay out to a bank or mobile wallet. */
+  | ({ intent: "offramp" } & RampDetails)
   /** A short question back to the person, written by the intent engine, when it cannot go on without an answer. */
   | { intent: "say"; text: string };
+
+/**
+ * Everything a person may have said about a bank top-up or cash-out in one sentence. All of it optional: the flow asks for
+ * whatever is missing. None of it is trusted: country, currency and bank are checked against Onswitch's lists, the account
+ * number must appear in the person's own words, and the person confirms the whole thing before anything moves.
+ */
+export interface RampDetails {
+  /** In `currency` (or the source money's currency when none was named). */
+  amount?: number;
+  /** The currency the amount was written in: "50 dollars" = USD. */
+  currency?: string;
+  /** Country as they said it ("Ghana", "GH"). */
+  country?: string;
+  /** The currency that should arrive (cash-out) or be paid (top-up), a 3-letter code. */
+  targetCurrency?: string;
+  channel?: "BANK" | "MOBILEMONEY";
+  bank?: string;
+  account?: string;
+  holder?: string;
+  network?: string;
+  mobile?: string;
+  /** Cash-out only: "balance" or "stocks" (the stocks wallet). */
+  source?: "balance" | "stocks";
+}
 
 const WEEKDAYS: Record<string, number> = {
   sun: 0, mon: 1, tue: 2, wed: 3, thu: 4, fri: 5, sat: 6,

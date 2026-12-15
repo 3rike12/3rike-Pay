@@ -1,5 +1,5 @@
 import type { LlmClient } from "@/services/llm";
-import { takeAmount, type NamedCurrency, type Schedule, type StockRequest } from "@/utils/stockNlu";
+import { takeAmount, type NamedCurrency, type RampDetails, type Schedule, type StockRequest } from "@/utils/stockNlu";
 import { createLogger } from "@/utils/logger";
 import { metrics } from "@/utils/metrics";
 
@@ -41,7 +41,7 @@ export interface IntentContext {
 export type Understood = StockRequest | null | undefined;
 export type IntentEngine = (text: string, ctx: IntentContext) => Promise<Understood>;
 
-const INTENTS = ["buy", "recurring_buy", "sell", "holdings", "research", "plan", "stocks_help", "buy_hint", "sell_hint", "quote", "watch", "unwatch", "watchlist", "brief", "list", "wallet", "fund", "deposit", "gift", "say", "none"] as const;
+const INTENTS = ["buy", "recurring_buy", "sell", "holdings", "research", "plan", "stocks_help", "buy_hint", "sell_hint", "quote", "watch", "unwatch", "watchlist", "brief", "list", "wallet", "fund", "deposit", "gift", "onramp", "offramp", "say", "none"] as const;
 type IntentName = typeof INTENTS[number];
 
 export const INTENT_PROMPT = [
@@ -49,7 +49,7 @@ export const INTENT_PROMPT = [
   "Use the recent conversation to understand short replies. \"it\", \"that one\", \"how much will 500 get me\", \"ok let me do 1 USD\" refer to what was just discussed.",
   "",
   "Reply with ONE JSON object and nothing else:",
-  '{"intent": <one of the list below>, "stock": string|null, "stocks": string[], "amount": number|null, "currency": "USD"|"NGN"|"KES"|"TZS"|null, "fraction": number|null, "frequency": "daily"|"weekly"|"monthly"|null, "weekday": 0-6|null, "dayOfMonth": 1-28|null, "thresholdPct": number|null, "on": boolean|null, "all": boolean|null, "shares": number|null, "anonymous": boolean|null, "say": string|null}',
+  '{"intent": <one of the list below>, "stock": string|null, "stocks": string[], "amount": number|null, "currency": "USD"|"NGN"|"KES"|"TZS"|null, "fraction": number|null, "frequency": "daily"|"weekly"|"monthly"|null, "weekday": 0-6|null, "dayOfMonth": 1-28|null, "thresholdPct": number|null, "on": boolean|null, "all": boolean|null, "shares": number|null, "anonymous": boolean|null, "say": string|null, "country": string|null, "targetCurrency": string|null, "channel": "BANK"|"MOBILEMONEY"|null, "bank": string|null, "account": string|null, "holder": string|null, "network": string|null, "mobile": string|null, "source": "balance"|"stocks"|null}',
   "",
   "Intents:",
   "- buy: they want to buy NOW and gave both a stock and an amount (\"buy 5000 of tesla\", \"ok let me do 1 USD\" right after tesla came up). stock = the name or ticker as they said it, or the one just discussed.",
@@ -67,15 +67,18 @@ export const INTENT_PROMPT = [
   "- fund: they want to MOVE money from their business/app balance into the stocks wallet (\"move 5000 to my stocks wallet\", \"put 2000 naira into stocks\", \"transfer to investing\"). amount/currency if given.",
   "- deposit: they want to PAY dollars in from outside into the stocks wallet (\"add $20 to my stocks wallet\", \"deposit 50 usd for stocks\", \"top up my stocks\"). amount/currency if given.",
   "- gift: they want to GIVE shares they hold to another person (\"gift half my tesla to [phone]\", \"send my brother 2 shares of apple\"). Phone numbers are hidden from you as [phone]; never guess one. stock; shares = a count only when they say \"N shares\"; amount = what it is worth in money (\"$5 of tesla\"); or fraction (\"half\" = 0.5, \"all\" = 1) if given; anonymous = true only if they ask to hide their name. Buying for themselves is buy. Sending money (not shares) is none.",
+  "- onramp: they want to ADD money to their balance by bank transfer or mobile money, from any country (\"add money\", \"top up\", \"fund my wallet\", \"I want to deposit 20000 naira\", \"add money from Ghana\"). Fill what they said: amount and currency (the currency the amount is written in), country (as they said it), targetCurrency (3-letter code, only if they named one).",
+  "- offramp: they want to CASH OUT or WITHDRAW real money to a bank account or mobile money wallet, in any country (\"cash out\", \"withdraw 50 dollars to my GTBank 0123456789\", \"send my money to my MTN mobile money in Ghana\"). Fill what they said: amount, currency (the one the amount is written in), country, targetCurrency (the money that should arrive, 3-letter code, only if named), channel (BANK or MOBILEMONEY, only if clear), bank (the bank's name), account (the account number exactly as written), holder (the account holder's name if they gave it), network (MTN, Vodafone, M-Pesa...), mobile (the mobile money number exactly as written), source (\"stocks\" if they say it comes from their stocks wallet or from selling stocks, \"balance\" if from their balance, else null). Selling a stock is sell, not offramp.",
   "- say: they said something about stocks that needs a short question back to continue (\"which stock?\"). Put the question in \"say\", under 40 words, friendly, no links. Use it rarely: prefer buy_hint, research or plan.",
-  "- none: NOT about stocks (balance, invoices, top-up, withdrawing, greetings, anything else).",
+  "- none: NOT about stocks (balance, invoices, greetings, anything else).",
   "",
   "Rules:",
   "- Numbers: only use an amount the person actually wrote. Never invent or convert one. \"one USD\" is 1 USD.",
   "- Spend only when they clearly mean it now. A question (\"how much will 500 get me\") is research, not buy.",
   "- Words like \"purse\" or \"wallet balance\" mean their money, not a stock.",
   "- Buying uses the stocks wallet, which is in dollars. A bare number in a buy is dollars unless they name another currency.",
-  "- \"top up\" or \"add money\" with no mention of stocks is about their normal balance: none.",
+  "- \"top up\" or \"add money\" with no mention of stocks is onramp. \"add money to my stocks wallet\" is deposit.",
+  "- For onramp and offramp, copy account numbers, phone numbers and names exactly as written, and leave anything not said as null. Never guess.",
 ].join("\n");
 
 const cap = (s: unknown, n: number) => (typeof s === "string" ? s.trim().slice(0, n) : "");
@@ -191,6 +194,35 @@ export function toRequest(raw: any, text: string, ctx: IntentContext): Understoo
         ...(shares !== undefined ? { shares } : {}),
         ...(raw.anonymous === true ? { anonymous: true } : {}),
       };
+    }
+    case "onramp":
+    case "offramp": {
+      const d: RampDetails = {};
+      if (amount !== undefined) d.amount = amount;
+      const cur3 = (v: unknown) => (typeof v === "string" && /^[A-Za-z]{3}$/.test(v.trim()) ? v.trim().toUpperCase() : undefined);
+      const curSaid = cur3(raw.currency);
+      if (curSaid) d.currency = curSaid;
+      const target = cur3(raw.targetCurrency);
+      if (target) d.targetCurrency = target;
+      const country = cap(raw.country, 40);
+      if (country) d.country = country;
+      if (raw.channel === "BANK" || raw.channel === "MOBILEMONEY") d.channel = raw.channel;
+      if (intent === "offramp") {
+        const bank = cap(raw.bank, 60);
+        if (bank) d.bank = bank;
+        // An account or mobile number must be digits the person actually wrote: a made-up one would pay a stranger.
+        const writtenDigits = [text, ...ctx.turns.filter((t) => t.role === "user").slice(-3).map((t) => t.text)].map((t) => t.replace(/[\s-]/g, "")).join(" ");
+        const acct = cap(raw.account, 34).replace(/[\s-]/g, "");
+        if (/^[A-Za-z0-9]{5,34}$/.test(acct) && writtenDigits.includes(acct)) d.account = acct;
+        const mob = cap(raw.mobile, 20).replace(/[\s-]/g, "");
+        if (/^\+?\d{8,15}$/.test(mob) && writtenDigits.includes(mob.replace(/^\+/, ""))) d.mobile = mob;
+        const holder = cap(raw.holder, 60);
+        if (holder && !/\d/.test(holder)) d.holder = holder;
+        const network = cap(raw.network, 30);
+        if (network) d.network = network;
+        if (raw.source === "balance" || raw.source === "stocks") d.source = raw.source;
+      }
+      return { intent, ...d };
     }
     case "say": {
       const reply = cap(raw.say, 300);

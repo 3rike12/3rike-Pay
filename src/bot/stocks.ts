@@ -1,5 +1,5 @@
 import type { IntentEngine, Turn } from "@/services/stockIntentModel";
-import { parseStockRequest, parseGiftRequest, parseGiftWelcome, parseBareAmount, type StockRequest, type NamedCurrency } from "@/utils/stockNlu";
+import { parseStockRequest, parseGiftRequest, parseGiftWelcome, parseBareAmount, type StockRequest, type NamedCurrency, type RampDetails } from "@/utils/stockNlu";
 import { parseStockRequestSmart, looksLikeFollowUp, refersBack, isInterjection, mentionsStocks } from "@/nlp/stockIntents";
 import { findStock, knownStockWords, type StockToken } from "@/services/stocks";
 import { createLogger } from "@/utils/logger";
@@ -103,6 +103,11 @@ export interface StockBotDeps {
   wallet: {
     previewFund(p: { fromCurrency: string; amount: number }): { fromCurrency: string; sourceAmount: number; usd: number };
     fund(p: { reference: string; userId: string; fromCurrency: string; amount: number }): Promise<{ usd: number; balance: number; fromCurrency: string; sourceAmount: number }>;
+  };
+  /** Add money / cash out by bank. Absent: those intents are left to the rest of the app. The details are what the person already said. */
+  ramp?: {
+    onramp(phone: string, user: any, said: RampDetails): Promise<unknown>;
+    offramp(phone: string, user: any, said: RampDetails): Promise<unknown>;
   };
   /** Start paying dollars straight into the stocks wallet: sends a payment link. */
   deposit(phone: string, user: any, usd: number): Promise<unknown>;
@@ -668,6 +673,16 @@ export function createStockBot(deps: StockBotDeps) {
       // A message about stocks that we could not read. Logged (the words only) so the phrasings people really use can be added.
       if (mentionsStocks(text, knownStockWords())) logger.info("Stock message not understood", { text: text.slice(0, 120) });
       return false;
+    }
+
+    // Adding money and cashing out are not stock trades: they are not held to the stocks country rules, and they
+    // go to the bank-ramp flows with whatever the person already said, so they are asked only for what is missing.
+    if (req.intent === "onramp" || req.intent === "offramp") {
+      if (!deps.ramp) return false;
+      const { intent: _intent, ...details } = req;
+      if (req.intent === "onramp") await deps.ramp.onramp(phone, user, details);
+      else await deps.ramp.offramp(phone, user, details);
+      return true;
     }
 
     const eligibility = checkStockEligibility({ phone, country: user?.business?.country });

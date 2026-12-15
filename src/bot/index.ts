@@ -200,6 +200,10 @@ const stockBot = createStockBot({
   convert: (amount, from, to) => fromUsd(toUsd(amount, from), to),
   balanceOf: (userId, currency) => ledger.getBalance(userId, currency),
   wallet: { previewFund, fund: fundStockWallet },
+  ramp: {
+    onramp: (phone, user, said) => startOnramp(phone, user, said),
+    offramp: (phone, user, said) => startOfframp(phone, user, offrampDeps(phone, user), said),
+  },
   deposit: (phone, user, usd) => issueTopUp(phone, user, usd, STOCK_CURRENCY),
   orders: stockOrders,
   gift: { findUser: findUserByPhone, give: giftShares, hold: holdGift },
@@ -1275,12 +1279,14 @@ async function handleVerifyCommand(phone: string, user: any) {
   );
 }
 
+const offrampDeps = (phone: string, user: any) => ({ balanceCurrency: merchantCurrency(user), blockedByKyc: () => requireVerifiedForPayout(phone, user) });
+
 const SLASH_COMMANDS: Record<string, SlashHandler> = {
   verifyme: (phone, user) => handleVerifyCommand(phone, user),
   concordium: (phone, user) => handleVerifyCommand(phone, user),
   withdraw: (phone, user, args) => handleWithdrawCommand(phone, user, args || ""),
   onramp: (phone, user) => startOnramp(phone, user),
-  offramp: (phone, user) => startOfframp(phone, user, { balanceCurrency: merchantCurrency(user), blockedByKyc: () => requireVerifiedForPayout(phone, user) }),
+  offramp: (phone, user) => startOfframp(phone, user, offrampDeps(phone, user)),
   topup: (phone, user, args) => handleTopUpCommand(phone, user, args || ""),
   addmoney: (phone, user, args) => handleTopUpCommand(phone, user, args || ""),
   deposit: (phone, user, args) => handleTopUpCommand(phone, user, args || ""),
@@ -1606,7 +1612,7 @@ export async function handleMessage(
       case SESSION_STATE.TOPUP_AMOUNT:
         return await handleTopUpAmount(phone, user, messageText);
       case SESSION_STATE.OFFRAMP:
-        return await handleOfframpStep(phone, user, flowData as any, action, messageText);
+        return await handleOfframpStep(phone, user, flowData as any, offrampDeps(phone, user), action, messageText);
       case SESSION_STATE.ONRAMP_COUNTRY:
       case SESSION_STATE.ONRAMP_CURRENCY:
       case SESSION_STATE.ONRAMP_AMOUNT:
@@ -1664,7 +1670,7 @@ async function handleIdle(phone: string, user: any, action?: string, text?: stri
       return true;
     }
     if (ramp === "offramp" && config.onswitch?.enabled) {
-      await startOfframp(phone, user, { balanceCurrency: merchantCurrency(user), blockedByKyc: () => requireVerifiedForPayout(phone, user) });
+      await startOfframp(phone, user, offrampDeps(phone, user));
       return true;
     }
   }
