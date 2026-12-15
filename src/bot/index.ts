@@ -38,6 +38,7 @@ import { randomUUID } from "crypto";
 import { createBillsBot } from "@/bot/bills";
 import { createStockBot, label, sharesText } from "@/bot/stocks";
 import { startOnramp, handleOnrampStep } from "@/bot/onramp";
+import { startOfframp, handleOfframpStep } from "@/bot/offramp";
 import { parseGiftWelcome } from "@/utils/stockNlu";
 import { findUserByPhone, giftShares } from "@/services/stockGifts";
 import { renderGiftCard } from "@/services/giftCard";
@@ -1278,6 +1279,7 @@ const SLASH_COMMANDS: Record<string, SlashHandler> = {
   concordium: (phone, user) => handleVerifyCommand(phone, user),
   withdraw: (phone, user, args) => handleWithdrawCommand(phone, user, args || ""),
   onramp: (phone, user) => startOnramp(phone, user),
+  offramp: (phone, user) => startOfframp(phone, user, { balanceCurrency: merchantCurrency(user), blockedByKyc: () => requireVerifiedForPayout(phone, user) }),
   topup: (phone, user, args) => handleTopUpCommand(phone, user, args || ""),
   addmoney: (phone, user, args) => handleTopUpCommand(phone, user, args || ""),
   deposit: (phone, user, args) => handleTopUpCommand(phone, user, args || ""),
@@ -1602,6 +1604,8 @@ export async function handleMessage(
         return await handleInvoiceConfirm(phone, user, flowData, action, messageText);
       case SESSION_STATE.TOPUP_AMOUNT:
         return await handleTopUpAmount(phone, user, messageText);
+      case SESSION_STATE.OFFRAMP:
+        return await handleOfframpStep(phone, user, flowData as any, action, messageText);
       case SESSION_STATE.ONRAMP_COUNTRY:
       case SESSION_STATE.ONRAMP_CURRENCY:
       case SESSION_STATE.ONRAMP_AMOUNT:

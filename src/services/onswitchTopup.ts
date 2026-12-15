@@ -6,6 +6,7 @@ import { applyRailEvent } from "@/rails/settlement";
 import { fromUsd } from "@/services/treasury";
 import { formatCurrency } from "@/utils/helpers";
 import { createLogger } from "@/utils/logger";
+import { applyOnswitchOfframpWebhook } from "@/services/onswitchCashout";
 import { onswitch, OnswitchError, mapOnswitchStatus, type OnswitchOnramp } from "@/services/onswitch";
 
 const logger = createLogger("onswitch-topup");
@@ -82,6 +83,8 @@ export type OnswitchWebhookResult =
 /** Apply one VERIFIED Onswitch webhook payload. Throws on a storage failure so Onswitch retries. */
 export async function applyOnswitchWebhook(payload: any): Promise<OnswitchWebhookResult> {
   const data = payload?.data ?? {};
+  // A payout (cash-out) report belongs to the cash-out service.
+  if (String(data.type ?? "").toUpperCase() === "OFFRAMP") return applyOnswitchOfframpWebhook(payload);
   const reference = typeof data.reference === "string" ? data.reference : "";
   const status = String(data.status ?? "");
   if (data.type && data.type !== "ONRAMP") return { status: "ignored", why: "not an on-ramp order" };

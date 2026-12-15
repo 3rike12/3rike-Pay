@@ -70,6 +70,19 @@ async function call<T>(method: "get" | "post", path: string, body?: unknown, par
   }
 }
 
+export interface OnswitchPayoutCountry { country: string; name: string; currencies: string[]; channels: string[]; defaultChannel: string }
+let payoutCache: { at: number; list: OnswitchPayoutCountry[] } | null = null;
+
+export interface OnswitchOfframp {
+  status: string;
+  type: string;
+  reference: string;
+  rate: number;
+  source: { amount: number; currency: string; network?: string };
+  destination: { amount: number; currency: string };
+  deposit?: { amount: number; address: string; asset?: string; note?: string[] };
+}
+
 export interface OnswitchCountry { country: string; currencies: string[]; name: string }
 let coverageCache: { at: number; list: OnswitchCountry[] } | null = null;
 
@@ -112,6 +125,81 @@ export const onswitch = {
     });
   },
 
+  // ---- Off-ramp: USDC out of the treasury, local money to the person's bank or mobile wallet ----
+
+  /** Countries we can pay out to (direction OFFRAMP), with the channels each one offers. Cached for 10 minutes. */
+  async payoutCountries(): Promise<OnswitchPayoutCountry[]> {
+    if (payoutCache && Date.now() - payoutCache.at < 600_000) return payoutCache.list;
+    const rows = await call<any[]>("get", "/coverage", undefined, { direction: "OFFRAMP" });
+    const list = (rows ?? [])
+      .filter((r) => Array.isArray(r.currency) && r.currency.length)
+      .map((r) => {
+        const channels: string[] = (Array.isArray(r.channel) ? r.channel : []).map(String);
+        return {
+          country: String(r.country),
+          name: countryName(String(r.country)),
+          currencies: r.currency.map(String),
+          channels: channels.length ? channels : [String(r.default_channel || "BANK")],
+          defaultChannel: String(r.default_channel || channels[0] || "BANK"),
+        };
+      });
+    payoutCache = { at: Date.now(), list };
+    return list;
+  },
+
+  /** Banks (code + name) a country pays out to. */
+  async institutions(country: string, currency?: string, channel?: string): Promise<Array<{ code: string; name: string }>> {
+    const rows = await call<any[]>("get", "/institution", undefined, { country, ...(currency ? { currency } : {}), ...(channel ? { channel } : {}) });
+    return (rows ?? []).map((r) => ({ code: String(r.code), name: String(r.name) }));
+  },
+
+  /** Who owns this account (Nigeria: bank code + account number). */
+  async lookupAccount(country: string, beneficiary: Record<string, string>): Promise<{ accountName: string } | null> {
+    try {
+      const r = await call<any>("post", "/institution/lookup", { country, beneficiary });
+      const name = String(r?.account_name ?? "").trim();
+      return name ? { accountName: name } : null;
+    } catch {
+      return null;
+    }
+  },
+
+  /** Extra beneficiary fields a country needs, as {path, example, required}. */
+  requirement(country: string, currency: string, channel: string): Promise<Array<{ path: string; example?: string; required?: boolean }>> {
+    return call("get", "/beneficiary/requirement", undefined, { direction: "OFFRAMP", country, currency, channel });
+  },
+
+  offrampQuote(amountUsdc: number, country: string, currency: string, channel: string): Promise<OnswitchQuote> {
+    return call<OnswitchQuote>("post", "/offramp/quote", { amount: amountUsdc, country, currency, asset: config.onswitch.asset, channel });
+  },
+
+  /** Start a payout. The reply carries `deposit.address`: send exactly `deposit.amount` of USDC there. */
+  offrampInitiate(p: {
+    reference: string;
+    amountUsdc: number;
+    country: string;
+    currency: string;
+    channel: string;
+    beneficiary: Record<string, string>;
+    refundAddress: string;
+    callbackUrl?: string;
+    narration?: string;
+  }): Promise<OnswitchOfframp> {
+    return call<OnswitchOfframp>("post", "/offramp/initiate", {
+      amount: p.amountUsdc,
+      country: p.country,
+      currency: p.currency,
+      asset: config.onswitch.asset,
+      channel: p.channel,
+      reference: p.reference,
+      callback_url: p.callbackUrl,
+      refund_address: p.refundAddress,
+      narration: p.narration,
+      reason: "PERSONAL_TRANSFER",
+      beneficiary: p.beneficiary,
+    });
+  },
+
   status(reference: string): Promise<OnswitchOnramp> {
     return call<OnswitchOnramp>("get", "/payment/status", undefined, { reference });
   },
@@ -142,5 +230,22 @@ export function mapOnswitchStatus(status: string): IntentState | null {
       return "refunded";
     default:
       return null;
+  }
+}
+
+/** Onswitch OFFRAMP status -> shared state. FAILED and REVERSED both mean the payout did not reach the person. */
+export function mapOnswitchOfframpStatus(status: string): IntentState | null {
+  switch (String(status).toUpperCase()) {
+    case "PROCESSING":
+    case "SCHEDULED":
+      return "processing";
+    case "COMPLETED":
+      return "settled";
+    case "FAILED":
+      return "failed";
+    case "REVERSED":
+      return "refunded";
+    default:
+      return null; // AWAITING_DEPOSIT: nothing to do yet
   }
 }

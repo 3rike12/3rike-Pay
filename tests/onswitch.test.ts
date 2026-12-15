@@ -20,3 +20,20 @@ describe("onswitch", () => {
     expect(mapOnswitchStatus("BLOCKED")).toBeNull();
   });
 });
+
+import { mapOnswitchOfframpStatus } from "@/services/onswitch";
+import { usdcFor } from "@/services/onswitchCashout";
+
+describe("onswitch cash-out", () => {
+  it("maps payout statuses; a failed or reversed payout is not settled", () => {
+    expect(mapOnswitchOfframpStatus("COMPLETED")).toBe("settled");
+    expect(mapOnswitchOfframpStatus("FAILED")).toBe("failed");
+    expect(mapOnswitchOfframpStatus("REVERSED")).toBe("refunded");
+    expect(mapOnswitchOfframpStatus("AWAITING_DEPOSIT")).toBeNull();
+  });
+
+  it("sends whole cents of USDC, rounded down, so the payout is never over-funded", () => {
+    expect(usdcFor("USD", 12.349)).toBe(12.34);
+    expect(usdcFor("usd", 5)).toBe(5);
+  });
+});

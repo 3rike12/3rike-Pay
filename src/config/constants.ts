@@ -52,6 +52,8 @@ export const SESSION_STATE = {
   ONRAMP_COUNTRY: "onramp_country",
   ONRAMP_CURRENCY: "onramp_currency",
   ONRAMP_AMOUNT: "onramp_amount",
+  // Cash out to any country (Onswitch off-ramp); the step lives in the flow data
+  OFFRAMP: "offramp",
   // A stock order waiting for the person to say yes
   STOCK_CONFIRM: "stock_confirm",
 } as const;
