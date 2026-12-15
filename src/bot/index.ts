@@ -1659,11 +1659,11 @@ async function handleIdle(phone: string, user: any, action?: string, text?: stri
   // or bills was already handled above; this only picks up what is left.
   if (text && !action) {
     const ramp = parseRampIntent(text);
-    if (ramp === "onramp" && config.onswitch.enabled) {
+    if (ramp === "onramp" && config.onswitch?.enabled) {
       await startOnramp(phone, user);
       return true;
     }
-    if (ramp === "offramp" && config.onswitch.enabled) {
+    if (ramp === "offramp" && config.onswitch?.enabled) {
       await startOfframp(phone, user, { balanceCurrency: merchantCurrency(user), blockedByKyc: () => requireVerifiedForPayout(phone, user) });
       return true;
     }
